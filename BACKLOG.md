@@ -20,8 +20,8 @@
 - [x] D2 · A3 节点注册表（`ir/registry.py`，按 kind 取 handler，未注册报错清晰）
 - [x] D3 · A4 flowchart 解释器（顺序 / 判断）
 - [x] D4 · A4+ A4 循环 + 事件流跑通（**里程碑**）
-- [ ] D5 · A6 DAG 调度器（拓扑 / 并行 / 汇合）
-- [ ] D6 · A7 工具适配器 + 重试（http / delay / subflow）
+- [x] D5 · A6 DAG 调度器（拓扑 / 并行 / 汇合）
+- [x] D6 · A7 工具适配器 + 重试（http / delay / subflow）
 - [ ] D7 · A8 逻辑诊断 + 单测（5 类错误全中）
 - [ ] D8 · A9 门面整合 + 与 B 联调代码生成
 - [ ] D9 · 与 C 联调真实执行可视化

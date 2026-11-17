@@ -1,0 +1,50 @@
+"""执行入口分派（A6）—— 按 ``domain`` 选解释器或调度器。
+
+为什么要单独一个文件：`services.AppService.execute`、`main.py run`、子流程递归
+三处都需要"给一张图，跑出结果"，如果各自写 if/else，domain 一变就要改三处。
+
+| domain | 执行者 | 语义 |
+|---|---|---|
+| `flowchart` | `ProgramInterpreter` | 有环，按边逐跳，一次一步 |
+| `workflow` | `WorkflowScheduler` | DAG，按批推进，可并行 / 汇合 / 补偿 |
+
+子流程（`SUBFLOW`）通过 ``subflows`` 传入；``depth`` 由引擎维护，防止循环引用。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from engines.types import ExecutionResult
+from ir.flow_ir import Domain, FlowGraph
+
+
+def run_graph(
+    graph: FlowGraph,
+    inputs: dict[str, Any] | None = None,
+    *,
+    subflows: dict[str, FlowGraph] | None = None,
+    depth: int = 0,
+    max_steps: int | None = None,
+    max_workers: int = 4,
+) -> ExecutionResult:
+    """执行任意 domain 的图。结构性错误抛 `EngineError`，运行期错误进结果。"""
+    if graph.domain is Domain.WORKFLOW:
+        from engines.workflow_scheduler import execute_workflow
+
+        return execute_workflow(
+            graph,
+            inputs,
+            max_steps=max_steps,
+            max_workers=max_workers,
+            subflows=subflows,
+            depth=depth,
+        )
+
+    from engines.execution_engine import ProgramInterpreter
+
+    # 流程图不支持 SUBFLOW / TOOL_CALL（结构校验 S007 已禁止），因此不消费 subflows
+    return ProgramInterpreter(graph, max_steps=max_steps).run(inputs)
+
+
+__all__ = ["run_graph"]

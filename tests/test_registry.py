@@ -267,20 +267,55 @@ def test_control_handlers_are_implemented() -> None:
     assert get_handler(NodeKind.OUTPUT)(nodes["o"], ctx) == 3
 
 
-def test_workflow_handlers_still_pending() -> None:
-    """工作流 7 种节点由 A6 实现，现在调用仍要明确报错（不能静默返回 None）。"""
+def test_workflow_handlers_are_implemented() -> None:
+    """A6 交付后，7 种工作流 handler 都必须能真的干活（不再抛 NotImplementedError）。"""
+    from engines.context import StateContext
+    from ir.flow_ir import load_graph, parse_graph
+
+    sub = load_graph(FIXTURES / "sum_to_n.flow.json")
+    graph = parse_graph(
+        {
+            "domain": "workflow",
+            "name": "workflow_smoke",
+            "nodes": [
+                {"id": "s", "kind": "START"},
+                {"id": "t", "kind": "TRY"},
+                {"id": "sub", "kind": "SUBFLOW", "params": {"ref": "sum", "inputs": {"n": 2}}},
+                {"id": "p", "kind": "PARALLEL"},
+                {"id": "call", "kind": "TOOL_CALL", "params": {"tool": "echo", "value": "ok"}},
+                {"id": "w", "kind": "WAIT", "params": {"ms": 1}},
+                {"id": "j", "kind": "JOIN"},
+                {"id": "h", "kind": "HUMAN", "params": {"prompt": "继续？"}},
+                {"id": "comp", "kind": "TOOL_CALL", "params": {"tool": "echo", "value": "c"}},
+                {"id": "e", "kind": "END"},
+            ],
+            "edges": [
+                {"from": "s", "to": "t"},
+                {"from": "t", "to": "sub"},
+                {"from": "t", "to": "comp", "type": "error"},
+                {"from": "sub", "to": "p"},
+                {"from": "p", "to": "call"},
+                {"from": "p", "to": "w"},
+                {"from": "call", "to": "j"},
+                {"from": "w", "to": "j"},
+                {"from": "j", "to": "h"},
+                {"from": "comp", "to": "h"},
+                {"from": "h", "to": "e"},
+            ],
+            "provenance": {"source": "manual"},
+        }
+    )
     load_default_handlers()
-    for kind in (
-        NodeKind.SUBFLOW,
-        NodeKind.PARALLEL,
-        NodeKind.JOIN,
-        NodeKind.TOOL_CALL,
-        NodeKind.HUMAN,
-        NodeKind.WAIT,
-        NodeKind.TRY,
-    ):
-        with pytest.raises(NotImplementedError):
-            get_handler(kind)(None, None)  # type: ignore[arg-type]
+    ctx = StateContext(graph, {}, subflows={"sum": sub})
+    nodes = graph.node_map
+
+    assert get_handler(NodeKind.SUBFLOW)(nodes["sub"], ctx) == {"out_total": 3}
+    assert get_handler(NodeKind.PARALLEL)(nodes["p"], ctx) == {"branches": ["call", "w"]}
+    assert get_handler(NodeKind.TOOL_CALL)(nodes["call"], ctx) == "ok"
+    assert get_handler(NodeKind.WAIT)(nodes["w"], ctx) == pytest.approx(0.001)
+    assert get_handler(NodeKind.JOIN)(nodes["j"], ctx) == {"joined": ["call", "w"]}
+    assert get_handler(NodeKind.HUMAN)(nodes["h"], ctx)["approved"] is True
+    assert get_handler(NodeKind.TRY)(nodes["t"], ctx) == {"error_handler": "comp"}
 
 
 def test_default_registry_reachable() -> None:

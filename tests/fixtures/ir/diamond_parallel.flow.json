@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0",
+  "domain": "workflow",
+  "name": "并行审批后汇总",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "START",
+      "label": "开始",
+      "position": { "x": 0, "y": 160 }
+    },
+    {
+      "id": "fan",
+      "kind": "PARALLEL",
+      "label": "并行分发",
+      "position": { "x": 160, "y": 160 }
+    },
+    {
+      "id": "fetch",
+      "kind": "TOOL_CALL",
+      "label": "拉取数据",
+      "params": { "tool": "echo", "value": { "rows": 3 } },
+      "position": { "x": 340, "y": 60 }
+    },
+    {
+      "id": "warmup",
+      "kind": "WAIT",
+      "label": "预热 50ms",
+      "params": { "ms": 50 },
+      "position": { "x": 340, "y": 260 }
+    },
+    {
+      "id": "join",
+      "kind": "JOIN",
+      "label": "汇合",
+      "position": { "x": 540, "y": 160 }
+    },
+    {
+      "id": "approve",
+      "kind": "HUMAN",
+      "label": "人工确认",
+      "params": { "prompt": "数据已就绪，是否继续？" },
+      "position": { "x": 700, "y": 160 }
+    },
+    {
+      "id": "report",
+      "kind": "OUTPUT",
+      "label": "输出结论",
+      "params": { "expr": "'并行分支已完成并汇合'", "var": "conclusion" },
+      "position": { "x": 860, "y": 160 }
+    },
+    {
+      "id": "end",
+      "kind": "END",
+      "label": "结束",
+      "position": { "x": 1020, "y": 160 }
+    }
+  ],
+  "edges": [
+    { "from": "start", "to": "fan" },
+    { "from": "fan", "to": "fetch" },
+    { "from": "fan", "to": "warmup" },
+    { "from": "fetch", "to": "join", "type": "join", "join_key": "g1" },
+    { "from": "warmup", "to": "join", "type": "join", "join_key": "g1" },
+    { "from": "join", "to": "approve" },
+    { "from": "approve", "to": "report" },
+    { "from": "report", "to": "end" }
+  ],
+  "variables": {},
+  "provenance": {
+    "source": "manual",
+    "confidence": 1.0,
+    "needs_review": false
+  }
+}

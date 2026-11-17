@@ -6,7 +6,7 @@
     python main.py check      # 同上，显式
     python main.py ui         # 启动 Streamlit 界面（需 C 的 interface/app.py 就绪）
     python main.py kinds      # 列出节点类型、必填参数与 handler 注册状态
-    python main.py run x.flow.json -i n=7   # 执行图并打印逐步事件流（A4）
+    python main.py run x.flow.json -i n=7   # 执行图（flowchart/workflow 自动分派）并打印事件流
     python main.py version    # 打印关键依赖版本
 
 说明：``main.py`` 在任何人合并到 main 前都必须能跑起来（协作规范第 7 节）。
@@ -37,6 +37,8 @@ CHECKS = [
     "engines.expression",
     "engines.context",
     "engines.execution_engine",
+    "engines.workflow_scheduler",
+    "engines.dispatch",
     "services",
 ]
 
@@ -187,15 +189,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     import json
     from dataclasses import asdict
 
+    from engines.dispatch import run_graph
     from engines.errors import EngineError
-    from engines.execution_engine import execute_graph
     from ir.flow_ir import load_graph
 
     graph = load_graph(args.file)
     inputs = _parse_inputs(args.input)
 
     try:
-        result = execute_graph(graph, inputs, max_steps=args.max_steps)
+        result = run_graph(graph, inputs, max_steps=args.max_steps)
     except EngineError as exc:
         print(f"执行失败（结构性错误，图本身有问题）：{exc}")
         return 2
@@ -242,7 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--domain", choices=("flowchart", "workflow"), help="只看某个 domain 可用的节点"
     )
     kinds.set_defaults(func=cmd_kinds)
-    run = sub.add_parser("run", help="执行一个 .flow.json 并打印事件流（A4）")
+    run = sub.add_parser("run", help="执行一个 .flow.json 并打印事件流（A4/A6 按 domain 分派）")
     run.add_argument("file", help="图文件路径（.flow.json）")
     run.add_argument(
         "-i",

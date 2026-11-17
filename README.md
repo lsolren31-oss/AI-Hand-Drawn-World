@@ -69,14 +69,18 @@ python main.py ui
 │   ├── expression.py           # ★ 受限表达式求值器（AST 白名单，不用 eval）
 │   ├── context.py              # ★ 执行上下文：变量环境 + 输入类型转换 + 快照
 │   ├── execution_engine.py     # ★ flowchart 解释器：事件流 / 分支选边 / max_steps（A4）
-│   ├── workflow_scheduler.py   # DAG 调度（A6，待建）
+│   ├── workflow_scheduler.py   # ★ DAG 调度：并行批次 / 汇合 / TRY 补偿 / 重试（A6）
+│   ├── dispatch.py             # ★ 按 domain 分派解释器或调度器
+│   ├── subflow.py              # ★ 子流程递归执行（深度上限 10）
 │   ├── logic_validator.py      # 逻辑诊断（A8，待建）
 │   ├── code_generator.py       # 代码生成（B5，待建）
 │   ├── test_generator.py       # 测试生成（B7，待建）
-│   ├── handlers/               # ★ 内置节点 handler（控制流 8 种已实现，工作流待 A6）
+│   ├── handlers/               # ★ 内置节点 handler（15 种全部已实现）
 │   │   ├── control.py          # 控制流：输入/输出/处理/判断/循环
 │   │   └── workflow.py         # 工作流：子流程/并行/汇合/工具/审批/等待/异常
-│   └── tool_adapters/          # http / delay / subflow（A7）
+│   └── tool_adapters/          # ★ 适配器注册表 + echo / delay / http / subflow（A7）
+│       ├── __init__.py         # 注册表与 AdapterError
+│       └── builtin.py          # 内置四件套（http 受白名单与超时约束）
 ├── inputs/                     # 输入通道（B）
 │   ├── text_adapter.py         # 文字 → IR（B3，待建）
 │   └── sketch_adapter.py 等    # 手绘链路（B8~B12，待建）
@@ -324,9 +328,9 @@ python main.py kinds --domain workflow  # 只看工作流可用的 13 种
 | 状态 | 节点 |
 |---|---|
 | 已实现 | 控制流 8 种：`START`、`END`、`INPUT`、`OUTPUT`、`PROCESS`、`CONDITION`、`WHILE`、`FOR` |
-| 待 A6 实现 | 工作流 7 种：`SUBFLOW`、`PARALLEL`、`JOIN`、`TOOL_CALL`、`HUMAN`、`WAIT`、`TRY` |
+| 已实现 | 工作流 7 种：`SUBFLOW`、`PARALLEL`、`JOIN`、`TOOL_CALL`、`HUMAN`、`WAIT`、`TRY` |
 
-`get_handler()` 对 15 种全部可取（A3 验收），调用未实现的工作流节点会明确报错并指出归 A6。
+`get_handler()` 对 15 种全部可取（A3 验收），15 种 handler 现在都有实现（A4 控制流 / A6 工作流）。
 
 ## 执行引擎（A4）
 
@@ -359,7 +363,7 @@ handler **不做循环、不决定下一步**：`WHILE` 只返回条件 bool，�
 
 ### 错误策略
 
-- **结构性错误直接抛异常**：没有 START、节点没注册 handler、workflow 域（等 A6）——调用方用错了。
+- **结构性错误直接抛异常**：没有 START、节点没注册 handler、domain 与执行器不匹配——调用方用错了。
 - **运行期错误进 `ExecutionResult`**：表达式写错、缺输入、分支选不到边——返回 `success=False`，
   事件流保留到出错那一步，`error` 里带节点 id，界面能高亮。
 - **handler 内部的真 bug 不吞**：只捕获 `EngineError`，`RuntimeError` 之类照常抛栈，便于调试。
@@ -387,6 +391,77 @@ handler **不做循环、不决定下一步**：`WHILE` 只返回条件 bool，�
 python main.py run tests/fixtures/ir/sum_to_n.flow.json -i n=4   # 逐步事件流
 python main.py run tests/fixtures/ir/odd_even.flow.json -i n=7 --json   # 给界面联调
 ```
+
+## 工作流调度（A6）与工具适配器（A7）
+
+### 一句话模型
+
+**反复求"哪些节点可以跑了"，把这一批一起跑掉，再重新求。**
+不引入常驻队列、不做优先级排序——DAG 的语义足够用，
+而且每批结果都落成一条 `StepEvent`，C 的回放逻辑与流程图**完全一致**。
+
+| 概念 | 流程图（A4） | 工作流（A6） |
+|---|---|---|
+| 推进方式 | 一次一步，沿边跳 | 一批一步，同批并发 |
+| 并行 | 不支持（多出口报错） | `PARALLEL` 多出口 → 同批线程池并发 |
+| 汇合 | 无 | `JOIN`：等前驱"完成或跳过" |
+| 异常 | `success=False` 中止 | `TRY` + `type="error"` 边补偿后继续 |
+| 重试 | 无（演示不需要） | `node.retry.times` + `fixed`/`exponential` |
+
+### 状态机与三条判定规则
+
+```text
+PENDING ──(所有入边前驱 DONE)──▶ READY ──▶ DONE
+   │                               │
+   │(失败 / 分支没走)              └──▶ FAILED（TRY 补偿 或 整体中止）
+   ▼
+SKIPPED（branch: 可合并继续 / failure: 下游跟着死）
+```
+
+1. **条件分支**：`CONDITION` 未选中的 conditional 边被"封锁"，下游自然 SKIPPED，
+   出现 `status="skipped"` 事件，界面可以把分支灰掉；
+2. **汇合**：多入边 + 至少一路 DONE 就 READY —— 条件分支灰掉一路，汇合点照样走得到；
+3. **异常补偿**：`TRY` 执行前预计算"保护范围"（正常出边可达、且不被 error 分支共享的节点）。
+   范围内节点失败 → 范围剩余节点 SKIPPED、error 边解锁、补偿分支执行；
+   与补偿分支共享的节点（汇合点、收尾节点）**不会被跳过**，否则补偿跑完回不到主干。
+
+### 工具适配器（A7）
+
+`TOOL_CALL` 只写 `params: {"tool": "http", ...}`，**不直接 import requests**：
+
+| 适配器 | 用途 | 参数 |
+|---|---|---|
+| `echo` | 原样返回，测试 / 演示用，零 IO | `value` / `args` |
+| `delay` | 延时（上限 10s，返回实际等待） | `seconds` / `ms` |
+| `http` | HTTP 请求 | `url` / `method` / `headers` / `json` / `timeout` |
+| `subflow` | 调用另一张图（等价 `SUBFLOW` 节点） | `ref` / `flow_id` / `inputs` |
+
+三道闸门：只允许 http/https（拒 `file://`）、`HTTP_ALLOWED_HOSTS` 非空时按域名后缀白名单、
+超时取 `params["timeout"]` 或 `HTTP_TIMEOUT`。失败统一抛 `AdapterError`，
+由调度器决定"重试 / 补偿 / 中止"。自定义适配器：
+
+```python
+from engines.tool_adapters import register_adapter
+register_adapter("webhook", my_fn)   # my_fn(node, ctx) -> Any
+```
+
+### 人工审批（A6 降级版，别当成完整实现）
+
+`HUMAN` 节点**不做进程内挂起**——没有持久化执行状态就没有可靠的唤醒机制，假装支持只会更糟。
+当前语义是"要么已批，要么报未完成"：
+
+1. `inputs["approve_<节点id>"]` 有值 → 按它判定（界面审批后重跑，推荐）；
+2. 没有则看 `params["auto_approve"]`（默认 `true`，事件里标注"演示模式自动通过"）；
+3. 判为否 → 返回 `success=False`，`error` 里写明节点 id 与 `approve_<id>=true` 提示。
+
+### 子流程
+
+```python
+AppService().execute(workflow, {"n": 5}, subflows={"sum": sum_graph})
+```
+
+`SUBFLOW.params.ref` 在 `subflows` 里查图；`inputs` 里写 `"$n"` 表示取当前变量，
+否则当字面量；`output_var` 可把子图 outputs 整体写回变量。嵌套上限 10 层，防循环引用。
 
 ## 三条铁律
 

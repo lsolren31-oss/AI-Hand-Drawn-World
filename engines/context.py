@@ -67,7 +67,14 @@ class StateContext:
     跑完由 ``ExecutionResult`` 带走 ``outputs`` 与变量快照。
     """
 
-    def __init__(self, graph: FlowGraph, inputs: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        graph: FlowGraph,
+        inputs: Mapping[str, Any] | None = None,
+        *,
+        subflows: Mapping[str, FlowGraph] | None = None,
+        depth: int = 0,
+    ) -> None:
         self.graph = graph
         raw_inputs: dict[str, Any] = dict(inputs or {})
         #: 变量环境（可读写；内部键以 ``__s2w_`` 开头）
@@ -80,6 +87,10 @@ class StateContext:
         }
         #: OUTPUT 节点产出，键为节点 id 或 ``params["var"]``
         self.outputs: dict[str, Any] = {}
+        #: 可调用的子图（SUBFLOW 节点按名字取，见 engines/subflow.py）
+        self.subflows: dict[str, FlowGraph] = dict(subflows or {})
+        #: 子流程嵌套深度（0 = 顶层）
+        self.depth: int = depth
 
     # ---------- 协议要求 ----------
     def assign(self, statement: str) -> dict[str, Any]:

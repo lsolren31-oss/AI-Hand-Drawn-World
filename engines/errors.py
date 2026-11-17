@@ -11,7 +11,7 @@
 | `InputError` | 外部传入 / 声明默认值无法转成声明的类型 | 解释器在 `run()` 开头就失败，不进循环 |
 
 **结构性错误抛异常、运行期错误进 `ExecutionResult`**：
-「图里没有 START」「节点没有 handler」「workflow 尚未支持」属于调用方用错了，
+「图里没有 START」「节点没有 handler」「domain 与执行器不匹配」属于调用方用错了，
 必须立刻炸；而「表达式写错」「少传一个输入」属于用户数据问题，
 应该带着完整事件流返回 `success=False`，让 C 的页面能定位到具体节点。
 """
@@ -67,6 +67,23 @@ class StepLimitExceeded(EngineError):
     """步数超限（大概率死循环）。消息里带最近访问路径，否则没法排查。"""
 
 
+class PendingApproval(EngineError):
+    """HUMAN 节点需要人工确认，但本次执行没有拿到审批结果。
+
+    A6 的降级策略：**不做挂起恢复**（进程内没有可靠的唤醒机制），
+    而是把这次执行判为"未完成"，在 ``error`` 里带上节点 id 与提示语。
+    C 可以在界面收集审批结果后带 ``approve_<节点id>=true`` 重跑。
+    """
+
+    def __init__(self, node_id: str, prompt: str) -> None:
+        self.node_id = node_id
+        self.prompt = prompt
+        super().__init__(
+            f"等待人工审批（节点 {node_id}）：{prompt or '<无提示>'}。"
+            f'确认后请带输入 approve_{node_id}=true 重新执行'
+        )
+
+
 __all__ = [
     "AssignmentError",
     "EngineError",
@@ -74,5 +91,6 @@ __all__ = [
     "InputError",
     "MissingInputError",
     "NodeExecutionError",
+    "PendingApproval",
     "StepLimitExceeded",
 ]

@@ -43,16 +43,26 @@ class AppService:
         """逻辑诊断，返回问题列表（空列表 = 通过）。"""
         raise _todo("A8", "成员 A")
 
-    def execute(self, graph: FlowGraph, inputs: dict) -> ExecutionResult:
+    def execute(
+        self,
+        graph: FlowGraph,
+        inputs: dict | None = None,
+        *,
+        subflows: dict[str, FlowGraph] | None = None,
+    ) -> ExecutionResult:
         """执行图，返回带完整事件流的执行结果。
 
-        实现于 A4：委派 ``engines.execution_engine.execute_graph``。
-        结构性错误（workflow 域、节点未注册）会抛异常；运行期错误
-        （表达式写错、缺输入）返回 ``success=False`` 并保留事件流。
-        """
-        from engines.execution_engine import execute_graph  # 延迟 import：门面保持轻量
+        实现于 A4/A6：按 ``graph.domain`` 分派到 flowchart 解释器或 workflow 调度器。
+        结构性错误（domain 不支持、节点未注册）会抛异常；运行期错误
+        （表达式写错、缺输入、工具调用失败）返回 ``success=False`` 并保留事件流。
 
-        return execute_graph(graph, inputs or {})
+        ``subflows`` 是 A6 新增的**可选**参数：``SUBFLOW`` 节点按 ``params["ref"]``
+        从里面取子图。不传时子流程节点会明确报"找不到子流程"，
+        不会静默跳过——C 的 mock 只需镜像这个关键字参数。
+        """
+        from engines.dispatch import run_graph  # 延迟 import：门面保持轻量
+
+        return run_graph(graph, inputs or {}, subflows=subflows)
 
     # ---------- 生成 ----------
     def generate_code(self, graph: FlowGraph) -> str:

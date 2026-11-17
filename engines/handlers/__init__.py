@@ -21,10 +21,10 @@ DEFAULT_REGISTRY.assert_all_registered(graph)   # 执行前确认图里用到的
 | 状态 | 节点 |
 |---|---|
 | 已实现（A4） | `START`、`END`、`INPUT`、`OUTPUT`、`PROCESS`、`CONDITION`、`WHILE`、`FOR` |
-| 待 A6 实现 | `SUBFLOW`、`PARALLEL`、`JOIN`、`TOOL_CALL`、`HUMAN`、`WAIT`、`TRY`（函数体为 `NotImplementedError` 并写明预期行为） |
+| 已实现（A6） | `SUBFLOW`、`PARALLEL`、`JOIN`、`TOOL_CALL`、`HUMAN`、`WAIT`、`TRY` |
 
-`get_handler()` 对全部 15 种都能取到函数（A3 验收要求），调用未实现的工作流节点会明确报错，
-不会静默返回 None 让错误跑到下游。
+`get_handler()` 对全部 15 种都能取到函数（A3 验收要求），且 15 种都有实现。
+编排类节点（PARALLEL / JOIN / TRY）的并发与等待语义在调度器里，handler 只声明意图。
 """
 
 from __future__ import annotations
