@@ -6,7 +6,7 @@
 ## 关键里程碑
 
 - [x] **D1** IR 冻结（A2 已交付，`0fa3319`）
-- [ ] **D4** 执行引擎能逐步跑出事件流 → C 的可视化页可真实联调
+- [x] **D4** 执行引擎能逐步跑出事件流 → C 的可视化页可真实联调（A4 已交付）
 - [ ] **D7** 诊断 + 代码生成可用 → 比赛案例可演示
 - [ ] **D9** Mock 全部切真实服务 → 端到端打通
 - [ ] **D14** 最终验收 + 录制 Demo
@@ -17,9 +17,9 @@
 
 - [x] D1 · A1 项目骨架、依赖、目录（`requirements*.txt`、`config.py`、目录树）
 - [x] D1 · A2 冻结 IR schema（`ir/flow_ir.py`、`ir/validation.py`、两个示例图、JSON Schema）
-- [ ] D2 · A3 节点注册表（`ir/registry.py`，按 kind 取 handler，未注册报错清晰）
-- [ ] D3 · A4 flowchart 解释器（顺序 / 判断）
-- [ ] D4 · A4+ A4 循环 + 事件流跑通（**里程碑**）
+- [x] D2 · A3 节点注册表（`ir/registry.py`，按 kind 取 handler，未注册报错清晰）
+- [x] D3 · A4 flowchart 解释器（顺序 / 判断）
+- [x] D4 · A4+ A4 循环 + 事件流跑通（**里程碑**）
 - [ ] D5 · A6 DAG 调度器（拓扑 / 并行 / 汇合）
 - [ ] D6 · A7 工具适配器 + 重试（http / delay / subflow）
 - [ ] D7 · A8 逻辑诊断 + 单测（5 类错误全中）

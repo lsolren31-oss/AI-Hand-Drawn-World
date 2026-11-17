@@ -44,8 +44,15 @@ class AppService:
         raise _todo("A8", "成员 A")
 
     def execute(self, graph: FlowGraph, inputs: dict) -> ExecutionResult:
-        """执行图，返回带完整事件流的执行结果。"""
-        raise _todo("A4 ~ A6", "成员 A")
+        """执行图，返回带完整事件流的执行结果。
+
+        实现于 A4：委派 ``engines.execution_engine.execute_graph``。
+        结构性错误（workflow 域、节点未注册）会抛异常；运行期错误
+        （表达式写错、缺输入）返回 ``success=False`` 并保留事件流。
+        """
+        from engines.execution_engine import execute_graph  # 延迟 import：门面保持轻量
+
+        return execute_graph(graph, inputs or {})
 
     # ---------- 生成 ----------
     def generate_code(self, graph: FlowGraph) -> str:

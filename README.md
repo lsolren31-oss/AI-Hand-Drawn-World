@@ -65,12 +65,15 @@ python main.py ui
 │   └── registry.py             # ★ 节点注册表：kind→handler + 节点元数据（A3）
 ├── engines/                    # 引擎（A/B）
 │   ├── types.py                # ★ StepEvent / ExecutionResult / Issue / TestCase / TestReport
-│   ├── execution_engine.py     # flowchart 解释器（A4，待建）
+│   ├── errors.py               # ★ 引擎错误类型（表达式错 / 缺输入 / 步数超限）
+│   ├── expression.py           # ★ 受限表达式求值器（AST 白名单，不用 eval）
+│   ├── context.py              # ★ 执行上下文：变量环境 + 输入类型转换 + 快照
+│   ├── execution_engine.py     # ★ flowchart 解释器：事件流 / 分支选边 / max_steps（A4）
 │   ├── workflow_scheduler.py   # DAG 调度（A6，待建）
 │   ├── logic_validator.py      # 逻辑诊断（A8，待建）
 │   ├── code_generator.py       # 代码生成（B5，待建）
 │   ├── test_generator.py       # 测试生成（B7，待建）
-│   ├── handlers/               # ★ 内置节点 handler（START/END 已实现，其余 A4 填充）
+│   ├── handlers/               # ★ 内置节点 handler（控制流 8 种已实现，工作流待 A6）
 │   │   ├── control.py          # 控制流：输入/输出/处理/判断/循环
 │   │   └── workflow.py         # 工作流：子流程/并行/汇合/工具/审批/等待/异常
 │   └── tool_adapters/          # http / delay / subflow（A7）
@@ -88,6 +91,9 @@ python main.py ui
 ├── storage/                    # 项目存储（C8，待建）
 ├── tests/                      # 单测
 │   ├── test_ir_schema.py       # IR 契约测试（42 条，含 S001~S011）
+│   ├── test_registry.py        # 节点注册表契约（A3）
+│   ├── test_expression.py      # 表达式白名单：正向子集 + 必须拒绝的语法
+│   ├── test_execution_engine.py # 解释器：事件流 / 快照隔离 / 死循环 / 边界
 │   ├── test_skeleton.py        # 骨架冒烟测试
 │   └── fixtures/ir/            # ★ A2 验收样例：奇偶数 / 累加
 │       ├── odd_even.flow.json
@@ -317,10 +323,70 @@ python main.py kinds --domain workflow  # 只看工作流可用的 13 种
 
 | 状态 | 节点 |
 |---|---|
-| 已实现（无操作） | `START`、`END` |
-| 待 A4 实现 | 其余 13 种，函数体为 `NotImplementedError` 并写明预期行为 |
+| 已实现 | 控制流 8 种：`START`、`END`、`INPUT`、`OUTPUT`、`PROCESS`、`CONDITION`、`WHILE`、`FOR` |
+| 待 A6 实现 | 工作流 7 种：`SUBFLOW`、`PARALLEL`、`JOIN`、`TOOL_CALL`、`HUMAN`、`WAIT`、`TRY` |
 
-骨架阶段 `get_handler()` 对 15 种全部可取（A3 验收），调用未实现的会明确报错。
+`get_handler()` 对 15 种全部可取（A3 验收），调用未实现的工作流节点会明确报错并指出归 A6。
+
+## 执行引擎（A4）
+
+### 分层与边界
+
+| 层 | 负责 | 文件 |
+|---|---|---|
+| handler | **单节点语义**：赋值、求值、调工具。条件类返回 bool | `engines/handlers/*` |
+| 解释器 | 下一步去哪、分支选边、`max_steps`、事件流 | `engines/execution_engine.py` |
+| 调度器 | 并行批次、拓扑序、汇合、重试 | `engines/workflow_scheduler.py`（A6） |
+
+handler **不做循环、不决定下一步**：`WHILE` 只返回条件 bool，循环由解释器把执行流带回循环头，
+这样每一轮都能产生事件，也才能被 `max_steps` 兜住。
+
+### 事件流契约（C 的可视化页只认这个）
+
+每访问一个节点产生一条 `StepEvent`，`step` 从 1 连续递增：
+
+| 字段 | 含义 | 界面怎么用 |
+|---|---|---|
+| `step` | 第几步 | 时间轴序号 |
+| `node_id` / `kind` | 当前节点 | 高亮画布上的节点 |
+| `action` | `进入` / `执行` / `判断` / `结束` | 选图标 |
+| `variables` | **该步结束时的变量深拷贝快照** | 刷新变量表 |
+| `result` | 节点产出（判断节点是 bool） | 气泡显示 |
+| `next_node` | 下一步去哪（末步为 None） | 画"走到哪了" |
+| `status` / `message` | `success` / `failed` + 一句人话 | 红色标记失败节点 |
+
+**快照是深拷贝**：界面回放时每条事件看到的是"当时的变量"，不是最终值。
+
+### 错误策略
+
+- **结构性错误直接抛异常**：没有 START、节点没注册 handler、workflow 域（等 A6）——调用方用错了。
+- **运行期错误进 `ExecutionResult`**：表达式写错、缺输入、分支选不到边——返回 `success=False`，
+  事件流保留到出错那一步，`error` 里带节点 id，界面能高亮。
+- **handler 内部的真 bug 不吞**：只捕获 `EngineError`，`RuntimeError` 之类照常抛栈，便于调试。
+
+### 表达式语言（A4 定稿，B5 生成代码必须对齐）
+
+图里的表达式来自 LLM / 手绘识别，是不可信输入，因此**不使用 `eval`**：
+`str → ast.parse → 逐节点白名单校验 → 自己递归求值`。
+
+| 类别 | 允许 |
+|---|---|
+| 字面量 | int / float / str / bool / None，list / tuple / dict / set |
+| 算术 | `+ - * / // % **`（幂指数 ≤ 64） |
+| 比较 | `== != < <= > >= in not in`（支持链式 `1 < x < 10`） |
+| 布尔 | `and or not`（短路，返回操作数，与 Python 一致） |
+| 三元 | `a if cond else b`（惰性） |
+| 下标 | `x[i]`、切片 `x[a:b:c]` |
+| 函数 | `abs/all/any/bool/float/int/len/max/min/range/round/sorted/str/sum` |
+
+**刻意不支持**：属性访问、方法调用、lambda、推导式、f-string、`*args/**kwargs`、`:=`、位运算。
+赋值语句（`PROCESS`）只允许单变量赋值：`total = total + i`、`i += 1`、`a = 1; b = 2`；
+链式赋值、元组解包、属性/下标赋值都会带"该怎么写"的提示报错。
+
+```bash
+python main.py run tests/fixtures/ir/sum_to_n.flow.json -i n=4   # 逐步事件流
+python main.py run tests/fixtures/ir/odd_even.flow.json -i n=7 --json   # 给界面联调
+```
 
 ## 三条铁律
 

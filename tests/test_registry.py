@@ -228,10 +228,57 @@ def test_start_and_end_are_noop() -> None:
     assert get_handler(NodeKind.END)(None, None) is None    # type: ignore[arg-type]
 
 
-def test_unimplemented_handlers_raise_loudly() -> None:
-    """骨架阶段未实现的 handler 必须明确报错，不能静默返回 None。"""
+def test_control_handlers_are_implemented() -> None:
+    """A4 交付后，8 种控制流 handler 必须能真的干活（不再抛 NotImplementedError）。"""
+    from engines.context import StateContext
+    from ir.flow_ir import parse_graph
+
+    graph = parse_graph(
+        {
+            "domain": "flowchart",
+            "name": "registry_smoke",
+            "nodes": [
+                {"id": "s", "kind": "START"},
+                {"id": "nin", "kind": "INPUT", "params": {"var": "n"}},
+                {"id": "p", "kind": "PROCESS", "params": {"assign": "x = n + 1"}},
+                {"id": "c", "kind": "CONDITION", "params": {"expr": "x > 1"}},
+                {"id": "o", "kind": "OUTPUT", "params": {"expr": "x"}},
+                {"id": "e", "kind": "END"},
+            ],
+            "edges": [
+                {"from": "s", "to": "nin"},
+                {"from": "nin", "to": "p"},
+                {"from": "p", "to": "c"},
+                {"from": "c", "to": "o", "label": "True", "type": "conditional"},
+                {"from": "c", "to": "e", "label": "False", "type": "conditional"},
+                {"from": "o", "to": "e"},
+            ],
+            "variables": {"n": {"type": "int", "default": 2}},
+            "provenance": {"source": "manual"},
+        }
+    )
     load_default_handlers()
-    for kind in (NodeKind.PROCESS, NodeKind.INPUT, NodeKind.OUTPUT, NodeKind.CONDITION):
+    ctx = StateContext(graph, {"n": 2})
+    nodes = graph.node_map
+
+    assert get_handler(NodeKind.INPUT)(nodes["nin"], ctx) == 2
+    assert get_handler(NodeKind.PROCESS)(nodes["p"], ctx) == 3
+    assert get_handler(NodeKind.CONDITION)(nodes["c"], ctx) is True
+    assert get_handler(NodeKind.OUTPUT)(nodes["o"], ctx) == 3
+
+
+def test_workflow_handlers_still_pending() -> None:
+    """工作流 7 种节点由 A6 实现，现在调用仍要明确报错（不能静默返回 None）。"""
+    load_default_handlers()
+    for kind in (
+        NodeKind.SUBFLOW,
+        NodeKind.PARALLEL,
+        NodeKind.JOIN,
+        NodeKind.TOOL_CALL,
+        NodeKind.HUMAN,
+        NodeKind.WAIT,
+        NodeKind.TRY,
+    ):
         with pytest.raises(NotImplementedError):
             get_handler(kind)(None, None)  # type: ignore[arg-type]
 

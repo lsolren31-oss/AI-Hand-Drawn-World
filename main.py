@@ -5,6 +5,8 @@
     python main.py            # 环境自检（默认）
     python main.py check      # 同上，显式
     python main.py ui         # 启动 Streamlit 界面（需 C 的 interface/app.py 就绪）
+    python main.py kinds      # 列出节点类型、必填参数与 handler 注册状态
+    python main.py run x.flow.json -i n=7   # 执行图并打印逐步事件流（A4）
     python main.py version    # 打印关键依赖版本
 
 说明：``main.py`` 在任何人合并到 main 前都必须能跑起来（协作规范第 7 节）。
@@ -32,6 +34,9 @@ CHECKS = [
     "config",
     "ir.flow_ir",
     "engines.types",
+    "engines.expression",
+    "engines.context",
+    "engines.execution_engine",
     "services",
 ]
 
@@ -153,6 +158,79 @@ def cmd_kinds(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_inputs(pairs: list[str] | None) -> dict:
+    """把 ``-i n=7 -i name=abc`` 解析成 ``{"n": 7, "name": "abc"}``。
+
+    值一律先按 JSON 解析（``7`` / ``3.5`` / ``true`` / ``"文本"`` / ``[1,2]`` 都支持），
+    解析失败则当普通字符串——所以中文输入不加引号也能用。
+    """
+    import json
+
+    result: dict = {}
+    for pair in pairs or []:
+        if "=" not in pair:
+            raise SystemExit(f"--input 需要 键=值 形式，收到 {pair!r}")
+        key, raw = pair.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise SystemExit(f"--input 的键不能为空：{pair!r}")
+        text = raw.strip()
+        try:
+            result[key] = json.loads(text)
+        except json.JSONDecodeError:
+            result[key] = text
+    return result
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """执行一个 .flow.json，打印逐步事件流与最终输出（演示 / 自测用）。"""
+    import json
+    from dataclasses import asdict
+
+    from engines.errors import EngineError
+    from engines.execution_engine import execute_graph
+    from ir.flow_ir import load_graph
+
+    graph = load_graph(args.file)
+    inputs = _parse_inputs(args.input)
+
+    try:
+        result = execute_graph(graph, inputs, max_steps=args.max_steps)
+    except EngineError as exc:
+        print(f"执行失败（结构性错误，图本身有问题）：{exc}")
+        return 2
+
+    if args.json:
+        print(json.dumps(asdict(result), ensure_ascii=False, indent=2, default=str))
+        return 0 if result.success else 1
+
+    print(f"图 {graph.name!r}（{graph.domain.value}）· {len(graph.nodes)} 节点 · 输入 {inputs or '{}'}")
+    print("-" * 108)
+    print("  ".join(_pad(h, w) for h, w in zip(("步", "节点", "动作", "状态"), (4, 16, 8, 8), strict=True))
+          + "  说明")
+    print("-" * 108)
+    for event in result.events:
+        cells = (
+            str(event.step),
+            event.node_id,
+            event.action,
+            "失败" if event.status == "failed" else "成功",
+        )
+        prefix = "  ".join(_pad(c, w) for c, w in zip(cells, (4, 16, 8, 8), strict=True))
+        print(f"{prefix}  {event.message}")
+    print("-" * 108)
+
+    print(f"步数 {result.steps} · 结果 {'成功' if result.success else '失败'}")
+    if result.outputs:
+        print("输出：")
+        for name, value in result.outputs.items():
+            print(f"  {name} = {value!r}")
+    print(f"最终变量：{result.final_variables}")
+    if result.error:
+        print(f"错误：{result.error}")
+    return 0 if result.success else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Sketch2World 启动入口")
     sub = parser.add_subparsers(dest="command")
@@ -164,6 +242,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--domain", choices=("flowchart", "workflow"), help="只看某个 domain 可用的节点"
     )
     kinds.set_defaults(func=cmd_kinds)
+    run = sub.add_parser("run", help="执行一个 .flow.json 并打印事件流（A4）")
+    run.add_argument("file", help="图文件路径（.flow.json）")
+    run.add_argument(
+        "-i",
+        "--input",
+        action="append",
+        metavar="键=值",
+        help="执行输入，可重复；值按 JSON 解析（如 -i n=7 -i name=小明）",
+    )
+    run.add_argument("--max-steps", type=int, default=None, help="覆盖最大步数（默认取配置 1000）")
+    run.add_argument("--json", action="store_true", help="以 JSON 输出完整事件流（给界面联调用）")
+    run.set_defaults(func=cmd_run)
     return parser
 
 
