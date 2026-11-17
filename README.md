@@ -42,7 +42,10 @@ python main.py ui
 ├── requirements-cv.txt         # 手绘链路（需 3.11/3.12，paddle 无 3.13 wheel）
 ├── pyproject.toml              # pytest / ruff 配置
 ├── ir/                         # 统一 IR（A）
-│   ├── flow_ir.py              # ★ v1.0 冻结，只增不改
+│   ├── flow_ir.py              # ★ v1.0 冻结：模型 + 字段级校验 + 序列化
+│   ├── validation.py           # ★ v1.0 冻结：图级结构校验 S001~S011 + 参数契约表
+│   ├── flow_graph.schema.json  # ★ 导出的 JSON Schema（B2 的 LLM 约束直接用）
+│   ├── __main__.py             # python -m ir 入口
 │   └── registry.py             # 节点注册表（A3，待建）
 ├── engines/                    # 引擎（A/B）
 │   ├── types.py                # ★ StepEvent / ExecutionResult / Issue / TestCase / TestReport
@@ -65,12 +68,131 @@ python main.py ui
 │   └── *_page.py               # 上传 / 校正 / 执行 / 报告
 ├── storage/                    # 项目存储（C8，待建）
 ├── tests/                      # 单测
-│   └── test_skeleton.py        # 骨架冒烟测试（已就绪）
+│   ├── test_ir_schema.py       # IR 契约测试（42 条，含 S001~S011）
+│   ├── test_skeleton.py        # 骨架冒烟测试
+│   └── fixtures/ir/            # ★ A2 验收样例：奇偶数 / 累加
+│       ├── odd_even.flow.json
+│       └── sum_to_n.flow.json
 ├── assets/examples/            # 案例素材（C9）
 ├── data/projects/              # 运行时项目存档（*.flow.json，不入库）
 ├── docs/                       # 演示文档（C10）
 └── logs/
 ```
+
+## IR v1.0 冻结契约
+
+**冻结日期**：2026-11-17（D1）｜ **文件**：`ir/flow_ir.py`、`ir/validation.py` ｜ **负责人**：成员 A
+**冻结范围**：`FlowGraph` / `Node` / `Edge` / `Provenance` / `RetryPolicy` 的字段名、类型、别名与枚举值。
+此后只允许**新增可选字段**，不允许改名、改类型、改语义。
+
+### 1. 字段清单
+
+| 对象 | 字段 | 类型 / 默认 | 说明 |
+|---|---|---|---|
+| `FlowGraph` | `schema_version` | `"1.0"` | 必须是 `主.次` 形式 |
+| | `domain` | `flowchart` / `workflow` | 决定可用的节点类型 |
+| | `name` | `"untitled"` | 项目名 |
+| | `nodes` / `edges` | list | id 必须唯一 |
+| | `variables` | dict | 声明式，见第 4 节 |
+| | `provenance` | object | 来源与置信度，`needs_review=true` 时界面必须走校正 |
+| `Node` | `id` | str | 非空、不含空白字符（会出现在事件流与界面高亮里） |
+| | `kind` | `NodeKind` | 15 种，见第 3 节 |
+| | `label` | `""` | 展示用文字 |
+| | `params` | dict | 语义参数，见第 3 节 |
+| | `position` | `{"x":0,"y":0}` | 缺失坐标自动补 0 |
+| | `retry` / `timeout` | `None` | 工作流重试策略 / 单节点超时（秒，必须 > 0） |
+| | `inputs` / `outputs` | dict | 变量名 → 来源 / 取值路径 |
+| `Edge` | `from` | str | **JSON 里就叫 `from`**（内部字段 `from_`，`populate_by_name=True`） |
+| | `to` | str | 目标节点 id |
+| | `label` | `None` | 条件边必须是 `"True"` / `"False"`；`true`/`TRUE` 自动归一化 |
+| | `type` | `data` | `data` / `conditional` / `parallel` / `join` / `error` |
+| | `join_key` | `None` | `type=join` 时必填 |
+| `RetryPolicy` | `times` / `backoff` | `0` / `fixed` | `times` 不能为负；`backoff` ∈ `fixed`、`exponential` |
+| `Provenance` | `source` | `text`/`sketch`/`canvas`/`manual` | 来源通道 |
+| | `confidence` | `1.0` | **必须在 0~1**（百分比请先除 100） |
+| | `needs_review` | `false` | 手绘链路通常置 `true` |
+
+### 2. 结构校验规则（构造 `FlowGraph` 时自动执行，违规即抛 `ValidationError`）
+
+| 编码 | 含义 | 典型修复 |
+|---|---|---|
+| S001 | 图内没有任何节点 | 至少补 START/END |
+| S002 | 缺少 START 节点 | 加一个 `START` |
+| S003 | START 节点多于一个 | 只保留一个入口 |
+| S004 | 缺少 END 节点 | 加一个 `END` |
+| S005 | 边的端点指向不存在的节点 | 修正 id 或补节点 |
+| S006 | 重复边（from/to/label/type 全同） | 删掉重复项 |
+| S007 | 节点类型与 domain 不兼容 | flowchart 不能用 TOOL_CALL 等；workflow 不能用 WHILE/FOR |
+| S008 | 缺少该类型必需的参数 | 按第 3 节补 `params` |
+| S009 | 分支节点出边不是恰好两条 True/False | CONDITION/WHILE/FOR 必须连两条并标 label |
+| S010 | 非分支节点存在 conditional 出边 | 把边改回 `data`，或把节点改成 CONDITION |
+| S011 | 自环边（from == to） | 插入一个中间处理节点 |
+
+> **边界**：断开、不可达、死循环、单出口、表达式语法错误属于**逻辑诊断**，由 A8
+> `engines/logic_validator.py` 返回 `list[Issue]`（编码 `Exxx`），**不抛异常**。两套编码不重叠。
+
+### 3. 节点参数契约（`params`）
+
+同一行里用 `/` 分隔的是**同义键**，出现任意一个即可；`+` 表示**都要有**。
+
+| 节点类型 | 必填参数 | 示例 |
+|---|---|---|
+| `START` / `END` / `PARALLEL` / `JOIN` / `TRY` | 无 | — |
+| `INPUT` | `var` / `name` | `{"var": "n"}` |
+| `OUTPUT` | `expr` / `value` | `{"expr": "total"}` |
+| `PROCESS` | `assign` / `expr` / `code` | `{"assign": "total = total + i"}` |
+| `CONDITION` | `expr` / `cond` | `{"expr": "n % 2 == 0"}` |
+| `WHILE` | `expr` / `cond` | `{"expr": "i <= n"}` |
+| `FOR` | `var` **+** `iter` / `range` | `{"var": "i", "iter": "range(1, n+1)"}` |
+| `TOOL_CALL` | `tool` / `url` | `{"tool": "http", "url": "..."}` |
+| `HUMAN` | `prompt` / `message` | `{"prompt": "确认订单"}` |
+| `SUBFLOW` | `ref` / `flow_id` | `{"ref": "sub_flow_1"}` |
+| `WAIT` | `seconds` / `ms` | `{"seconds": 5}` |
+
+参数表由 `ir.validation.REQUIRED_PARAMS` 单点维护，改表即改契约；新增 `NodeKind` 时
+`tests/test_ir_schema.py::test_required_params_cover_all_kinds` 会强制你同步登记。
+
+### 4. `variables` 语义：声明式
+
+```json
+"variables": {
+  "n":     { "type": "int", "default": 0 },
+  "total": { "type": "int", "default": 0 }
+}
+```
+
+- **A4 引擎**据此建立初始变量环境（`default` 作为缺省输入值）；
+- **C 的校正页**据此自动生成输入控件（int → 数字框，str → 文本框）；
+- 运行时由 `INPUT` 节点写入的同名变量会覆盖 `default`。
+
+### 5. 三档使用姿势
+
+```python
+from ir import load_graph, parse_graph, parse_graph_soft, diagnose_payload
+
+# ① 严格：存档读取、执行前、生成代码前 —— 结构错直接抛
+graph = load_graph("tests/fixtures/ir/odd_even.flow.json")
+
+# ② 软校验：C 的草稿存档（画到一半）+ B 的 LLM 修复循环 —— 不抛异常
+graph, errors = parse_graph_soft(payload)      # errors: list[str]
+errors = diagnose_payload(payload)             # 只要错误、不要对象；永不抛异常
+
+# ③ 序列化：对外 JSON 一律走 to_dict()，边字段名是 from
+graph.to_dict() == graph.model_dump(by_alias=True, mode="json")
+```
+
+命令行：
+
+```bash
+python -m ir --dump-schema                      # 重新生成 ir/flow_graph.schema.json
+python -m ir --check a.flow.json b.flow.json    # 校验存档，[ OK ] / [ FAIL ] + 错误码
+```
+
+### 6. 变更流程
+
+1. 增字段：提 PR 说明用途 → A 审核 → 更新本文件与 `flow_graph.schema.json` → 群公告。
+2. 改字段名 / 类型 / 语义：**禁止**。确需变更走 `schema_version` 升主版本 + 全员同步。
+3. 每次改完必须跑：`pytest tests/test_ir_schema.py -q`（含 schema 与模型一致性校验）。
 
 ## 三条铁律
 
@@ -80,7 +202,8 @@ python main.py ui
 
 ## 约定速查
 
-- 序列化：`graph.model_dump(by_alias=True, mode="json")`，文件后缀 `.flow.json`。
+- 序列化：`graph.to_dict()`（= `model_dump(by_alias=True, mode="json")`），文件后缀 `.flow.json`。
+- 校验：`load_graph` 严格 / `parse_graph_soft`、`diagnose_payload` 宽松；schema 只管结构，逻辑归 A8。
 - 执行结果：界面只消费 `ExecutionResult.events`（按 `step` 回放）。
 - 后端模块 import 时不得有副作用（不建连接、不读文件、不建目录）。
 - 公共函数必须有类型注解 + 一句 docstring。

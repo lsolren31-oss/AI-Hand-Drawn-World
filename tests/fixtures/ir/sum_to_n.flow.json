@@ -1,0 +1,89 @@
+{
+  "schema_version": "1.0",
+  "domain": "flowchart",
+  "name": "累加 1 到 n",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "START",
+      "label": "开始",
+      "position": { "x": 0, "y": 160 }
+    },
+    {
+      "id": "in_n",
+      "kind": "INPUT",
+      "label": "输入 n",
+      "params": { "var": "n" },
+      "position": { "x": 140, "y": 160 }
+    },
+    {
+      "id": "init_total",
+      "kind": "PROCESS",
+      "label": "total = 0",
+      "params": { "assign": "total = 0" },
+      "position": { "x": 300, "y": 160 }
+    },
+    {
+      "id": "init_i",
+      "kind": "PROCESS",
+      "label": "i = 1",
+      "params": { "assign": "i = 1" },
+      "position": { "x": 460, "y": 160 }
+    },
+    {
+      "id": "loop",
+      "kind": "WHILE",
+      "label": "i <= n ?",
+      "params": { "expr": "i <= n" },
+      "position": { "x": 620, "y": 160 }
+    },
+    {
+      "id": "body",
+      "kind": "PROCESS",
+      "label": "total = total + i",
+      "params": { "assign": "total = total + i" },
+      "position": { "x": 800, "y": 60 }
+    },
+    {
+      "id": "inc",
+      "kind": "PROCESS",
+      "label": "i = i + 1",
+      "params": { "assign": "i = i + 1" },
+      "position": { "x": 800, "y": 260 }
+    },
+    {
+      "id": "out_total",
+      "kind": "OUTPUT",
+      "label": "输出 total",
+      "params": { "expr": "total" },
+      "position": { "x": 800, "y": 160 }
+    },
+    {
+      "id": "end",
+      "kind": "END",
+      "label": "结束",
+      "position": { "x": 980, "y": 160 }
+    }
+  ],
+  "edges": [
+    { "from": "start", "to": "in_n" },
+    { "from": "in_n", "to": "init_total" },
+    { "from": "init_total", "to": "init_i" },
+    { "from": "init_i", "to": "loop" },
+    { "from": "loop", "to": "body", "label": "True", "type": "conditional" },
+    { "from": "loop", "to": "out_total", "label": "False", "type": "conditional" },
+    { "from": "body", "to": "inc" },
+    { "from": "inc", "to": "loop" },
+    { "from": "out_total", "to": "end" }
+  ],
+  "variables": {
+    "n": { "type": "int", "default": 5 },
+    "total": { "type": "int", "default": 0 },
+    "i": { "type": "int", "default": 0 }
+  },
+  "provenance": {
+    "source": "manual",
+    "confidence": 1.0,
+    "needs_review": false
+  }
+}

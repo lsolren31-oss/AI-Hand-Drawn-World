@@ -1,0 +1,63 @@
+{
+  "schema_version": "1.0",
+  "domain": "flowchart",
+  "name": "判断奇偶数",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "START",
+      "label": "开始",
+      "position": { "x": 0, "y": 140 }
+    },
+    {
+      "id": "in_n",
+      "kind": "INPUT",
+      "label": "输入整数 n",
+      "params": { "var": "n" },
+      "position": { "x": 160, "y": 140 }
+    },
+    {
+      "id": "cond",
+      "kind": "CONDITION",
+      "label": "n % 2 == 0 ?",
+      "params": { "expr": "n % 2 == 0" },
+      "position": { "x": 360, "y": 140 }
+    },
+    {
+      "id": "out_even",
+      "kind": "OUTPUT",
+      "label": "输出 偶数",
+      "params": { "expr": "'偶数'" },
+      "position": { "x": 580, "y": 60 }
+    },
+    {
+      "id": "out_odd",
+      "kind": "OUTPUT",
+      "label": "输出 奇数",
+      "params": { "expr": "'奇数'" },
+      "position": { "x": 580, "y": 220 }
+    },
+    {
+      "id": "end",
+      "kind": "END",
+      "label": "结束",
+      "position": { "x": 780, "y": 140 }
+    }
+  ],
+  "edges": [
+    { "from": "start", "to": "in_n" },
+    { "from": "in_n", "to": "cond" },
+    { "from": "cond", "to": "out_even", "label": "True", "type": "conditional" },
+    { "from": "cond", "to": "out_odd", "label": "False", "type": "conditional" },
+    { "from": "out_even", "to": "end" },
+    { "from": "out_odd", "to": "end" }
+  ],
+  "variables": {
+    "n": { "type": "int", "default": 0 }
+  },
+  "provenance": {
+    "source": "manual",
+    "confidence": 1.0,
+    "needs_review": false
+  }
+}

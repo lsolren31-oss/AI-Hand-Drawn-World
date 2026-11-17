@@ -30,6 +30,7 @@ def test_import_modules() -> None:
 
 
 def _tiny_graph():
+    """最小**合法**图：判断奇偶数。结构校验（S001~S010）要求分支恰好两条命名出口。"""
     from ir.flow_ir import Domain, Edge, EdgeType, FlowGraph, Node, NodeKind, Provenance
 
     return FlowGraph(
@@ -38,11 +39,18 @@ def _tiny_graph():
         nodes=[
             Node(id="n1", kind=NodeKind.START, label="开始"),
             Node(id="n2", kind=NodeKind.INPUT, label="输入 n", params={"var": "n"}),
-            Node(id="n3", kind=NodeKind.END, label="结束"),
+            Node(id="n3", kind=NodeKind.CONDITION, label="n 是偶数?", params={"expr": "n % 2 == 0"}),
+            Node(id="n4", kind=NodeKind.OUTPUT, label="偶数", params={"expr": "'偶数'"}),
+            Node(id="n5", kind=NodeKind.OUTPUT, label="奇数", params={"expr": "'奇数'"}),
+            Node(id="n6", kind=NodeKind.END, label="结束"),
         ],
         edges=[
             Edge(**{"from": "n1", "to": "n2"}),
-            Edge(**{"from": "n2", "to": "n3"}, type=EdgeType.CONDITIONAL, label="True"),
+            Edge(**{"from": "n2", "to": "n3"}),
+            Edge(**{"from": "n3", "to": "n4"}, type=EdgeType.CONDITIONAL, label="True"),
+            Edge(**{"from": "n3", "to": "n5"}, type=EdgeType.CONDITIONAL, label="False"),
+            Edge(**{"from": "n4", "to": "n6"}),
+            Edge(**{"from": "n5", "to": "n6"}),
         ],
         provenance=Provenance(source="text", confidence=1.0, needs_review=False),
     )
