@@ -26,8 +26,8 @@ from __future__ import annotations
 
 from ir.flow_ir import Domain, FlowGraph, Node, NodeKind
 
-# 仅工作流可用的节点类型
-_WORKFLOW_ONLY: frozenset[NodeKind] = frozenset(
+# 仅工作流可用的节点类型（公开：ir/registry.py 的元数据要与其一致，测试会交叉校验）
+WORKFLOW_ONLY_KINDS: frozenset[NodeKind] = frozenset(
     {
         NodeKind.SUBFLOW,
         NodeKind.PARALLEL,
@@ -40,7 +40,7 @@ _WORKFLOW_ONLY: frozenset[NodeKind] = frozenset(
 )
 
 # 仅流程图可用的循环类型（工作流是 DAG，不允许显式 while/for）
-_FLOWCHART_ONLY: frozenset[NodeKind] = frozenset({NodeKind.FOR, NodeKind.WHILE})
+FLOWCHART_ONLY_KINDS: frozenset[NodeKind] = frozenset({NodeKind.FOR, NodeKind.WHILE})
 
 #: 需要"两条 True/False 出口"的节点类型
 _BRANCH_KINDS: frozenset[NodeKind] = frozenset(
@@ -64,13 +64,22 @@ REQUIRED_PARAMS: dict[NodeKind, tuple[tuple[str, ...], ...]] = {
 }
 
 
+def required_params_of(kind: NodeKind) -> tuple[tuple[str, ...], ...]:
+    """取某类节点的必填参数组；无必填参数时返回空元组。
+
+    组内任一键即可，组间必须全部满足。``ir/registry.py`` 的元数据展示复用本函数，
+    保证"参数契约"只有一个维护点。
+    """
+    return REQUIRED_PARAMS.get(kind, ())
+
+
 def _err(code: str, message: str) -> str:
     return f"[{code}] {message}"
 
 
 def _check_params(node: Node) -> list[str]:
     """按 REQUIRED_PARAMS 检查单节点参数（S008）。"""
-    groups = REQUIRED_PARAMS.get(node.kind)
+    groups = required_params_of(node.kind)
     if not groups:
         return []
     missing = [
@@ -161,7 +170,7 @@ def check_structure(graph: FlowGraph) -> list[str]:
 
     # S007 domain / kind 兼容性
     for node in graph.nodes:
-        if node.kind in _WORKFLOW_ONLY and graph.domain == Domain.FLOWCHART:
+        if node.kind in WORKFLOW_ONLY_KINDS and graph.domain == Domain.FLOWCHART:
             errors.append(
                 _err(
                     "S007",
@@ -169,7 +178,7 @@ def check_structure(graph: FlowGraph) -> list[str]:
                     f"当前 domain=flowchart",
                 )
             )
-        elif node.kind in _FLOWCHART_ONLY and graph.domain == Domain.WORKFLOW:
+        elif node.kind in FLOWCHART_ONLY_KINDS and graph.domain == Domain.WORKFLOW:
             errors.append(
                 _err(
                     "S007",
@@ -200,8 +209,11 @@ def required_param_table() -> list[tuple[str, str]]:
 
 
 __all__ = [
+    "FLOWCHART_ONLY_KINDS",
     "REQUIRED_PARAMS",
+    "WORKFLOW_ONLY_KINDS",
     "check_structure",
     "required_param_table",
+    "required_params_of",
     "summarize",
 ]

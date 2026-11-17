@@ -104,12 +104,66 @@ def cmd_version(_: argparse.Namespace) -> int:
     return 0
 
 
+def _display_width(text: str) -> int:
+    """按终端显示宽度计算（中文占 2 列），用于对齐表格。"""
+    import unicodedata
+
+    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
+
+
+def _pad(text: str, width: int) -> str:
+    """按显示宽度左对齐补空格。"""
+    return text + " " * max(0, width - _display_width(text))
+
+
+def cmd_kinds(args: argparse.Namespace) -> int:
+    """打印节点类型 / 元数据 / 必填参数 / handler 注册状态。"""
+    from engines.handlers import load_default_handlers
+    from ir.registry import describe_kinds
+
+    load_default_handlers()
+
+    domain = None
+    if args.domain:
+        from ir.flow_ir import Domain
+
+        domain = Domain(args.domain)
+
+    rows = describe_kinds(domain)
+    headers = ("kind", "中文名", "分类", "domain", "必填参数", "handler")
+    widths = (12, 10, 8, 18, 24, 0)
+
+    print(f"节点类型共 {len(rows)} 种" + (f"（domain={args.domain}）" if args.domain else ""))
+    print("-" * 110)
+    print("  ".join(_pad(h, w) for h, w in zip(headers, widths, strict=True)))
+    print("-" * 110)
+    for row in rows:
+        cells = (
+            row["kind"],
+            row["name_zh"],
+            row["category"],
+            row["domains"],
+            row["params"],
+            "已注册" if row["registered"] else "未注册",
+        )
+        print("  ".join(_pad(c, w) for c, w in zip(cells, widths, strict=True)).rstrip())
+    print("-" * 110)
+    missing = [r["kind"] for r in rows if not r["registered"]]
+    print("未注册 handler：", ", ".join(missing) if missing else "无")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Sketch2World 启动入口")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("check", help="环境自检（默认）").set_defaults(func=cmd_check)
     sub.add_parser("ui", help="启动界面").set_defaults(func=cmd_ui)
     sub.add_parser("version", help="打印依赖版本").set_defaults(func=cmd_version)
+    kinds = sub.add_parser("kinds", help="列出节点类型、必填参数与 handler 状态")
+    kinds.add_argument(
+        "--domain", choices=("flowchart", "workflow"), help="只看某个 domain 可用的节点"
+    )
+    kinds.set_defaults(func=cmd_kinds)
     return parser
 
 

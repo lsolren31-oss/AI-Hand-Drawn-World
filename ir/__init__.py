@@ -30,6 +30,20 @@ if TYPE_CHECKING:  # 仅供类型检查器与 IDE
         parse_graph_soft,
         save_graph,
     )
+    from ir.registry import (
+        DEFAULT_REGISTRY,
+        ExecutionContext,
+        Handler,
+        NodeMeta,
+        NodeRegistry,
+        RegistryError,
+        UnregisteredNodeKind,
+        describe_kinds,
+        get_handler,
+        has_handler,
+        kinds_for,
+        register,
+    )
     from ir.validation import REQUIRED_PARAMS, check_structure, required_param_table
 
 _EXPORTS = {
@@ -49,6 +63,20 @@ _EXPORTS = {
     "parse_graph": "ir.flow_ir",
     "parse_graph_soft": "ir.flow_ir",
     "save_graph": "ir.flow_ir",
+    # registry（A3）
+    "DEFAULT_REGISTRY": "ir.registry",
+    "ExecutionContext": "ir.registry",
+    "Handler": "ir.registry",
+    "NODE_META": "ir.registry",
+    "NodeMeta": "ir.registry",
+    "NodeRegistry": "ir.registry",
+    "RegistryError": "ir.registry",
+    "UnregisteredNodeKind": "ir.registry",
+    "describe_kinds": "ir.registry",
+    "get_handler": "ir.registry",
+    "has_handler": "ir.registry",
+    "kinds_for": "ir.registry",
+    "register": "ir.registry",
     # validation
     "REQUIRED_PARAMS": "ir.validation",
     "check_structure": "ir.validation",

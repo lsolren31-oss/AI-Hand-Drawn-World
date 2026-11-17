@@ -62,7 +62,7 @@ python main.py ui
 │   ├── validation.py           # ★ v1.0 冻结：图级结构校验 S001~S011 + 参数契约表
 │   ├── flow_graph.schema.json  # ★ 导出的 JSON Schema（B2 的 LLM 约束直接用）
 │   ├── __main__.py             # python -m ir 入口
-│   └── registry.py             # 节点注册表（A3，待建）
+│   └── registry.py             # ★ 节点注册表：kind→handler + 节点元数据（A3）
 ├── engines/                    # 引擎（A/B）
 │   ├── types.py                # ★ StepEvent / ExecutionResult / Issue / TestCase / TestReport
 │   ├── execution_engine.py     # flowchart 解释器（A4，待建）
@@ -70,6 +70,9 @@ python main.py ui
 │   ├── logic_validator.py      # 逻辑诊断（A8，待建）
 │   ├── code_generator.py       # 代码生成（B5，待建）
 │   ├── test_generator.py       # 测试生成（B7，待建）
+│   ├── handlers/               # ★ 内置节点 handler（START/END 已实现，其余 A4 填充）
+│   │   ├── control.py          # 控制流：输入/输出/处理/判断/循环
+│   │   └── workflow.py         # 工作流：子流程/并行/汇合/工具/审批/等待/异常
 │   └── tool_adapters/          # http / delay / subflow（A7）
 ├── inputs/                     # 输入通道（B）
 │   ├── text_adapter.py         # 文字 → IR（B3，待建）
@@ -256,6 +259,68 @@ python -m ir --check a.flow.json b.flow.json    # 校验存档，[ OK ] / [ FAIL
 （需 Pro / Team）。因此 `main` 的"不可直推"只能靠纪律，不能靠平台强制。
 若比赛要求转为 Public，转公开后可在 **Settings → Rulesets** 里补上
 「禁止直推 main + 必须 CI 通过」。
+
+## 节点注册表与 handler 契约
+
+**文件**：`ir/registry.py`（映射与元数据）｜ `engines/handlers/`（实现）｜ **负责人**：成员 A
+
+### 职责划分（谁都不许越界）
+
+| 层 | 负责 | 位置 |
+|---|---|---|
+| **handler** | 单节点语义：赋值、求值、调工具。**不决定下一步去哪** | `engines/handlers/*.py` |
+| **解释器** | 下一步、分支选边、`max_steps`、事件流 | `engines/execution_engine.py`（A4） |
+| **调度器** | 并行批次、拓扑序、汇合、重试 | `engines/workflow_scheduler.py`（A6） |
+| **注册表** | `kind → handler` 映射、节点元数据、未注册报错 | `ir/registry.py` |
+
+### handler 签名（冻结）
+
+```python
+def handle_xxx(node: Node, ctx: ExecutionContext) -> Any:
+    """返回节点产出。分支节点（CONDITION/WHILE/FOR）返回 bool。"""
+```
+
+`ExecutionContext` 是一个 `Protocol`（`variables` / `inputs` / `assign()` / `evaluate()`），
+A4 的上下文实现无需继承。**handler 不自己做循环**——`WHILE` 只返回条件 bool，
+每轮由解释器回到该节点重新求值，这样才有逐步事件、`max_steps` 才能兜住死循环。
+
+### 使用
+
+```python
+from engines.handlers import load_default_handlers
+from ir.registry import get_handler, DEFAULT_REGISTRY
+
+load_default_handlers()                       # 幂等，加载 15 种内置 handler
+DEFAULT_REGISTRY.assert_all_registered(graph)  # 执行前校验，缺 handler 会列出节点 id
+handler = get_handler(NodeKind.PROCESS)        # 未注册时抛 UnregisteredNodeKind
+```
+
+未实现 handler 的报错长这样（不会静默返回 `None`）：
+
+```text
+[registry] 图 'tool_demo' 中有 1 类节点没有 handler：TOOL_CALL（节点：call）。
+  提示：先调用 engines.handlers.load_default_handlers()，或为这些类型补充 @register(...) 实现。
+```
+
+### 节点元数据（单一来源）
+
+`NODE_META` 提供每个节点的中文名、分类、可用 domain、必填参数参考。
+**必填参数不另维护**，直接取 `ir.validation.REQUIRED_PARAMS`；两者不一致会被测试拦下。
+C 的节点面板与工作流表单应从这里取数据，不要自己写死一份。
+
+```bash
+python main.py kinds                    # 全部 15 种：中文名 / 分类 / domain / 必填参数 / handler 状态
+python main.py kinds --domain workflow  # 只看工作流可用的 13 种
+```
+
+### 当前实现状态
+
+| 状态 | 节点 |
+|---|---|
+| 已实现（无操作） | `START`、`END` |
+| 待 A4 实现 | 其余 13 种，函数体为 `NotImplementedError` 并写明预期行为 |
+
+骨架阶段 `get_handler()` 对 15 种全部可取（A3 验收），调用未实现的会明确报错。
 
 ## 三条铁律
 
