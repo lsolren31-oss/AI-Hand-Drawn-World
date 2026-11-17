@@ -1,0 +1,22 @@
+[project]
+name = "sketch2world"
+version = "0.1.0"
+description = "AI 手绘 / 文字 / 工作流 → 统一 FlowGraph IR → Python 代码 + 动态执行 + 诊断 + 测试"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = [".venv", ".venv-cv", "data", "logs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# UP042：建议把 (str, Enum) 改成 StrEnum，但 ir/flow_ir.py 属于 D1 冻结契约，
+# 不允许改基线语法；语义等价改动一律推到 IR v2。
+ignore = ["E501", "UP042"]

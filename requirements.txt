@@ -1,0 +1,10 @@
+# Sketch2World —— 核心运行依赖（全员统一，锁大版本）
+# 安装：pip install -r requirements.txt
+# 说明：只放"每个人都必须装"的库。CV / LLM 等重依赖见 requirements-optional.txt。
+
+pydantic>=2.9,<3          # IR schema、LLM 结构化输出校验
+networkx>=3.3,<4          # DAG 拓扑排序、可达性分析（A4/A6/A8）
+requests>=2.32,<3         # 工具适配器 HTTP 调用（A7）
+python-dotenv>=1.0,<2     # config.py 读取 .env
+streamlit>=1.39,<2        # MVP 界面（C 的页面层）
+pandas>=2.2,<3            # 节点表 / 变量表 / 报告表渲染

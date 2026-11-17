@@ -1,0 +1,139 @@
+"""全局配置（A1）。
+
+设计约束（对应协作规范"后端模块不允许在 import 时执行副作用"）：
+本模块 **不在 import 阶段** 读取 .env、不创建目录、不连接任何服务。
+所有取值集中在 ``get_settings()`` 内完成，进程内缓存一次。
+
+用法::
+
+    from config import get_settings
+    s = get_settings()
+    s.storage_dir          # Path
+    s.llm_api_key          # str | None
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+
+# 项目根目录：config.py 所在目录，不受启动时 cwd 影响
+BASE_DIR: Path = Path(__file__).resolve().parent
+
+
+def _env_str(key: str, default: str = "") -> str:
+    """读环境变量并去除首尾空白。"""
+    return (os.getenv(key) or default).strip()
+
+
+def _env_int(key: str, default: int) -> int:
+    """读整型环境变量，非法值回落到默认值而不抛异常。"""
+    raw = _env_str(key)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return default
+
+
+def _env_bool(key: str, default: bool = False) -> bool:
+    """读布尔环境变量，接受 1/true/yes/on（大小写不敏感）。"""
+    raw = _env_str(key).lower()
+    if not raw:
+        return default
+    return raw in {"1", "true", "yes", "on", "y"}
+
+
+def _env_list(key: str, default: list[str] | None = None) -> list[str]:
+    """读逗号分隔的字符串列表。"""
+    raw = _env_str(key)
+    if not raw:
+        return list(default or [])
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+@dataclass(frozen=True)
+class Settings:
+    """一次性构建、不可变的运行期配置快照。"""
+
+    # ---------- 路径 ----------
+    base_dir: Path = BASE_DIR
+    storage_dir: Path = BASE_DIR / "data" / "projects"   # 项目存档（C8）
+    assets_dir: Path = BASE_DIR / "assets" / "examples"  # 案例素材（C9）
+    prompts_dir: Path = BASE_DIR / "llm" / "prompts"     # few-shot 提示词（B2）
+    logs_dir: Path = BASE_DIR / "logs"
+
+    # ---------- 执行引擎（A4/A5） ----------
+    exec_max_steps: int = 1000        # 死循环硬保护：超过即中止
+    exec_default_timeout: int = 60    # 单节点默认超时（秒）
+
+    # ---------- 工具适配器（A7） ----------
+    http_timeout: int = 30
+    http_allowed_hosts: list[str] = field(default_factory=list)  # 空 = 不限制（开发态）
+
+    # ---------- LLM（B1） ----------
+    llm_api_key: str = ""
+    llm_base_url: str = ""
+    llm_model: str = "gpt-4o-mini"
+    llm_timeout: int = 60
+    llm_max_retries: int = 1          # B3 要求：失败自动重试 1 次
+    llm_temperature: float = 0.0
+
+    # ---------- 其它 ----------
+    log_level: str = "INFO"
+    debug: bool = False
+
+    # ---- 便捷属性 ----
+    @property
+    def llm_ready(self) -> bool:
+        """是否具备调用 LLM 的最低条件（有 key）。"""
+        return bool(self.llm_api_key)
+
+    def ensure_dirs(self) -> None:
+        """按需创建运行期目录；仅在显式调用时执行，不在 import 阶段跑。"""
+        for path in (self.storage_dir, self.assets_dir, self.prompts_dir, self.logs_dir):
+            path.mkdir(parents=True, exist_ok=True)
+
+
+def _build_settings() -> Settings:
+    """从 .env + 系统环境变量构建配置。"""
+    # 延迟导入 dotenv：未安装时降级为纯环境变量模式，不阻塞启动
+    try:
+        from dotenv import load_dotenv  # noqa: PLC0415
+
+        load_dotenv(BASE_DIR / ".env", override=False)
+    except ImportError:
+        pass
+
+    return Settings(
+        storage_dir=Path(_env_str("STORAGE_DIR", str(BASE_DIR / "data" / "projects"))),
+        assets_dir=Path(_env_str("ASSETS_DIR", str(BASE_DIR / "assets" / "examples"))),
+        prompts_dir=Path(_env_str("PROMPTS_DIR", str(BASE_DIR / "llm" / "prompts"))),
+        logs_dir=Path(_env_str("LOGS_DIR", str(BASE_DIR / "logs"))),
+        exec_max_steps=_env_int("EXEC_MAX_STEPS", 1000),
+        exec_default_timeout=_env_int("EXEC_DEFAULT_TIMEOUT", 60),
+        http_timeout=_env_int("HTTP_TIMEOUT", 30),
+        http_allowed_hosts=_env_list("HTTP_ALLOWED_HOSTS"),
+        llm_api_key=_env_str("LLM_API_KEY") or _env_str("OPENAI_API_KEY"),
+        llm_base_url=_env_str("LLM_BASE_URL") or _env_str("OPENAI_BASE_URL"),
+        llm_model=_env_str("LLM_MODEL", "gpt-4o-mini"),
+        llm_timeout=_env_int("LLM_TIMEOUT", 60),
+        llm_max_retries=_env_int("LLM_MAX_RETRIES", 1),
+        log_level=_env_str("LOG_LEVEL", "INFO").upper(),
+        debug=_env_bool("DEBUG", False),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """返回全局唯一配置实例（首次调用时才读 .env）。"""
+    return _build_settings()
+
+
+def reload_settings() -> Settings:
+    """清缓存后重新加载（改完 .env 或测试时用）。"""
+    get_settings.cache_clear()
+    return get_settings()

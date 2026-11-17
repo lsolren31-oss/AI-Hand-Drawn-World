@@ -1,0 +1,6 @@
+# 开发与测试依赖（CI / 本地跑单测时安装）
+-r requirements.txt
+
+pytest>=8.2,<9
+pytest-cov>=5.0,<7
+ruff>=0.6,<1

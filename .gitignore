@@ -1,0 +1,25 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv-cv/
+
+# ---- 本地配置与密钥 ----
+.env
+
+# ---- 运行产物 ----
+logs/
+.pytest_cache/
+.ruff_cache/
+data/projects/*.flow.json
+data/projects/*.json
+
+# ---- 工作区工具数据（非仓库内容）----
+.workbuddy/
+
+# ---- IDE / OS ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
