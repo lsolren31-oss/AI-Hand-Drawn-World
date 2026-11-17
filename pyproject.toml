@@ -2,7 +2,7 @@
 name = "sketch2world"
 version = "0.1.0"
 description = "AI 手绘 / 文字 / 工作流 → 统一 FlowGraph IR → Python 代码 + 动态执行 + 诊断 + 测试"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
 minversion = "8.0"
@@ -12,7 +12,7 @@ addopts = "-q"
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 exclude = [".venv", ".venv-cv", "data", "logs"]
 
 [tool.ruff.lint]

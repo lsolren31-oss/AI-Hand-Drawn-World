@@ -7,9 +7,14 @@
 
 ## 快速开始
 
+> **Python 版本已统一为 3.12**（见 `.python-version`）。不要用 3.13：PaddleOCR 目前没有 3.13
+> 的官方 wheel，B 的手绘链路在 3.13 上装不上。你本机若只有 3.13，请先装 3.12：
+> 官网 <https://www.python.org/downloads/release/python-3128/> 下载安装包，
+> 或用 `winget install Python.Python.3.12`。
+
 ```bash
-# 1) 建虚拟环境（推荐 3.11 / 3.12；3.13 也能跑核心与界面）
-python -m venv .venv
+# 1) 建虚拟环境（必须 3.12）
+py -3.12 -m venv .venv
 .venv\Scripts\activate          # Windows
 # source .venv/bin/activate     # macOS / Linux
 
@@ -17,13 +22,16 @@ python -m venv .venv
 pip install -r requirements.txt
 pip install -r requirements-dev.txt     # 跑测试才需要
 
-# 3) 自检（应输出"全部通过"）
+# 3) 装提交钩子（每人一次，提交前自动跑 ruff + pytest）
+git config core.hooksPath .githooks
+
+# 4) 自检（应输出"全部通过"）
 python main.py check
 
-# 4) 跑骨架测试
+# 5) 跑测试
 pytest -q
 
-# 5) 启动界面（需 interface/app.py 就绪，C1 之后可用）
+# 6) 启动界面（需 interface/app.py 就绪，C1 之后可用）
 python main.py ui
 ```
 
@@ -36,10 +44,16 @@ python main.py ui
 ├── main.py                     # 启动入口：check / ui / version
 ├── config.py                   # 全局配置（懒加载，import 无副作用）
 ├── services.py                 # 服务门面 AppService（A9，当前为骨架）
+├── BACKLOG.md                  # ★ D1~D14 任务清单（按人分组，勾选即进度）
+├── LICENSE                     # All Rights Reserved（比赛期，非开源）
+├── .python-version             # 3.12（团队统一版本）
+├── .editorconfig               # 缩进 / 换行 / 编码统一
+├── .githooks/pre-commit        # 提交钩子：ruff + pytest
+├── .github/                    # CI、CODEOWNERS、PR / Issue 模板
 ├── requirements.txt            # 核心依赖
 ├── requirements-dev.txt        # 测试 / lint
 ├── requirements-optional.txt   # LLM 客户端
-├── requirements-cv.txt         # 手绘链路（需 3.11/3.12，paddle 无 3.13 wheel）
+├── requirements-cv.txt         # 手绘链路（paddle，numpy 必须 <2）
 ├── pyproject.toml              # pytest / ruff 配置
 ├── ir/                         # 统一 IR（A）
 │   ├── flow_ir.py              # ★ v1.0 冻结：模型 + 字段级校验 + 序列化
@@ -193,6 +207,39 @@ python -m ir --check a.flow.json b.flow.json    # 校验存档，[ OK ] / [ FAIL
 1. 增字段：提 PR 说明用途 → A 审核 → 更新本文件与 `flow_graph.schema.json` → 群公告。
 2. 改字段名 / 类型 / 语义：**禁止**。确需变更走 `schema_version` 升主版本 + 全员同步。
 3. 每次改完必须跑：`pytest tests/test_ir_schema.py -q`（含 schema 与模型一致性校验）。
+
+## 协作与质量门禁
+
+### 分支与提交
+
+- `main` 只放**可运行**版本；开发一律 `feat/<模块>-<姓名>`，如 `feat/engine-solren`。
+- 提交信息：`feat(engine): 完成 DAG 并行调度` / `fix(ui): 修复变量表刷新`。
+  作用域取值：`ir` `engine` `input` `llm` `ui` `storage` `ci` `docs`。
+- 每天至少一次合并到 `main`，合并前 `python main.py check` 必须全绿。
+
+### 三道门禁
+
+| 门禁 | 位置 | 触发 | 拦什么 |
+|---|---|---|---|
+| 本地钩子 | `.githooks/pre-commit` | `git commit` | ruff 告警、pytest 失败 |
+| CI | `.github/workflows/ci.yml` | push main / PR | 3.12 环境下的 pytest + ruff + 密钥泄露 |
+| 文件归属 | `.github/CODEOWNERS` | PR | 自动指派负责人 review |
+
+首次配置（每人各一次）：`git config core.hooksPath .githooks`
+紧急绕过：`git commit --no-verify`（事后必须在群里说明原因）。
+
+### 密钥与素材纪律
+
+- LLM key 只写 `.env`（已忽略），`.env.example` 只放变量名。
+- CI 会扫 `sk-…` / `ghp_…` 形态的字符串，命中即失败。
+- 单文件 ≤ 10MB，素材放 `assets/examples/`，不入 Git LFS（MVP 阶段不值得引入）。
+
+### 关于分支保护（重要）
+
+本仓库是 **Private + 免费计划**，GitHub 不支持对私有库开启经典分支保护规则
+（需 Pro / Team）。因此 `main` 的"不可直推"只能靠纪律，不能靠平台强制。
+若比赛要求转为 Public，转公开后可在 **Settings → Rulesets** 里补上
+「禁止直推 main + 必须 CI 通过」。
 
 ## 三条铁律
 

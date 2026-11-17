@@ -1,8 +1,9 @@
-# 手绘识别链路依赖（仅成员 B 需要，且必须用 Python 3.11 / 3.12 建 venv）
+# 手绘识别链路依赖（成员 B 使用）
 # ---------------------------------------------------------------
-# PaddleOCR / paddlepaddle 目前没有 Python 3.13 的官方 wheel，
-# 因此本文件中的依赖请勿装进主 venv（3.13），单独用 3.12 环境：
-#   py -3.12 -m venv .venv-cv && .venv-cv\Scripts\activate
+# 团队已统一 Python 3.12（见 .python-version），PaddleOCR 有 3.12 官方 wheel，
+# 因此可以直接装进主 venv：
+#   pip install -r requirements-cv.txt
+# 注意 numpy 必须 <2，paddle 暂不支持 numpy 2.x。
 # ---------------------------------------------------------------
 
 numpy>=1.24,<2            # paddle 要求 numpy<2

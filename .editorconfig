@@ -1,0 +1,23 @@
+# 编辑器统一配置：避免三人编辑器不同导致的缩进/换行 diff
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+
+[*.py]
+indent_size = 4
+max_line_length = 100
+
+[*.{json,yml,yaml}]
+indent_size = 2
+
+[*.md]
+# Markdown 行尾两个空格是换行语法，不能裁剪
+trim_trailing_whitespace = false
+
+[Makefile]
+indent_style = tab

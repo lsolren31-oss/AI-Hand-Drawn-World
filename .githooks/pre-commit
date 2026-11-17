@@ -1,0 +1,30 @@
+#!/bin/sh
+# 提交前置检查：ruff + pytest。
+#
+# 首次使用（每人各执行一次）：
+#   git config core.hooksPath .githooks
+#
+# 紧急绕过（不推荐）：git commit --no-verify
+set -e
+
+PY=".venv/Scripts/python.exe"          # Windows
+[ -x "$PY" ] || PY=".venv/bin/python"  # macOS / Linux
+
+if [ ! -x "$PY" ]; then
+    echo "[pre-commit] 未找到 .venv，跳过检查（请先按 README 建虚拟环境）"
+    exit 0
+fi
+
+echo "[pre-commit] ruff ..."
+if ! "$PY" -m ruff check . ; then
+    echo "[pre-commit] 风格检查未通过，提交已阻止。修复后重试。"
+    exit 1
+fi
+
+echo "[pre-commit] pytest ..."
+if ! "$PY" -m pytest -q ; then
+    echo "[pre-commit] 单测未通过，提交已阻止。修复后重试。"
+    exit 1
+fi
+
+echo "[pre-commit] 通过"

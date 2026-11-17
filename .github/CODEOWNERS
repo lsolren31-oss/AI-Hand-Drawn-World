@@ -1,0 +1,40 @@
+# 文件归属（落实契约文档第 10 节"一个文件只有一个负责人"）
+#
+# ⚠️ 启用前必做一步：把下面的 @owner-a / @owner-b / @owner-c
+#    换成三人真实的 GitHub 用户名，否则 GitHub 会忽略这些规则。
+#    一键替换示例：
+#      sed -i 's/@owner-a/@你的A用户名/g; s/@owner-b/@你的B用户名/g; s/@owner-c/@你的C用户名/g' .github/CODEOWNERS
+#
+# 说明：CODEOWNERS 只对**有写权限**的协作者生效，所以先把 B、C 加成 Collaborator。
+
+# ---- 默认：A 兜底 ----
+*                           @owner-a
+
+# ---- 成员 A：核心引擎 ----
+/ir/                        @owner-a
+/engines/execution_engine.py    @owner-a
+/engines/workflow_scheduler.py  @owner-a
+/engines/logic_validator.py     @owner-a
+/engines/types.py               @owner-a
+/engines/tool_adapters/         @owner-a
+/services.py                    @owner-a
+/config.py                      @owner-a
+/main.py                        @owner-a
+/tests/test_executor.py         @owner-a
+/tests/test_ir_schema.py        @owner-a
+/tests/test_validator.py        @owner-a
+/tests/test_skeleton.py         @owner-a
+/tests/fixtures/                @owner-a
+
+# ---- 成员 B：AI 与生成 ----
+/inputs/                    @owner-b
+/llm/                       @owner-b
+/engines/code_generator.py  @owner-b
+/engines/test_generator.py  @owner-b
+/tests/test_parser.py       @owner-b
+
+# ---- 成员 C：界面与交付 ----
+/interface/                 @owner-c
+/storage/                   @owner-c
+/assets/                    @owner-c
+/docs/                      @owner-c
