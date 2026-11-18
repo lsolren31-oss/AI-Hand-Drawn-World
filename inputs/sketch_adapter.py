@@ -330,6 +330,21 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
         for e in detect_edges(processed.binary, shapes, node_ids, recognizer, processed.corrected)
     ]
 
+    # 识别结果太少时必须报错，不能靠 _repair_structure 补成一张"合法但空洞"的图。
+    # 真实样本实测：一张 10 节点的手绘流程图可能只认出一个框、零条连线，
+    # 补齐后会变成 START→END 两节点图，看起来能跑，实际什么都没表达。
+    if len(node_shapes) < 2:
+        raise SketchAdapterError(
+            f"只识别出 {len(node_shapes)} 个节点形状（共检出 {len(shapes)} 个形状，"
+            f"其中 {len(shapes) - len(node_shapes)} 个被判为箭头），不足以构成流程图。"
+            "常见原因：分辨率过低、笔画过细、框图未闭合"
+        )
+    if not edges:
+        raise SketchAdapterError(
+            f"识别出 {len(node_shapes)} 个节点，但一条连线都没识别出来，无法确定流程走向。"
+            "请确认节点之间有带箭头的连线，且连线两端靠近节点边框"
+        )
+
     payload: dict[str, Any] = {
         "schema_version": "1.0",
         "domain": domain.value,

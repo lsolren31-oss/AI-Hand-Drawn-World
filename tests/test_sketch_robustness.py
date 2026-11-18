@@ -229,3 +229,45 @@ def test_sketch_to_code_under_tilt() -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             exec(compile(generate(graph), "<sketch>", "exec"), namespace)
             namespace["solve"]()
+
+
+def _encode(img) -> bytes:
+    """编码成 PNG 字节。"""
+    cv2 = pytest.importorskip("cv2")
+    ok, buf = cv2.imencode(".png", img)
+    assert ok
+    return bytes(buf.tobytes())
+
+
+def test_single_shape_sketch_reports_loudly() -> None:
+    """只认出一个框时必须报错。
+
+    真实样本踩过：一张 10 节点的手绘流程图只认出一个框、零条连线，
+    `_repair_structure` 补成 START→END 两节点图——结构校验全过、代码也能跑，
+    但什么都没表达。识别失败必须是显式异常，不能是"合法但空洞"的图。
+    """
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    from inputs.sketch_adapter import SketchAdapterError
+    from inputs.sketch_adapter import to_graph as sketch_to_graph
+    from ir import Domain
+
+    img = np.full((320, 480, 3), 255, np.uint8)
+    cv2.rectangle(img, (150, 110), (330, 210), (0, 0, 0), 3)
+    with pytest.raises(SketchAdapterError, match="节点形状"):
+        sketch_to_graph(_encode(img), Domain.FLOWCHART)
+
+
+def test_nodes_without_edges_report_loudly() -> None:
+    """有节点但没有连线时必须报错：流程走向无从确定，不许瞎补。"""
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    from inputs.sketch_adapter import SketchAdapterError
+    from inputs.sketch_adapter import to_graph as sketch_to_graph
+    from ir import Domain
+
+    img = np.full((320, 900, 3), 255, np.uint8)
+    cv2.rectangle(img, (60, 110), (300, 210), (0, 0, 0), 3)
+    cv2.rectangle(img, (560, 110), (800, 210), (0, 0, 0), 3)
+    with pytest.raises(SketchAdapterError, match="连线"):
+        sketch_to_graph(_encode(img), Domain.FLOWCHART)
