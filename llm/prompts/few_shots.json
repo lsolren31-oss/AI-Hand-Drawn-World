@@ -1,0 +1,235 @@
+[
+  {
+    "description": "顺序结构：输入摄氏温度 c，计算华氏温度 f = c * 9 / 5 + 32 并输出。",
+    "domain": "flowchart",
+    "graph": {
+      "schema_version": "1.0",
+      "domain": "flowchart",
+      "name": "摄氏转华氏",
+      "nodes": [
+        { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 100 } },
+        { "id": "in_c", "kind": "INPUT", "label": "输入摄氏温度 c", "params": { "var": "c" }, "position": { "x": 160, "y": 100 } },
+        { "id": "calc", "kind": "PROCESS", "label": "f = c * 9 / 5 + 32", "params": { "assign": "f = c * 9 / 5 + 32" }, "position": { "x": 340, "y": 100 } },
+        { "id": "out_f", "kind": "OUTPUT", "label": "输出 f", "params": { "expr": "f" }, "position": { "x": 520, "y": 100 } },
+        { "id": "end", "kind": "END", "label": "结束", "position": { "x": 700, "y": 100 } }
+      ],
+      "edges": [
+        { "from": "start", "to": "in_c" },
+        { "from": "in_c", "to": "calc" },
+        { "from": "calc", "to": "out_f" },
+        { "from": "out_f", "to": "end" }
+      ],
+      "variables": {
+        "c": { "type": "float", "default": 0.0 },
+        "f": { "type": "float", "default": 0.0 }
+      },
+      "provenance": { "source": "text", "confidence": 0.8, "needs_review": false }
+    }
+  },
+  {
+    "description": "判断结构：输入整数 n，判断奇偶，偶数输出「偶数」，奇数输出「奇数」。",
+    "domain": "flowchart",
+    "graph": {
+      "schema_version": "1.0",
+      "domain": "flowchart",
+      "name": "判断奇偶数",
+      "nodes": [
+        { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 140 } },
+        { "id": "in_n", "kind": "INPUT", "label": "输入整数 n", "params": { "var": "n" }, "position": { "x": 160, "y": 140 } },
+        { "id": "cond", "kind": "CONDITION", "label": "n % 2 == 0 ?", "params": { "expr": "n % 2 == 0" }, "position": { "x": 360, "y": 140 } },
+        { "id": "out_even", "kind": "OUTPUT", "label": "输出 偶数", "params": { "expr": "'偶数'" }, "position": { "x": 580, "y": 60 } },
+        { "id": "out_odd", "kind": "OUTPUT", "label": "输出 奇数", "params": { "expr": "'奇数'" }, "position": { "x": 580, "y": 220 } },
+        { "id": "end", "kind": "END", "label": "结束", "position": { "x": 780, "y": 140 } }
+      ],
+      "edges": [
+        { "from": "start", "to": "in_n" },
+        { "from": "in_n", "to": "cond" },
+        { "from": "cond", "to": "out_even", "label": "True", "type": "conditional" },
+        { "from": "cond", "to": "out_odd", "label": "False", "type": "conditional" },
+        { "from": "out_even", "to": "end" },
+        { "from": "out_odd", "to": "end" }
+      ],
+      "variables": { "n": { "type": "int", "default": 0 } },
+      "provenance": { "source": "text", "confidence": 0.8, "needs_review": false }
+    }
+  },
+  {
+    "description": "循环结构：输入 n，用 while 循环累加 1 到 n，输出总和 total。",
+    "domain": "flowchart",
+    "graph": {
+      "schema_version": "1.0",
+      "domain": "flowchart",
+      "name": "累加 1 到 n",
+      "nodes": [
+        { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 160 } },
+        { "id": "in_n", "kind": "INPUT", "label": "输入 n", "params": { "var": "n" }, "position": { "x": 140, "y": 160 } },
+        { "id": "init_total", "kind": "PROCESS", "label": "total = 0", "params": { "assign": "total = 0" }, "position": { "x": 300, "y": 160 } },
+        { "id": "init_i", "kind": "PROCESS", "label": "i = 1", "params": { "assign": "i = 1" }, "position": { "x": 460, "y": 160 } },
+        { "id": "loop", "kind": "WHILE", "label": "i <= n ?", "params": { "expr": "i <= n" }, "position": { "x": 620, "y": 160 } },
+        { "id": "body", "kind": "PROCESS", "label": "total = total + i", "params": { "assign": "total = total + i" }, "position": { "x": 800, "y": 60 } },
+        { "id": "inc", "kind": "PROCESS", "label": "i = i + 1", "params": { "assign": "i = i + 1" }, "position": { "x": 800, "y": 260 } },
+        { "id": "out_total", "kind": "OUTPUT", "label": "输出 total", "params": { "expr": "total" }, "position": { "x": 960, "y": 160 } },
+        { "id": "end", "kind": "END", "label": "结束", "position": { "x": 1120, "y": 160 } }
+      ],
+      "edges": [
+        { "from": "start", "to": "in_n" },
+        { "from": "in_n", "to": "init_total" },
+        { "from": "init_total", "to": "init_i" },
+        { "from": "init_i", "to": "loop" },
+        { "from": "loop", "to": "body", "label": "True", "type": "conditional" },
+        { "from": "loop", "to": "out_total", "label": "False", "type": "conditional" },
+        { "from": "body", "to": "inc" },
+        { "from": "inc", "to": "loop" },
+        { "from": "out_total", "to": "end" }
+      ],
+      "variables": {
+        "n": { "type": "int", "default": 5 },
+        "total": { "type": "int", "default": 0 },
+        "i": { "type": "int", "default": 0 }
+      },
+      "provenance": { "source": "text", "confidence": 0.8, "needs_review": false }
+    }
+  },
+  {
+    "description": "FOR 循环：输入 n，依次计算并输出 1 到 n 每个数的平方。",
+    "domain": "flowchart",
+    "graph": {
+      "schema_version": "1.0",
+      "domain": "flowchart",
+      "name": "输出平方数",
+      "nodes": [
+        { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 120 } },
+        { "id": "in_n", "kind": "INPUT", "label": "输入 n", "params": { "var": "n" }, "position": { "x": 160, "y": 120 } },
+        { "id": "loop", "kind": "FOR", "label": "i 从 1 到 n", "params": { "var": "i", "iter": "range(1, n+1)" }, "position": { "x": 340, "y": 120 } },
+        { "id": "calc", "kind": "PROCESS", "label": "sq = i * i", "params": { "assign": "sq = i * i" }, "position": { "x": 540, "y": 40 } },
+        { "id": "out_sq", "kind": "OUTPUT", "label": "输出 sq", "params": { "expr": "sq" }, "position": { "x": 720, "y": 40 } },
+        { "id": "end", "kind": "END", "label": "结束", "position": { "x": 540, "y": 200 } }
+      ],
+      "edges": [
+        { "from": "start", "to": "in_n" },
+        { "from": "in_n", "to": "loop" },
+        { "from": "loop", "to": "calc", "label": "True", "type": "conditional" },
+        { "from": "loop", "to": "end", "label": "False", "type": "conditional" },
+        { "from": "calc", "to": "out_sq" },
+        { "from": "out_sq", "to": "loop" }
+      ],
+      "variables": {
+        "n": { "type": "int", "default": 5 },
+        "i": { "type": "int", "default": 0 },
+        "sq": { "type": "int", "default": 0 }
+      },
+      "provenance": { "source": "text", "confidence": 0.8, "needs_review": false }
+    }
+  },
+  {
+    "description": "工作流：先调用 HTTP 接口获取数据，若状态码为 200 则并行调用两个下游接口后汇合结束；否则转人工审批处理。",
+    "domain": "workflow",
+    "graph": {
+      "schema_version": "1.0",
+      "domain": "workflow",
+      "name": "HTTP 分发工作流",
+      "nodes": [
+        { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 160 } },
+        { "id": "fetch", "kind": "TOOL_CALL", "label": "请求数据接口", "params": { "tool": "http", "url": "https://example.com/api/data" }, "outputs": { "status": "status_code" }, "retry": { "times": 2, "backoff": "exponential" }, "timeout": 30, "position": { "x": 160, "y": 160 } },
+        { "id": "cond", "kind": "CONDITION", "label": "status == 200 ?", "params": { "expr": "status == 200" }, "position": { "x": 340, "y": 160 } },
+        { "id": "par", "kind": "PARALLEL", "label": "并行分发", "position": { "x": 520, "y": 80 } },
+        { "id": "task_a", "kind": "TOOL_CALL", "label": "调用接口 A", "params": { "tool": "http", "url": "https://example.com/api/a" }, "retry": { "times": 1, "backoff": "fixed" }, "timeout": 30, "position": { "x": 700, "y": 0 } },
+        { "id": "task_b", "kind": "TOOL_CALL", "label": "调用接口 B", "params": { "tool": "http", "url": "https://example.com/api/b" }, "retry": { "times": 1, "backoff": "fixed" }, "timeout": 30, "position": { "x": 700, "y": 160 } },
+        { "id": "join", "kind": "JOIN", "label": "汇合", "position": { "x": 880, "y": 80 } },
+        { "id": "human", "kind": "HUMAN", "label": "人工处理", "params": { "prompt": "请求失败，请人工处理" }, "position": { "x": 520, "y": 280 } },
+        { "id": "end", "kind": "END", "label": "结束", "position": { "x": 1060, "y": 160 } }
+      ],
+      "edges": [
+        { "from": "start", "to": "fetch" },
+        { "from": "fetch", "to": "cond" },
+        { "from": "cond", "to": "par", "label": "True", "type": "conditional" },
+        { "from": "cond", "to": "human", "label": "False", "type": "conditional" },
+        { "from": "par", "to": "task_a", "type": "parallel" },
+        { "from": "par", "to": "task_b", "type": "parallel" },
+        { "from": "task_a", "to": "join", "type": "join", "join_key": "g1" },
+        { "from": "task_b", "to": "join", "type": "join", "join_key": "g1" },
+        { "from": "join", "to": "end" },
+        { "from": "human", "to": "end" }
+      ],
+      "variables": { "status": { "type": "int", "default": 0 } },
+      "provenance": { "source": "text", "confidence": 0.8, "needs_review": false }
+    }
+  },
+  {
+    "description": "中文变量名：输入长方形的长和宽，计算面积并输出。",
+    "domain": "flowchart",
+    "graph": {
+      "schema_version": "1.0",
+      "domain": "flowchart",
+      "name": "长方形面积",
+      "nodes": [
+        { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 100 } },
+        { "id": "in_chang", "kind": "INPUT", "label": "输入长", "params": { "var": "长" }, "position": { "x": 160, "y": 100 } },
+        { "id": "in_kuan", "kind": "INPUT", "label": "输入宽", "params": { "var": "宽" }, "position": { "x": 320, "y": 100 } },
+        { "id": "calc", "kind": "PROCESS", "label": "面积 = 长 * 宽", "params": { "assign": "面积 = 长 * 宽" }, "position": { "x": 480, "y": 100 } },
+        { "id": "out_area", "kind": "OUTPUT", "label": "输出面积", "params": { "expr": "面积" }, "position": { "x": 640, "y": 100 } },
+        { "id": "end", "kind": "END", "label": "结束", "position": { "x": 800, "y": 100 } }
+      ],
+      "edges": [
+        { "from": "start", "to": "in_chang" },
+        { "from": "in_chang", "to": "in_kuan" },
+        { "from": "in_kuan", "to": "calc" },
+        { "from": "calc", "to": "out_area" },
+        { "from": "out_area", "to": "end" }
+      ],
+      "variables": {
+        "长": { "type": "float", "default": 0.0 },
+        "宽": { "type": "float", "default": 0.0 },
+        "面积": { "type": "float", "default": 0.0 }
+      },
+      "provenance": { "source": "text", "confidence": 0.8, "needs_review": false }
+    }
+  },
+  {
+    "description": "工作流：在异常捕获块内调用接口，成功后等待 2 秒结束；失败走人工审批。",
+    "domain": "workflow",
+    "graph": {
+      "schema_version": "1.0",
+      "domain": "workflow",
+      "name": "容错调用工作流",
+      "nodes": [
+        { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 120 } },
+        { "id": "try", "kind": "TRY", "label": "异常捕获", "position": { "x": 160, "y": 120 } },
+        { "id": "fetch", "kind": "TOOL_CALL", "label": "调用接口", "params": { "tool": "http", "url": "https://example.com/api/data" }, "retry": { "times": 2, "backoff": "exponential" }, "timeout": 30, "position": { "x": 340, "y": 60 } },
+        { "id": "wait", "kind": "WAIT", "label": "等待 2 秒", "params": { "seconds": 2 }, "position": { "x": 520, "y": 60 } },
+        { "id": "human", "kind": "HUMAN", "label": "人工审批", "params": { "prompt": "调用失败，请人工处理" }, "position": { "x": 340, "y": 220 } },
+        { "id": "end", "kind": "END", "label": "结束", "position": { "x": 700, "y": 120 } }
+      ],
+      "edges": [
+        { "from": "start", "to": "try" },
+        { "from": "try", "to": "fetch" },
+        { "from": "fetch", "to": "wait" },
+        { "from": "wait", "to": "end" },
+        { "from": "try", "to": "human", "type": "error" },
+        { "from": "human", "to": "end" }
+      ],
+      "variables": {},
+      "provenance": { "source": "text", "confidence": 0.8, "needs_review": false }
+    }
+  },
+  {
+    "description": "工作流：调用名为「数据清洗」的子流程后结束。",
+    "domain": "workflow",
+    "graph": {
+      "schema_version": "1.0",
+      "domain": "workflow",
+      "name": "子流程调用",
+      "nodes": [
+        { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 100 } },
+        { "id": "sub", "kind": "SUBFLOW", "label": "数据清洗", "params": { "ref": "数据清洗" }, "position": { "x": 180, "y": 100 } },
+        { "id": "end", "kind": "END", "label": "结束", "position": { "x": 360, "y": 100 } }
+      ],
+      "edges": [
+        { "from": "start", "to": "sub" },
+        { "from": "sub", "to": "end" }
+      ],
+      "variables": {},
+      "provenance": { "source": "text", "confidence": 0.8, "needs_review": false }
+    }
+  }
+]

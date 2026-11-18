@@ -33,18 +33,18 @@
 
 ## 成员 B · AI 与生成
 
-- [ ] D1 · 环境 + B1 LLM 客户端封装（`llm/client.py`）
-- [ ] D2 · B2 输出 schema + few-shot（`llm/schema.py`、`llm/prompts/`）
-- [ ] D3 · B3 文字 → IR（flowchart）
-- [ ] D4 · B3 单测 + 10 条中文样本
-- [ ] D5 · B5 代码生成（flowchart）
-- [ ] D6 · B6 代码生成（workflow）
-- [ ] D7 · B7 测试生成 + 验证（`TestReport`）
-- [ ] D8 · B8/B9 图像预处理 + 形状检测
-- [ ] D9 · B10 OCR 接入
-- [ ] D10 · B11/B12 边检测 + 手绘 → IR 整合
-- [ ] D11 · 识别准确率调优（规范样本 ≥ 80%）
-- [ ] D12 · few-shot 扩充
+- [x] D1 · 环境 + B1 LLM 客户端封装（`llm/client.py`）
+- [x] D2 · B2 输出 schema + few-shot（`llm/schema.py`、`llm/prompts/`）
+- [x] D3 · B3 文字 → IR（flowchart）
+- [x] D4 · B3 单测 + 10 条中文样本
+- [x] D5 · B5 代码生成（flowchart）
+- [x] D6 · B6 代码生成（workflow）
+- [x] D7 · B7 测试生成 + 验证（`TestReport`，含 A4 真实引擎交叉验证）
+- [x] D8 · B8/B9 图像预处理 + 形状检测
+- [x] D9 · B10 OCR 接入
+- [x] D10 · B11/B12 边检测 + 手绘 → IR 整合
+- [x] D11 · 识别准确率调优（规范样本 ≥ 80%）
+- [x] D12 · few-shot 扩充（8 条，覆盖全部 15 种节点类型）
 - [ ] D13 · 修 bug
 - [ ] D14 · 最终验收
 
