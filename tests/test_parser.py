@@ -23,6 +23,7 @@ from llm.client import LLMClient, LLMError, LLMNotConfiguredError, extract_json
 from llm.schema import build_messages, load_few_shots, load_schema
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ir"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 SAMPLES = [
     ("输入整数n，判断奇偶，偶数输出偶数否则输出奇数", Domain.FLOWCHART),
@@ -318,13 +319,97 @@ def test_codegen_narcissistic():
 def test_codegen_workflow_orchestration():
     graph = to_graph(SAMPLES[-1][0], Domain.WORKFLOW)
     code = generate(graph)
-    namespace: dict = {}
+    namespace: dict = {"__file__": __file__}
     exec(compile(code, "<workflow-gen>", "exec"), namespace)
     rebuilt = namespace["build_graph"]()
     assert rebuilt.domain == Domain.WORKFLOW
-    assert "Executor" in code  # 调用受控执行器而非裸逻辑
     kinds = {n.kind.value for n in rebuilt.nodes}
     assert {"PARALLEL", "JOIN", "TOOL_CALL"} <= kinds
+    assert "from engines.dispatch import run_graph" in code  # 真实公共执行入口
+    assert "execution_engine" not in code  # 曾引用不存在的 Executor，回归断言
+
+
+def test_codegen_workflow_run_dispatches_to_engine(monkeypatch):
+    """回归：生成的 run() 必须真能把图交给受控执行器，而不是只出现在字符串里。"""
+    from engines import dispatch
+    from engines.types import ExecutionResult
+
+    graph = to_graph(SAMPLES[-1][0], Domain.WORKFLOW)
+    seen: dict = {}
+
+    def fake_run_graph(g, inputs=None, **kwargs):
+        """替身执行器：只记录入参，避免单测里发真实 HTTP。"""
+        seen["graph"], seen["inputs"] = g, inputs
+        return ExecutionResult(success=True, outputs={"ok": 1})
+
+    monkeypatch.setattr(dispatch, "run_graph", fake_run_graph)
+    namespace: dict = {"__file__": __file__}
+    exec(compile(generate(graph), "<workflow-gen>", "exec"), namespace)
+
+    result = namespace["run"]({"seed": 1})
+    assert result.success and result.outputs == {"ok": 1}
+    assert seen["inputs"] == {"seed": 1}
+    assert seen["graph"].domain == Domain.WORKFLOW
+
+
+def _subprocess_env() -> dict:
+    """子进程环境：去掉 coverage 注入变量，避免临时生成物被计入覆盖率分母。"""
+    return {k: v for k, v in os.environ.items() if not k.startswith(("COV_CORE", "COVERAGE"))}
+
+
+def test_generated_workflow_locates_project_root(tmp_path):
+    """回归：生成物落到仓库子目录（output/ 等）后仍能 import 项目包。"""
+    import subprocess
+    import sys
+
+    graph = to_graph(SAMPLES[-1][0], Domain.WORKFLOW)
+    target = PROJECT_ROOT / "logs" / "gen_workflow_bootstrap.py"
+    target.parent.mkdir(exist_ok=True)
+    target.write_text(generate(graph), encoding="utf-8")
+    probe = (
+        "import runpy;"
+        f"m = runpy.run_path(r'{target}', run_name='__generated__');"
+        "print(m['build_graph']().domain.value)"
+    )
+    try:
+        # cwd 在仓库之外：脚本只能靠自身引导 sys.path 找到 ir 包
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            cwd=str(tmp_path),
+            env=_subprocess_env(),
+        )
+    finally:
+        target.unlink(missing_ok=True)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "workflow"
+
+
+def test_generated_workflow_outside_repo_reports_clear_error(tmp_path):
+    """仓外运行时应给出可读错误，而不是裸 ModuleNotFoundError。"""
+    import subprocess
+    import sys
+
+    graph = to_graph(SAMPLES[-1][0], Domain.WORKFLOW)
+    target = tmp_path / "gen_workflow_outside.py"
+    target.write_text(generate(graph), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(target)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        cwd=str(tmp_path),
+        env=_subprocess_env(),
+    )
+    assert proc.returncode != 0
+    assert "找不到 Sketch2World 的 ir 包" in proc.stderr
+    assert "ModuleNotFoundError" not in proc.stderr
 
 
 def test_workflow_retry_policy_embodied():
@@ -334,6 +419,53 @@ def test_workflow_retry_policy_embodied():
     assert all(n.timeout for n in tools)
     code = generate(graph)
     assert "'retry'" in code and "exponential" in code  # 重试策略进入编排脚本
+
+
+def test_workflow_template_wires_status_and_compensation(monkeypatch):
+    """回归：模板必须把 HTTP status 绑到变量，并用 TRY 把失败导到人工分支。
+
+    修复前的问题：``cond`` 判断 ``status == 200``，但没有任何节点写过 ``status``，
+    于是无论请求成功与否都走 False；且工具失败会整图中止，"否则人工处理"永远进不去。
+    """
+    import requests
+
+    from engines.dispatch import run_graph
+    from inputs.text_templates import _http_workflow
+    from ir import parse_graph
+
+    class _Resp:
+        """鸭子类型的 requests 响应。"""
+
+        def __init__(self, code: int) -> None:
+            self.status_code = code
+            self.reason = "stub"
+            self.text = '{"ok": true}'
+
+        def json(self) -> dict:
+            return {"ok": True}
+
+    def fake_request(method, url, **kwargs):
+        """URL 里带 fail 就返回 500，其余 200。"""
+        return _Resp(500 if "fail" in url else 200)
+
+    monkeypatch.setattr(requests, "request", fake_request)
+
+    ok = run_graph(parse_graph(_http_workflow()), {}, max_steps=200)
+    assert ok.success, ok.error
+    assert ok.final_variables["status"] == 200
+    reached = [event.node_id for event in ok.events if event.status == "success"]
+    assert reached == ["start", "guard", "fetch", "cond", "par", "task_a", "task_b", "join", "end"]
+    assert "human" not in reached
+
+    failing = _http_workflow()
+    for node in failing["nodes"]:
+        if node["id"] == "fetch":
+            node["params"]["url"] = "https://example.com/fail"
+    bad = run_graph(parse_graph(failing), {}, max_steps=200)
+    assert bad.success, bad.error  # TRY 补偿过，不再整图中止
+    reached_bad = [event.node_id for event in bad.events if event.status == "success"]
+    assert "human" in reached_bad and "end" in reached_bad
+    assert "par" not in reached_bad
 
 
 def test_few_shots_cover_all_node_kinds():
@@ -612,6 +744,19 @@ def test_sketch_adapter_end_to_end(monkeypatch):
     cond = next(n for n in graph.nodes if n.kind.value == "CONDITION")
     outs = graph.out_edges(cond.id)
     assert sorted(e.label for e in outs) == ["False", "True"]
+
+    # 回归：OCR 缺失时兜底参数也必须合法——曾出现 {"code": "pass"} 与 {"expr": "result"}，
+    # 结构校验能过，但 A8 报 E005、生成的代码一跑就 NameError。
+    from engines.logic_validator import validate_graph
+
+    errors = [issue for issue in validate_graph(graph) if issue.severity == "error"]
+    assert errors == [], [(i.code, i.message) for i in errors]
+
+    namespace: dict = {"__file__": __file__}
+    exec(compile(generate(graph), "<sketch-gen>", "exec"), namespace)
+    with contextlib.redirect_stdout(io.StringIO()):
+        value = namespace["solve"]()
+    assert value is not None  # 兜底输出是占位文本，不要求业务结果正确
 
 
 def test_sketch_adapter_blank_image(monkeypatch):

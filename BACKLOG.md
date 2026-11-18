@@ -48,6 +48,21 @@
 - [ ] D13 · 修 bug
 - [ ] D14 · 最终验收
 
+> D8~D11 的验收口径：在 `.venv-cv`（3.12 + `opencv-python-headless` + `numpy<2`）里跑
+> `pytest tests/test_parser.py tests/test_sketch_robustness.py`，手绘用例不得 skip；
+> 主 venv 缺 cv2 时会自动跳过，跳过状态不算验收通过。形状分类当前 15/15
+> （5 类 × 3 种缩放，合成规范样本）。
+
+> 畸变压测（2026-11 补）：`tools/stress_sketch.py` 的 26 例畸变矩阵（缩放 / 旋转 /
+> 笔宽 / 手抖 / 噪声 / 模糊 / 低对比 / 透视 / 虚线 / 弧线 / 箭头大小 / 实心 / 组合）
+> 曾只有 73% 通过，且存在**整条链路卡死**。修完后 26/26 全通，回归锁在
+> `tests/test_sketch_robustness.py`。复跑入口：
+>
+> ```bash
+> .venv-cv\Scripts\python.exe tools\run_matrix.py        # 逐例子进程 + 超时，出结果表
+> .venv-cv\Scripts\python.exe tools\stress_sketch.py     # 单进程版本 + --save 存失败图
+> ```
+
 ## 成员 C · 界面与交付
 
 - [ ] D1 · C1 页面骨架与路由 + C2 Mock 服务

@@ -63,8 +63,19 @@ def to_grayscale(img: Any) -> Any:
 
 
 def denoise(gray: Any) -> Any:
-    """中值滤波去噪（对手绘扫描的椒盐噪声有效且保边）。"""
-    return _cv2().medianBlur(gray, 3)
+    """中值滤波去噪（对手绘扫描的椒盐噪声有效且保边）。
+
+    3×3 中值会把 1px 细线整条抹掉——窗口 9 个像素里只有 1~2 个是墨，中值取到背景，
+    细线直接消失，后续检测就是「一个形状都认不出」。所以先比滤波前后的墨迹量，
+    掉得太多说明是细线图，宁可不滤波也不能把线洗掉。
+    """
+    cv2, np = _cv2(), _np()
+    filtered = cv2.medianBlur(gray, 3)
+    before = float(np.count_nonzero(gray < 128))
+    after = float(np.count_nonzero(filtered < 128))
+    if before and after < 0.6 * before:
+        return gray
+    return filtered
 
 
 def binarize(gray: Any) -> Any:

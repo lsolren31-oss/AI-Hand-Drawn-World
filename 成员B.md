@@ -59,8 +59,10 @@ def generate_cases(graph: FlowGraph) -> list[TestCase]: ...
 def run_and_verify(graph: FlowGraph, executor) -> TestReport: ...
 ```
 
-`executor` 是一个**已构造好的可调用对象**（A 提供的 `Executor` 实例），你不要依赖它的内部结构，
-只按 `executor.run(graph, inputs) -> ExecutionResult` 调用即可（等价于 `services.AppService.execute`）。
+`executor` 是一个**已构造好的可调用对象**（实际入口是 `engines.dispatch.run_graph(graph, inputs)`，
+等价于 `services.AppService.execute`；**仓库中不存在 `Executor` 类**，不要按类名 import），
+你不要依赖它的内部结构，只按 `executor.run(graph, inputs) -> ExecutionResult` 调用即可。
+`engines/test_generator.py` 的 `DispatchExecutor` 就是这层适配的标准写法，生成代码请照抄它。
 
 ### 3.2 IR 数据形状（唯一真相来源：`ir/flow_ir.py`）
 
@@ -92,7 +94,7 @@ Edge: from, to, label, type, join_key      # ⚠️ JSON 里是 "from"，内部�
 | `CONDITION` | `expr` / `cond` | 布尔表达式，如 `{"expr": "n % 2 == 0"}` |
 | `WHILE` | `expr` / `cond` | 循环条件 |
 | `FOR` | `var` **+** `iter` / `range` | 两个都要：`{"var": "i", "iter": "range(1, n+1)"}` |
-| `TOOL_CALL` | `tool` / `url` | 工作流用 |
+| `TOOL_CALL` | `tool` / `url` | 工作流用；结果接线写在**节点的 `outputs`**（见下） |
 | `HUMAN` | `prompt` / `message` | 工作流用 |
 | `SUBFLOW` | `ref` / `flow_id` | 工作流用 |
 | `WAIT` | `seconds` / `ms` | 工作流用 |
@@ -102,6 +104,13 @@ Edge: from, to, label, type, join_key      # ⚠️ JSON 里是 "from"，内部�
 
 **domain 兼容性（S007）**：`flowchart` 不允许 `TOOL_CALL / SUBFLOW / PARALLEL / JOIN / HUMAN / WAIT / TRY`；
 `workflow` 不允许 `WHILE / FOR`（工作流是 DAG）。
+
+**结果接线（`Node.outputs`，IR v1.0 已有字段）**：`TOOL_CALL` / `SUBFLOW` / `WAIT` / `HUMAN` 的返回值
+默认只进事件流，`CONDITION` 读不到。要判断接口状态，在节点上写
+`"outputs": {"status": "status"}`（键 = 变量名，值 = 结果里的取值路径，空串 = 整体，`data.id` 可下钻），
+变量须先在 `variables` 声明，否则运行期直接报错。**工具失败不会走 `CONDITION` 的 False 边**，
+会把整图中止；兜底要用 `TRY` 包住，补偿边写 `"type": "error"`（`inputs/text_templates.py` 的
+`_http_workflow` 就是标准范式，可直接照抄）。
 
 ### 3.4 校验与修复循环（这是你最高频使用的 API）
 
@@ -215,6 +224,20 @@ def run_and_verify(graph: FlowGraph, executor) -> TestReport
 
 **重要**：手绘结果**允许不完美**，因为 `needs_review=True` 会走 C 的人工校正页。
 你的目标是"识别出大致结构 + 文字"，不是 100% 准确。
+
+**但有一条底线**：宁可报错，也不许吐出一张"看起来能跑"的错图。A 在 26 例畸变压测里
+修过这几处，改你的文件时不要退回去：
+
+| 位置 | 曾经的写法 | 为什么不行 |
+|---|---|---|
+| `shape_detector._reading_order` | `sort(key=round(y/40))` 固定分桶 | 1200px 宽的一行倾斜 3° 纵向就跨 63px，被拆成两桶，节点顺序全乱 |
+| `edge_detector` 方向兜底 | 比较 `(y, x)` 取"上/左"为起点 | 整行倾斜时 y 随 x 单调变化，兜底会把**整行箭头**判反 |
+| `edge_detector` 去重 | 只按有序对 `(from, to)` 去重 | 同一根线被切成两段时会留下 a→b 与 b→a 双向边，后续无从修复 |
+| `sketch_adapter` 方向纠正 | 贪心翻单条边 | 存在"必须同时翻两条才自洽"的僵局，也会为消掉末端违规把对的边翻反 |
+| `image_processor.denoise` | 无条件 `medianBlur(3)` | 3×3 中值把 1px 细线整条洗掉，一个形状都认不出 |
+| `code_generator` 展开 | 只挡循环头，不挡普通环 | 非法环上 `while` 无限迭代，**进程永久卡死**（现在抛 `CodeGenError`） |
+
+回归用例：`tests/test_sketch_robustness.py`（需 `.venv-cv`）；压测入口 `logs/run_matrix.py`。
 
 ---
 

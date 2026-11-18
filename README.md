@@ -7,6 +7,22 @@
 
 ## 快速开始
 
+### 0) 拉取仓库（每台机器一次）
+
+> 仓库是**私有**的。先由仓库所有者在 GitHub → `Settings` → `Collaborators` 里把队友加成
+> Collaborator，队友收到邮件点 Accept 之后才能 clone。
+> GitHub 已停用账号密码认证：HTTPS 方式下**密码栏要填 PAT**（classic token 勾 `repo`；
+> fine-grained token 选该仓库并授予 `Contents: Read`），用户名填 GitHub 账号。
+
+```bash
+git clone https://github.com/lsolren31-oss/AI-Hand-Drawn-World.git
+cd AI-Hand-Drawn-World
+```
+
+- 已上传 SSH 公钥的可以直接用 SSH：`git clone git@github.com:lsolren31-oss/AI-Hand-Drawn-World.git`
+- 国内直连超时，给 git 单独挂代理（端口按本地客户端改）：
+  `git config --global http.proxy http://127.0.0.1:7890`
+
 > **Python 版本已统一为 3.12**（见 `.python-version`）。不要用 3.13：PaddleOCR 目前没有 3.13
 > 的官方 wheel，B 的手绘链路在 3.13 上装不上。你本机若只有 3.13，请先装 3.12：
 > 官网 <https://www.python.org/downloads/release/python-3128/> 下载安装包，
@@ -40,6 +56,41 @@ python main.py ui
 ```
 
 复制 `.env.example` 为 `.env` 并填 `LLM_API_KEY`（仅文字通道需要；不填不影响其它功能）。
+
+### 手绘链路验证环境（`.venv-cv`，可选）
+
+主 venv 装不了 cv2 / paddle（numpy 必须 <2，与 3.13 冲突），所以手绘链路的用例默认 skip。
+要真跑 B8~B12，单独建一个 3.12 环境，只装跑测试需要的最小依赖：
+
+```bash
+py -3.12 -m venv .venv-cv
+.venv-cv\Scripts\python.exe -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple ^
+    "numpy<2" "opencv-python-headless>=4.9,<5" "pydantic>=2.9,<3" ^
+    "networkx>=3.3,<4" "requests>=2.32,<3" "python-dotenv>=1,<2" "pytest>=8.2,<9"
+.venv-cv\Scripts\python.exe -m pytest tests/test_parser.py tests/test_sketch_robustness.py -q
+```
+
+`paddlepaddle` / `paddleocr` 只有 OCR 真模型用例（`RUN_OCR_TESTS=1`）需要，形状/预处理/连线用例用
+headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批用例，避免"本地 skip、线上也 skip"。
+
+### 手绘鲁棒性：识别不了会报错，不会给你一张错图
+
+手绘通道做过一轮 26 例畸变压测（`tools/stress_sketch.py`：缩放 / 旋转 / 笔宽 1~6px /
+手抖 / 噪声 / 模糊 / 低对比 / 透视 / 虚线 / 弧线 / 箭头大小 / 实心 / 组合），
+用它把「静默出错」一个个修掉了。核心原则是两条：
+
+1. **能认对就认对**：整行倾斜时按主方向投影分行（不再用固定像素分桶），
+   箭头方向兜底改按阅读顺序（不再比较 y 坐标），同一对节点的双向边按证据归并。
+2. **认不对就报错**：箭头方向判错会让图自相矛盾（多条出边 / 成环），
+   此时按拓扑自洽性纠正；纠不回来就直接抛 `SketchAdapterError` / `CodeGenError`
+   并说明是哪条边、哪个节点，绝不生成一张"看起来能跑"的错图。
+
+```bash
+.venv-cv\Scripts\python.exe tools\run_matrix.py     # 26 例矩阵，逐例子进程 + 超时
+```
+
+当前 26/26 通过，回归用例在 `tests/test_sketch_robustness.py`（含"带环的图必须报错
+而不是卡死"这一条）。
 
 ## 目录结构
 
@@ -198,10 +249,18 @@ python main.py ui
 | `CONDITION` | `expr` / `cond` | `{"expr": "n % 2 == 0"}` |
 | `WHILE` | `expr` / `cond` | `{"expr": "i <= n"}` |
 | `FOR` | `var` **+** `iter` / `range` | `{"var": "i", "iter": "range(1, n+1)"}` |
-| `TOOL_CALL` | `tool` / `url` | `{"tool": "http", "url": "..."}` |
+| `TOOL_CALL` | `tool` / `url` | `{"tool": "http", "url": "..."}`；结果接线见下方 `outputs` |
 | `HUMAN` | `prompt` / `message` | `{"prompt": "确认订单"}` |
 | `SUBFLOW` | `ref` / `flow_id` | `{"ref": "sub_flow_1"}` |
 | `WAIT` | `seconds` / `ms` | `{"seconds": 5}` |
+
+**`outputs`：把节点结果接进变量环境。** `TOOL_CALL` / `SUBFLOW` / `WAIT` / `HUMAN` 的返回值默认
+只进事件流，`CONDITION` 读不到（这就是"判断 status == 200 但永远走 False"的成因）。要让判断生效，
+在**节点上**写 `"outputs": {"status": "status"}`——键是变量名，值是结果里的取值路径（空串 = 整个结果，
+`data.id` 逐层下钻），目标变量必须先在 `variables` 里声明。路径取不到时会直接报错并列出可用键。
+
+工具调用失败**不会**走 `CONDITION` 的 `False` 边，而是让整图中止；要兜底就用 `TRY` 包住可能失败的
+节点，补偿边写 `"type": "error"`，指向人工或降级分支。
 
 参数表由 `ir.validation.REQUIRED_PARAMS` 单点维护，改表即改契约；新增 `NodeKind` 时
 `tests/test_ir_schema.py::test_required_params_cover_all_kinds` 会强制你同步登记。

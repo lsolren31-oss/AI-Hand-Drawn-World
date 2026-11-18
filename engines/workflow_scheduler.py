@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum
@@ -95,6 +96,45 @@ _BACKOFF_CAP = 1.0
 #: 跳过原因：分支没选中（可合并继续） vs 上游失败（下游一律跟着死）
 _SKIP_BRANCH = "branch"
 _SKIP_FAILURE = "failure"
+
+
+def _extract_path(value: Any, path: str, node: Node, var: str) -> Any:
+    """按 ``Node.outputs`` 声明的路径取值：空串 = 整个结果，``a.b.0`` 逐层下钻。
+
+    路径取不到时立刻抛错并列出可用键——比让下游 ``CONDITION`` 拿到 None、
+    悄悄走错分支要好得多（HTTP 示例里 ``status_code`` 与 ``status`` 的错位就是这么埋的）。
+    """
+    if not path:
+        return value
+    current = value
+    for part in path.split("."):
+        if isinstance(current, Mapping):
+            if part not in current:
+                available = "、".join(str(key) for key in list(current)[:8]) or "（空）"
+                raise NodeExecutionError(
+                    f"节点 {node.id} 的 outputs[{var!r}]={path!r} 取不到键 {part!r}："
+                    f"当前结果可用的键有 {available}"
+                )
+            current = current[part]
+        elif isinstance(current, Sequence) and not isinstance(current, (str, bytes)):
+            if not part.lstrip("-").isdigit():
+                raise NodeExecutionError(
+                    f"节点 {node.id} 的 outputs[{var!r}]={path!r} 需要下标，"
+                    f"但 {part!r} 不是整数"
+                )
+            index = int(part)
+            if index < -len(current) or index >= len(current):
+                raise NodeExecutionError(
+                    f"节点 {node.id} 的 outputs[{var!r}]={path!r} 取不到下标 {part!r}："
+                    f"列表长度为 {len(current)}"
+                )
+            current = current[index]
+        else:
+            raise NodeExecutionError(
+                f"节点 {node.id} 的 outputs[{var!r}]={path!r} 无法继续下钻："
+                f"类型 {type(current).__name__} 既不是对象也不是列表"
+            )
+    return current
 
 
 class WorkflowScheduler:
@@ -549,10 +589,30 @@ class WorkflowScheduler:
     def _collect_output(self, node: Node, ctx: StateContext, produced: Any) -> None:
         if node.kind is NodeKind.OUTPUT:
             ctx.outputs[node.params.get("var") or node.id] = produced
-        elif node.kind is NodeKind.END:
+            return
+        if node.kind is NodeKind.END:
             expression = node.params.get("expr", node.params.get("value"))
             if isinstance(expression, str):
                 ctx.outputs[node.params.get("var") or node.id] = ctx.evaluate(expression)
+            return
+        if node.outputs:
+            self._bind_declared_outputs(node, ctx, produced)
+
+    def _bind_declared_outputs(self, node: Node, ctx: StateContext, produced: Any) -> None:
+        """按 ``Node.outputs``（变量名 → 取值路径）把节点结果写进变量环境。
+
+        IR v1.0 里这个字段就是干这个的：``{"status": "status"}`` 表示"从结果里取
+        ``status`` 键，写进变量 ``status``"，之后 ``CONDITION`` 才能读到它。
+        此前调度器完全没读这个字段，于是 ``status == 200`` 永远拿到声明默认值——
+        这是 HTTP 工作流示例一直走 False 分支的真正原因。
+        """
+        for name, path in node.outputs.items():
+            if name not in ctx.variables:
+                raise NodeExecutionError(
+                    f"节点 {node.id}({node.kind.value}) 的 outputs 目标 {name!r} 未在 variables "
+                    f"中声明：请先在 FlowGraph.variables 里加上 {name!r}"
+                )
+            ctx.variables[name] = _extract_path(produced, path, node, name)
 
     def _describe(self, node: Node, produced: Any) -> str:
         """一句话说明（界面时间轴直接显示）。"""

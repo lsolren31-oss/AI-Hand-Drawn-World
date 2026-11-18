@@ -18,6 +18,7 @@ htmlcov/
 coverage.xml
 data/projects/*.flow.json
 data/projects/*.json
+data/llm_cache/
 
 # ---- 工作区工具数据（非仓库内容）----
 .workbuddy/

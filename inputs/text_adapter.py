@@ -24,6 +24,9 @@ from llm.schema import build_messages, load_schema
 
 logger = logging.getLogger("inputs.text_adapter")
 
+#: 缓存版本：兜底模板或 IR 语义变更时递增，否则旧缓存会盖住新模板（踩过一次）
+_CACHE_VERSION = "2"
+
 
 class TextAdapterError(Exception):
     """文字 → IR 失败；message 携带最后一次诊断错误列表。"""
@@ -36,7 +39,7 @@ class TextAdapterError(Exception):
 
 
 def _cache_path(text: str, domain: Domain) -> Path:
-    key = hashlib.sha1(f"{domain.value}|{text.strip()}".encode()).hexdigest()[:16]
+    key = hashlib.sha1(f"v{_CACHE_VERSION}|{domain.value}|{text.strip()}".encode()).hexdigest()[:16]
     return get_settings().base_dir / "data" / "llm_cache" / f"{key}.flow.json"
 
 

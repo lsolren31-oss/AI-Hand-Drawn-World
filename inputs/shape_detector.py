@@ -148,6 +148,43 @@ def _bbox_gap(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> flo
     return (dx * dx + dy * dy) ** 0.5
 
 
+def _reading_order(shapes: list[DetectedShape]) -> list[DetectedShape]:
+    """按阅读顺序排列：先分行（同排聚簇），行内从左到右。
+
+    用「节点中心点云的主方向」当作排布走向，再沿其法向分行——这样整张图轻微
+    旋转/透视时，一行不会被切断。固定像素分桶（如 round(y/40)）在这里会失效：
+    1200px 宽的一行倾斜 3° 纵向就跨 63px，直接被拆成两桶，顺序全乱。
+    """
+    np = _np()
+    if len(shapes) < 3:
+        return sorted(shapes, key=lambda s: (s.center[1], s.center[0]))
+
+    centers = np.array([s.center for s in shapes], dtype=float)
+    centered = centers - centers.mean(axis=0)
+    # 主方向 = 节点排布的主导走向；统一指向 +x（横排）或 +y（竖排），保证顺序确定
+    axis = np.linalg.svd(centered, full_matrices=False)[2][0]
+    if (abs(axis[0]) >= abs(axis[1]) and axis[0] < 0) or (abs(axis[0]) < abs(axis[1]) and axis[1] < 0):
+        axis = -axis
+    normal = np.array([-axis[1], axis[0]])
+    along = centered @ axis
+    across = centered @ normal
+
+    # 行容差：跟节点自身高度走，比固定像素值更适应不同分辨率
+    tolerance = max(20.0, 0.6 * float(np.median([s.bbox[3] for s in shapes])))
+    order = [int(i) for i in np.argsort(across)]
+    rows: list[list[int]] = [[order[0]]]
+    for index in order[1:]:
+        if across[index] - across[rows[-1][-1]] <= tolerance:
+            rows[-1].append(index)
+        else:
+            rows.append([index])
+
+    result: list[DetectedShape] = []
+    for row in rows:
+        result.extend(shapes[i] for i in sorted(row, key=lambda i: along[i]))
+    return result
+
+
 def detect_shapes(binary: Any) -> list[DetectedShape]:
     """在二值图上检测五类形状，按阅读顺序（先上后下、先左后右）返回。
 
@@ -207,8 +244,7 @@ def detect_shapes(binary: Any) -> list[DetectedShape]:
                 contour=contour,
             )
         )
-    shapes.sort(key=lambda s: (round(s.center[1] / 40), s.center[0]))
-    return shapes
+    return _reading_order(shapes)
 
 
 __all__ = ["SHAPE_KINDS", "DetectedShape", "detect_shapes"]

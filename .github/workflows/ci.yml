@@ -48,3 +48,29 @@ jobs:
             exit 1
           fi
           echo "未发现疑似密钥"
+
+  # 手绘链路（B8~B12）必须有 cv2 才能真跑；主 check 作业装 requirements-dev.txt 时没有 cv2，
+  # 那 7 项用例会 importorskip 静默跳过、覆盖率里也没有这部分代码。单独一个作业兜住，
+  # 避免"本地跳过 → 线上也跳过 → 手绘链路等于没人验证"。
+  sketch-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装手绘链路最小依赖（不含 paddle，OCR 真模型用例仍跳过）
+        run: |
+          python -m pip install --upgrade pip
+          pip install "numpy<2" "opencv-python-headless>=4.9,<5" \
+            "pydantic>=2.9,<3" "networkx>=3.3,<4" "requests>=2.32,<3" \
+            "python-dotenv>=1,<2" "pytest>=8.2,<9"
+
+      - name: 手绘链路用例（预处理 / 形状分类 / 连线 / 整图 → IR）
+        # 这里不跑 --cov：覆盖率门禁由 check 作业负责，本作业只保证用例真被执行。
+        run: pytest tests/test_parser.py tests/test_sketch_robustness.py -q

@@ -13,11 +13,16 @@
    - PROCESS: `{"assign": "total = total + i"}`
    - CONDITION / WHILE: `{"expr": "n % 2 == 0"}`
    - FOR: `{"var": "i", "iter": "range(1, n+1)"}`（var 和 iter 都要）
-   - TOOL_CALL: `{"tool": "http", "url": "https://example.com/api"}`
+   - TOOL_CALL: `{"tool": "http", "url": "https://example.com/api"}`。要把返回结果交给后续判断，
+     在**节点上**（与 `params` 同级）写 `"outputs": {"status": "status"}`：键是变量名，值是结果里的
+     取值路径（空串 = 整个结果，`data.id` 逐层下钻）；目标变量必须先在 `variables` 里声明，
+     否则结构校验通过但运行期会报错
    - HUMAN: `{"prompt": "请审批"}`；SUBFLOW: `{"ref": "子流程名"}`；WAIT: `{"seconds": 5}`
    - START / END / PARALLEL / JOIN / TRY 无必填参数。
 7. domain 兼容性：`flowchart` 禁用 TOOL_CALL / SUBFLOW / PARALLEL / JOIN / HUMAN / WAIT / TRY；`workflow` 禁用 WHILE / FOR（工作流是 DAG）。
-8. 非分支节点的出边不得带 `type: "conditional"`。PARALLEL 的出边用 `type: "parallel"`；进入 JOIN 的边用 `type: "join"` 且同组共用一个 `join_key`。
+8. 非分支节点的出边不得带 `type: "conditional"`。PARALLEL 的出边用 `type: "parallel"`；进入 JOIN 的边用 `type: "join"` 且同组共用一个 `join_key`；`TRY` 的补偿边用 `type: "error"`。
+   **注意**：工具调用失败不会走 CONDITION 的 `False` 边，而是让整图中止；要用 `TRY` 包住可能失败的节点，
+   把失败补偿分支指向人工/降级节点（`TRY` 正常出边省略 type，error 出边写 `"type": "error"`）。
 9. 节点 `id` 用 ASCII、无空白（如 `in_n`、`cond`、`out_total`）；`label` 保留中文；变量名建议 ASCII。
 10. `provenance` 固定为 `{"source": "text", "confidence": 0.8, "needs_review": false}`；`schema_version` 固定 `"1.0"`。
 11. 表达式必须是合法 Python 表达式；PROCESS 的 assign 是合法 Python 赋值语句。

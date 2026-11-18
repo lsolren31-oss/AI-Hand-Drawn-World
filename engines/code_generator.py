@@ -46,6 +46,68 @@ def _branch_targets(graph: FlowGraph, node_id: str) -> tuple[str, str]:
     return targets["True"], targets["False"]
 
 
+def _reachable(graph: FlowGraph, sources: list[str]) -> set[str]:
+    """从 sources 出发可达的节点集合（含 sources 自身）。"""
+    seen: set[str] = set()
+    stack = list(sources)
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(edge.to for edge in graph.out_edges(current))
+    return seen
+
+
+def _cycle_path(graph: FlowGraph) -> list[str] | None:
+    """找一条「非法环」并返回环上节点序列；无环返回 None。
+
+    WHILE/FOR 节点自带的回边（循环体内指回循环头）是结构化展开需要的，不计入环；
+    其余任何环都会让 emitter 在环上无限迭代——历史上直接表现为进程永久卡死。
+    """
+    loop_headers = {n.id for n in graph.nodes if n.kind in (NodeKind.WHILE, NodeKind.FOR)}
+    back_edges: set[tuple[str, str]] = set()
+    for edge in graph.edges:
+        if edge.to not in loop_headers:
+            continue
+        body = [out.to for out in graph.out_edges(edge.to)]
+        if edge.from_ in _reachable(graph, body):
+            back_edges.add((edge.from_, edge.to))
+
+    adj: dict[str, list[str]] = {}
+    for edge in graph.edges:
+        if (edge.from_, edge.to) not in back_edges:
+            adj.setdefault(edge.from_, []).append(edge.to)
+
+    state: dict[str, int] = {}  # 1=在当前路径上，2=已完成
+    for root in (node.id for node in graph.nodes):
+        if state.get(root):
+            continue
+        path: list[str] = []
+        stack: list[tuple[str, int]] = [(root, 0)]
+        while stack:
+            node_id, index = stack[-1]
+            if index == 0:
+                if state.get(node_id) == 2:
+                    stack.pop()
+                    continue
+                state[node_id] = 1
+                path.append(node_id)
+            children = adj.get(node_id, [])
+            if index < len(children):
+                stack[-1] = (node_id, index + 1)
+                child = children[index]
+                if state.get(child) == 1:
+                    return path[path.index(child):] + [child]
+                if not state.get(child):
+                    stack.append((child, 0))
+            else:
+                state[node_id] = 2
+                stack.pop()
+                path.pop()
+    return None
+
+
 class _FlowchartEmitter:
     """把 flowchart IR 递归展开为结构化 Python 语句。"""
 
@@ -204,6 +266,12 @@ def _var_declaration(graph: FlowGraph, name: str) -> tuple[str, Any]:
 
 
 def _generate_flowchart(graph: FlowGraph) -> str:
+    cycle = _cycle_path(graph)
+    if cycle:
+        raise CodeGenError(
+            "图存在非法环路 " + " → ".join(cycle)
+            + "（除 WHILE/FOR 回边外不允许成环），无法生成结构化代码"
+        )
     input_vars: list[str] = []
     for node in graph.nodes:
         if node.kind == NodeKind.INPUT:
@@ -252,15 +320,44 @@ def _generate_workflow(graph: FlowGraph) -> str:
     return f'''"""{graph.name} —— workflow 编排脚本（B6，由 Sketch2World 代码生成器自动生成）。
 
 本脚本不内联裸业务逻辑：并行分发、汇合等待、失败重试与超时均由受控执行器
-（engines.execution_engine.Executor，A4/A6）按 IR 中的 retry / timeout /
-parallel / join 声明统一调度。
+（engines.dispatch.run_graph → WorkflowScheduler，A4/A6）按 IR 中的 retry /
+timeout / parallel / join 声明统一调度。
 """
 
 from __future__ import annotations
 
-from typing import Any
+import sys
+from pathlib import Path
 
-from ir import FlowGraph, parse_graph
+
+def _ensure_project_root() -> bool:
+    """把仓库根目录加入 sys.path：生成物常被写到 output/ 等子目录，直接 import 会失败。
+
+    向上找到 ``ir/__init__.py`` 所在目录即仓库根；找不到返回 False（由调用方报清晰错误）。
+    """
+    try:
+        here = Path(__file__).resolve()
+    except NameError:  # exec() 执行时没有 __file__
+        here = Path.cwd() / "_generated_workflow.py"
+    if here.is_dir():  # __file__ 为空串时 resolve 出的是目录，补个文件名好取父级
+        here = here / "_generated_workflow.py"
+    for base in (here.parent, *here.parents):
+        if (base / "ir" / "__init__.py").is_file():
+            entry = str(base)
+            if entry not in sys.path:
+                sys.path.insert(0, entry)
+            return True
+    return False
+
+
+if not _ensure_project_root():
+    raise RuntimeError(
+        "找不到 Sketch2World 的 ir 包：请把本脚本放在仓库目录（或其子目录）下运行，"
+        "或把仓库根目录加入 PYTHONPATH。"
+    )
+
+from typing import Any  # noqa: E402  引导 sys.path 之后才能 import 项目包
+from ir import FlowGraph, parse_graph  # noqa: E402
 
 GRAPH_PAYLOAD: dict[str, Any] = (
 {payload_lines}
@@ -274,9 +371,9 @@ def build_graph() -> FlowGraph:
 
 def run(inputs: dict[str, Any] | None = None) -> Any:
     """交给受控执行器按 DAG 调度执行，返回 ExecutionResult。"""
-    from engines.execution_engine import Executor  # 延迟导入：A4 就绪后即可真跑
+    from engines.dispatch import run_graph  # 延迟导入：公共入口，按 domain 分派
 
-    return Executor().run(build_graph(), inputs or {{}})
+    return run_graph(build_graph(), inputs or {{}})
 
 
 if __name__ == "__main__":

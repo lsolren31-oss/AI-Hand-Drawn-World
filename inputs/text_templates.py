@@ -302,20 +302,23 @@ def _http_workflow() -> dict:
         "HTTP 分发工作流", "workflow",
         [
             _node("start", "START", "开始", 0, 160),
-            _node("fetch", "TOOL_CALL", "请求数据接口", 160, 160,
+            _node("guard", "TRY", "尝试请求（失败转人工）", 120, 160),
+            _node("fetch", "TOOL_CALL", "请求数据接口", 260, 160,
                   {"tool": "http", "url": "https://example.com/api/data"}),
-            _node("cond", "CONDITION", "status == 200 ?", 340, 160, {"expr": "status == 200"}),
-            _node("par", "PARALLEL", "并行分发", 520, 80),
-            _node("task_a", "TOOL_CALL", "调用接口 A", 700, 0,
+            _node("cond", "CONDITION", "status == 200 ?", 420, 160, {"expr": "status == 200"}),
+            _node("par", "PARALLEL", "并行分发", 660, 80),
+            _node("task_a", "TOOL_CALL", "调用接口 A", 820, 0,
                   {"tool": "http", "url": "https://example.com/api/a"}),
-            _node("task_b", "TOOL_CALL", "调用接口 B", 700, 160,
+            _node("task_b", "TOOL_CALL", "调用接口 B", 820, 160,
                   {"tool": "http", "url": "https://example.com/api/b"}),
-            _node("join", "JOIN", "汇合", 880, 80),
-            _node("human", "HUMAN", "人工处理", 520, 280, {"prompt": "请求失败，请人工处理"}),
-            _node("end", "END", "结束", 1060, 160),
+            _node("join", "JOIN", "汇合", 980, 80),
+            _node("human", "HUMAN", "人工处理", 660, 300, {"prompt": "请求失败，请人工处理"}),
+            _node("end", "END", "结束", 1140, 160),
         ],
         [
-            {"from": "start", "to": "fetch"},
+            {"from": "start", "to": "guard"},
+            {"from": "guard", "to": "fetch"},
+            {"from": "guard", "to": "human", "type": "error"},
             {"from": "fetch", "to": "cond"},
             {"from": "cond", "to": "par", "label": "True", "type": "conditional"},
             {"from": "cond", "to": "human", "label": "False", "type": "conditional"},
@@ -332,6 +335,8 @@ def _http_workflow() -> dict:
         if node["kind"] == "TOOL_CALL":
             node["retry"] = {"times": 2, "backoff": "exponential"}
             node["timeout"] = 30
+    # 关键接线：把 HTTP 返回里的 status 落到同名变量，否则 cond 永远读到默认值 0。
+    next(n for n in graph["nodes"] if n["id"] == "fetch")["outputs"] = {"status": "status"}
     return graph
 
 

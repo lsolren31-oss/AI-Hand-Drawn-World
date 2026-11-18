@@ -106,8 +106,9 @@ def detect_edges(
             cv2.rectangle(strokes_mask, (x - 6, y - 6), (x + w + 6, y + h + 6), 0, thickness=cv2.FILLED)
 
     contours, _ = cv2.findContours(strokes_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    edges: list[Edge] = []
-    seen: set[tuple[str, str]] = set()
+    # 同一对节点可能被检出两条笔画（同一根线被切断后两端各自配对），方向还可能相反。
+    # 按「无序节点对」归并，保留方向判得更笃定的那条，避免出现 a→b 与 b→a 并存。
+    best: dict[frozenset, tuple[float, Edge]] = {}
     for contour in contours:
         if cv2.arcLength(contour, False) < _MIN_STROKE_LENGTH:
             continue
@@ -122,24 +123,28 @@ def detect_edges(
         elif density_b > density_a * 1.3:
             start_idx, end_idx = idx_a, idx_b
         else:
-            ca, cb = shapes[idx_a].center, shapes[idx_b].center
-            if (ca[1], ca[0]) <= (cb[1], cb[0]):
+            # 密度不够分明：按阅读顺序兜底，取排在前面的一端为起点。
+            # 不能用 (y, x) 比较——整张图轻微倾斜时 y 会随 x 单调变化，
+            # 兜底就会系统性地把整行箭头全部判反。
+            if idx_a <= idx_b:
                 start_idx, end_idx = idx_a, idx_b
             else:
                 start_idx, end_idx = idx_b, idx_a
         from_id, to_id = node_ids[start_idx], node_ids[end_idx]
-        if (from_id, to_id) in seen:
-            continue
-        seen.add((from_id, to_id))
 
         midpoint = ((end_a[0] + end_b[0]) / 2, (end_a[1] + end_b[1]) / 2)
         label = _read_label(binary, midpoint, recognizer, source_img)
         is_branch = shapes[start_idx].kind == "diamond"
         if is_branch and label:
-            edges.append(Edge(**{"from": from_id, "to": to_id, "label": label, "type": EdgeType.CONDITIONAL}))
+            edge = Edge(**{"from": from_id, "to": to_id, "label": label, "type": EdgeType.CONDITIONAL})
         else:
-            edges.append(Edge(**{"from": from_id, "to": to_id}))
-    return edges
+            edge = Edge(**{"from": from_id, "to": to_id})
+
+        strength = abs(density_a - density_b) / max(density_a, density_b, 1)
+        key = frozenset((from_id, to_id))
+        if key not in best or strength > best[key][0]:
+            best[key] = (strength, edge)
+    return [edge for _strength, edge in best.values()]
 
 
 __all__ = ["detect_edges"]

@@ -130,7 +130,7 @@
       "name": "HTTP 分发工作流",
       "nodes": [
         { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 160 } },
-        { "id": "fetch", "kind": "TOOL_CALL", "label": "请求数据接口", "params": { "tool": "http", "url": "https://example.com/api/data" }, "outputs": { "status": "status_code" }, "retry": { "times": 2, "backoff": "exponential" }, "timeout": 30, "position": { "x": 160, "y": 160 } },
+        { "id": "fetch", "kind": "TOOL_CALL", "label": "请求数据接口", "params": { "tool": "http", "url": "https://example.com/api/data" }, "outputs": { "status": "status" }, "retry": { "times": 2, "backoff": "exponential" }, "timeout": 30, "position": { "x": 160, "y": 160 } },
         { "id": "cond", "kind": "CONDITION", "label": "status == 200 ?", "params": { "expr": "status == 200" }, "position": { "x": 340, "y": 160 } },
         { "id": "par", "kind": "PARALLEL", "label": "并行分发", "position": { "x": 520, "y": 80 } },
         { "id": "task_a", "kind": "TOOL_CALL", "label": "调用接口 A", "params": { "tool": "http", "url": "https://example.com/api/a" }, "retry": { "times": 1, "backoff": "fixed" }, "timeout": 30, "position": { "x": 700, "y": 0 } },

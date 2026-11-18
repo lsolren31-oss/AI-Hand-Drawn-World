@@ -12,8 +12,10 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
+from itertools import combinations
 from typing import Any
 
 from inputs.edge_detector import detect_edges
@@ -91,7 +93,11 @@ def _build_node(
             kind = "OUTPUT"
             expr = _clean_expr(re.sub(r"输出|打印|print", "", text, flags=re.IGNORECASE))
             if not expr:
-                expr = "result"
+                # 读不出输出对象：宁可打印占位文本，也不要引用未声明变量
+                # （否则 A8 报 E005，生成的代码会直接 NameError）
+                expr = repr("（未能识别的输出）")
+            elif _IDENT_RE.fullmatch(expr) and expr not in variables:
+                expr = repr(expr)  # 只写了变量名、但图里没声明过：当普通文本输出
             elif not _IDENT_RE.fullmatch(expr) and not re.search(r"[+\-*/%()\[\]'\"]", expr):
                 expr = repr(expr)
             params = {"expr": expr}
@@ -105,7 +111,11 @@ def _build_node(
             if _IDENT_RE.fullmatch(target):
                 variables.setdefault(target, {"type": "int", "default": 0})
         else:
-            params = {"code": "pass"}
+            # 读不出赋值语句：给一条合法占位赋值并顺手声明目标变量。
+            # 原来的 ``{"code": "pass"}`` 会被 A8 判 E005，生成的代码也跑不起来。
+            placeholder = f"step{index}"
+            params = {"assign": f"{placeholder} = 0"}
+            variables.setdefault(placeholder, {"type": "int", "default": 0})
 
     return {
         "id": nid,
@@ -200,6 +210,92 @@ def _repair_structure(payload: dict[str, Any]) -> None:
     ]
 
 
+def _topology_violations(payload: dict[str, Any]) -> int:
+    """数一数（已补齐结构的）payload 有多"不像"一张流程图：分值越小越自洽。
+
+    只看结构约束（每个节点该有几条出边、START 不许有入边、不许成环），
+    不看像素——所以它和识别器是独立的两票。
+    """
+    nodes: list[dict] = payload["nodes"]
+    edges: list[dict] = payload["edges"]
+    kinds = {n["id"]: n["kind"] for n in nodes}
+    score = 0
+    for node_id, kind in kinds.items():
+        outs = sum(1 for e in edges if e["from"] == node_id)
+        if kind == "CONDITION":
+            score += abs(outs - 2)
+        elif kind == "END":
+            score += outs
+        else:
+            score += max(0, outs - 1)
+        if kind == "START":
+            score += sum(1 for e in edges if e["to"] == node_id)
+    adjacency = {nid: [e["to"] for e in edges if e["from"] == nid] for nid in kinds}
+    color: dict[str, int] = {}
+
+    def visit(node_id: str) -> None:
+        """DFS 染色，遇到回边就重罚（环是最硬的结构错误）。"""
+        nonlocal score
+        color[node_id] = 1
+        for nxt in adjacency[node_id]:
+            if color.get(nxt, 0) == 1:
+                score += 5
+            elif not color.get(nxt):
+                visit(nxt)
+        color[node_id] = 2
+
+    for node_id in kinds:
+        if not color.get(node_id):
+            visit(node_id)
+    return score
+
+
+def _score_orientation(payload: dict[str, Any], flips: tuple[int, ...]) -> int:
+    """把 flips 指定的边翻个方向、补齐结构，再看还剩几处违规。"""
+    trial: dict[str, Any] = copy.deepcopy(payload)
+    for index in flips:
+        edge = trial["edges"][index]
+        edge["from"], edge["to"] = edge["to"], edge["from"]
+    _repair_structure(trial)
+    return _topology_violations(trial)
+
+
+def _repair_orientation(payload: dict[str, Any]) -> None:
+    """纠正连线箭头方向：墨迹密度判方向会偶发反向，用拓扑自洽性兜底。
+
+    做法是「枚举翻转组合 → 补齐结构 → 数违规」，取违规最少的那个组合：
+    单个贪心翻转会遇到「必须同时翻两条才自洽」的僵局，也会为了消掉末端违规
+    而把正确的边翻反，所以这里直接枚举（最多同时翻两条，再多就意味着识别本身
+    不可信，不硬凑）。整幅图本来就自洽时一条都不动；怎么翻都不合法就原样返回，
+    交给后续校验明确报错——宁可报错，也不要一张错的图。
+    """
+    edges: list[dict] = payload["edges"]
+    if len(edges) < 2:
+        return
+    best_flips: tuple[int, ...] = ()
+    best_score = _score_orientation(payload, ())
+    if best_score == 0:
+        return
+    # 小图允许同时翻两条（存在「必须成对翻才自洽」的僵局）；大图只用单条翻，
+    # 避免组合爆炸——但候选范围始终是全部边，不做截断。
+    sizes = (1, 2) if len(edges) <= 12 else (1,)
+    for size in sizes:
+        for flips in combinations(range(len(edges)), size):
+            if any(edges[i]["from"] == edges[i]["to"] for i in flips):
+                continue
+            score = _score_orientation(payload, flips)
+            if score < best_score:
+                best_flips, best_score = flips, score
+        if best_score == 0:
+            break
+    if not best_flips:
+        return
+    for index in best_flips:
+        flipped = edges[index]
+        flipped["from"], flipped["to"] = flipped["to"], flipped["from"]
+        logger.warning("连线方向已按拓扑自洽性纠正：%s → %s", flipped["from"], flipped["to"])
+
+
 def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
     """整幅手绘图 → FlowGraph（needs_review=True，走人工校正页）。"""
     processed = preprocess(image_bytes)
@@ -243,6 +339,7 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
         "variables": variables,
         "provenance": {"source": "sketch", "confidence": 0.5, "needs_review": True},
     }
+    _repair_orientation(payload)
     _repair_structure(payload)
     errors = diagnose_payload(payload)
     if errors:

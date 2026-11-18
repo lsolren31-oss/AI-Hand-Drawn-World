@@ -520,3 +520,74 @@ def test_workflow_fixture_runs_via_cli_contract() -> None:
     steps = {event.node_id: event.step for event in result.events}
     assert steps["join"] > steps["fetch"]
     assert steps["join"] > steps["warmup"]
+
+
+# ==================== TOOL_CALL 结果绑定（Node.outputs） ====================
+
+
+def _binder_graph(outputs: dict | None, expr: str, variables: dict | None = None) -> object:
+    """START → TOOL_CALL(outputs) → CONDITION(expr) → 两个 OUTPUT → END。"""
+    call: dict = {"id": "call", "kind": "TOOL_CALL", "params": {"tool": "echo", "n": 7}}
+    if outputs is not None:
+        call["outputs"] = outputs
+    return wf(
+        [
+            {"id": "s", "kind": "START"},
+            call,
+            {"id": "cond", "kind": "CONDITION", "params": {"expr": expr}},
+            {"id": "yes", "kind": "OUTPUT", "params": {"expr": "'ok'"}},
+            {"id": "no", "kind": "OUTPUT", "params": {"expr": "'bad'"}},
+            {"id": "e", "kind": "END"},
+        ],
+        [
+            {"from": "s", "to": "call"},
+            {"from": "call", "to": "cond"},
+            {"from": "cond", "to": "yes", "label": "True", "type": "conditional"},
+            {"from": "cond", "to": "no", "label": "False", "type": "conditional"},
+            {"from": "yes", "to": "e"},
+            {"from": "no", "to": "e"},
+        ],
+        variables={"n": {"type": "int", "default": 0}} if variables is None else variables,
+    )
+
+
+def test_tool_call_outputs_bind_variable() -> None:
+    """``outputs`` 把调用结果落进变量，CONDITION 才读得到——HTTP 示例恒走 False 的根因。"""
+    graph = _binder_graph({"n": "n"}, "n == 7")
+    result = run_graph(graph)
+    assert result.success, result.error
+    assert result.final_variables["n"] == 7
+    assert result.outputs == {"yes": "ok"}
+
+
+def test_tool_call_outputs_target_must_be_declared() -> None:
+    """绑定到未声明的变量：报清楚，而不是让表达式层抛"未定义变量"。"""
+    graph = _binder_graph({"ghost": "n"}, "ghost == 7", variables={})
+    result = run_graph(graph)
+    assert not result.success
+    assert "未在 variables 中声明" in (result.error or "")
+
+
+def test_tool_call_outputs_missing_path_lists_available_keys() -> None:
+    """路径写错时列出可用键：``status_code`` 与 ``status`` 的错位就该这么暴露。"""
+    graph = _binder_graph({"n": "status_code"}, "n == 7")
+    result = run_graph(graph)
+    assert not result.success
+    assert "status_code" in (result.error or "")
+    assert "可用的键有" in (result.error or "")
+
+
+def test_tool_call_without_outputs_keeps_variables_clean() -> None:
+    """不声明 outputs 时行为不变：结果只进事件流，变量环境不多出键。"""
+    graph = wf(
+        [
+            {"id": "s", "kind": "START"},
+            {"id": "call", "kind": "TOOL_CALL", "params": {"tool": "echo", "n": 7}},
+            {"id": "e", "kind": "END"},
+        ],
+        [{"from": "s", "to": "call"}, {"from": "call", "to": "e"}],
+    )
+    result = run_graph(graph)
+    assert result.success, result.error
+    assert result.final_variables == {}
+    assert result.events[1].result == {"n": 7}
