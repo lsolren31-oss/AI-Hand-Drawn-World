@@ -191,11 +191,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     import json
     from dataclasses import asdict
 
+    from pydantic import ValidationError
+
     from engines.dispatch import run_graph
     from engines.errors import EngineError
     from ir.flow_ir import load_graph
 
-    graph = load_graph(args.file)
+    try:
+        graph = load_graph(args.file)
+    except (ValidationError, OSError, ValueError) as exc:
+        # 存档坏了（结构不合规 / 文件不存在 / JSON 语法错）不该抛栈给用户看
+        print(f"无法读取 {args.file}：{type(exc).__name__}: {exc}")
+        return 2
+
     inputs = _parse_inputs(args.input)
 
     try:

@@ -30,6 +30,7 @@ python main.py check
 
 # 5) 跑测试
 pytest -q
+pytest -q --cov          # 带覆盖率（低于 70% 会失败，A10 门禁）
 
 # 6) 诊断一张图（不执行，只看逻辑问题）
 python main.py validate tests/fixtures/ir/sum_to_n.flow.json
@@ -103,8 +104,13 @@ python main.py ui
 │   ├── test_execution_engine.py # 解释器：事件流 / 快照隔离 / 死循环 / 边界
 │   ├── test_workflow_scheduler.py # 调度器：并行 / 汇合 / 重试 / 补偿 / 审批
 │   ├── test_logic_validator.py  # ★ A8 验收：5 类错误全中 + 合法图零误报
+│   ├── test_cli.py             # ★ main.py 六个子命令与返回码（0/1/2）
+│   ├── test_context.py         # 变量环境：初始化优先级 / 类型转换 / 快照隔离
+│   ├── test_tool_adapters.py   # ★ 适配器：echo / delay / http 三道闸门（不碰网络）
+│   ├── test_contracts.py       # ★ 门面签名冻结 + ir 惰性重导出
+│   ├── test_config.py          # 环境变量解析与非法值兜底
 │   ├── test_skeleton.py        # 骨架冒烟测试
-│   └── fixtures/ir/            # ★ A2 验收样例：奇偶数 / 累加
+│   └── fixtures/ir/            # ★ A2 验收样例：奇偶数 / 累加 / 并行汇合
 │       ├── odd_even.flow.json
 │       └── sum_to_n.flow.json
 ├── assets/examples/            # 案例素材（C9）
@@ -533,6 +539,46 @@ python main.py validate logs/broken.flow.json --json                  # 给界�
 | E003 流程图多出口 | 解释器 `_route`：`A4 仅支持单出口` |
 | E004 死循环 | `StepLimitExceeded`（超过 `EXEC_MAX_STEPS`） |
 | E005 表达式错 | handler 包装成 `NodeExecutionError`，进 `ExecutionResult.error` |
+
+## 测试与覆盖率（A10）
+
+**当前**：369 条用例，覆盖率 **93%**（阈值 70%，写在 `pyproject.toml`）。
+
+```bash
+pytest -q                                   # 只跑测试
+pytest -q --cov --cov-report=term-missing   # 带覆盖率；低于 70% 以非零码退出
+```
+
+CI 与本地钩子都跑 `pytest --cov`，所以覆盖率是**会红的门禁**，不是给人看的数字。
+
+### 统计口径
+
+`[tool.coverage.run] source = ["."]` + `omit = tests/ data/ logs/`。
+不写 `source` 时，coverage 会把解释器或宿主注入的模块（例如沙箱的 `sitecustomize.py`）
+也算进分母，覆盖率会被稀释到 75% 左右，失去参考价值——踩过一次。
+
+### 三条测试纪律
+
+1. **不碰网络**：`http` 适配器用假的 `requests.request` 顶替，验三道闸门
+   （scheme / 域名白名单 / 超时）而不发真实请求。依赖网络的测试会在别人的网络环境里
+   随机变红，那时没人分得清是代码坏了还是网坏了。
+2. **不启界面**：`ui` 子命令只测「`interface/app.py` 未就绪」这条降级路径。
+3. **坏数据用 `tmp_path` 现场造**：不往 `tests/fixtures/` 里塞非法图，
+   那个目录是 A2 的验收样例，必须全部合法。
+
+### 文件分工
+
+| 文件 | 钉住什么 |
+|---|---|
+| `test_cli.py` | 六个子命令能跑 + 返回码契约（0 成功 / 1 业务失败 / 2 图读不进来） |
+| `test_contracts.py` | `AppService` 签名逐参数冻结、未实现方法必须写明负责人、`ir` 惰性重导出 |
+| `test_context.py` | 初始化优先级、类型转换、快照深拷贝（回放错乱就是这里漏的） |
+| `test_tool_adapters.py` | echo / delay / http 边界与 `AdapterError` 统一包装 |
+| `test_logic_validator.py` | A8 五类编码 + 合法图零误报 + 诊断不执行表达式 |
+| `test_config.py` | 环境变量非法值回落、布尔词表、逗号列表 |
+
+> `test_contracts.py` 里 `PENDING` 那张表是**到期契约**：B / C 实现对应方法后，
+> 测试会红，删掉那一行即可——这是故意的，它保证"没实现"不会悄悄变成"静默返回 None"。
 
 ## 三条铁律
 

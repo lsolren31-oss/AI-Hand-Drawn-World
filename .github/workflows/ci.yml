@@ -34,8 +34,10 @@ jobs:
       - name: 代码风格（ruff）
         run: ruff check .
 
-      - name: 单元测试（pytest）
-        run: pytest -q
+      - name: 单元测试与覆盖率（pytest --cov）
+        # 覆盖率阈值写在 pyproject.toml 的 [tool.coverage.report] fail_under（A10 验收 ≥70%），
+        # 低于阈值 pytest 以非零码退出，CI 直接红。
+        run: pytest -q --cov --cov-report=term-missing
 
       - name: 密钥泄露检查
         # 只拦高置信度特征：OpenAI/GitHub token 形态。命中即失败。

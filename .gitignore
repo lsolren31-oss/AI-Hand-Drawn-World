@@ -12,6 +12,10 @@ __pycache__/
 logs/
 .pytest_cache/
 .ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
 data/projects/*.flow.json
 data/projects/*.json
 

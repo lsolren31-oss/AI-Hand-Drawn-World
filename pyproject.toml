@@ -20,3 +20,26 @@ select = ["E", "F", "I", "UP", "B"]
 # UP042：建议把 (str, Enum) 改成 StrEnum，但 ir/flow_ir.py 属于 D1 冻结契约，
 # 不允许改基线语法；语义等价改动一律推到 IR v2。
 ignore = ["E501", "UP042"]
+
+[tool.coverage.run]
+# 只统计本仓代码：不指定 source 时会把解释器/沙箱注入的模块（如 sitecustomize.py）
+# 也算进分母，覆盖率数字会被稀释得没有参考价值。
+source = ["."]
+omit = [
+    "tests/*",
+    "data/*",
+    "logs/*",
+    ".venv*/*",
+]
+
+[tool.coverage.report]
+# A10 验收：覆盖率 ≥ 70%。低于阈值时 `pytest --cov` 以非零码退出。
+fail_under = 70
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+]
