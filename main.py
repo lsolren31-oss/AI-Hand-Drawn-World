@@ -7,6 +7,7 @@
     python main.py ui         # 启动 Streamlit 界面（需 C 的 interface/app.py 就绪）
     python main.py kinds      # 列出节点类型、必填参数与 handler 注册状态
     python main.py run x.flow.json -i n=7   # 执行图（flowchart/workflow 自动分派）并打印事件流
+    python main.py validate x.flow.json     # 逻辑诊断（A8）：只看得出 Exxx 问题，不执行
     python main.py version    # 打印关键依赖版本
 
 说明：``main.py`` 在任何人合并到 main 前都必须能跑起来（协作规范第 7 节）。
@@ -39,6 +40,7 @@ CHECKS = [
     "engines.execution_engine",
     "engines.workflow_scheduler",
     "engines.dispatch",
+    "engines.logic_validator",
     "services",
 ]
 
@@ -233,6 +235,51 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if result.success else 1
 
 
+def cmd_validate(args: argparse.Namespace) -> int:
+    """逻辑诊断（A8）：打印 Exxx 问题，**不执行图**。
+
+    返回码：0 = 无 error（可能有 warning）/ 1 = 有 error / 2 = 图读不进来。
+    """
+    import json
+    from dataclasses import asdict
+
+    from pydantic import ValidationError
+
+    from engines.logic_validator import has_errors, summarize, validate_graph
+    from ir.flow_ir import load_graph
+
+    try:
+        graph = load_graph(args.file)
+    except (ValidationError, OSError, ValueError) as exc:
+        print(f"无法读取 {args.file}：{type(exc).__name__}: {exc}")
+        return 2
+
+    issues = validate_graph(graph)
+
+    if args.json:
+        print(json.dumps([asdict(i) for i in issues], ensure_ascii=False, indent=2))
+        return 1 if has_errors(issues) else 0
+
+    print(f"图 {graph.name!r}（{graph.domain.value}）· {len(graph.nodes)} 节点 · {len(graph.edges)} 条边")
+    print("-" * 108)
+    if not issues:
+        print("未发现逻辑问题。")
+        return 0
+
+    for issue in issues:
+        severity = "错误" if issue.severity == "error" else "警告"
+        prefix = "  ".join(
+            _pad(c, w)
+            for c, w in zip((severity, issue.code, issue.node_id or "-"), (6, 6, 14), strict=True)
+        )
+        print(f"{prefix}  {issue.message}")
+        if issue.suggestion:
+            print(" " * 28 + f"建议：{issue.suggestion}")
+    print("-" * 108)
+    print(f"结论：{summarize(issues)}")
+    return 1 if has_errors(issues) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Sketch2World 启动入口")
     sub = parser.add_subparsers(dest="command")
@@ -256,6 +303,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--max-steps", type=int, default=None, help="覆盖最大步数（默认取配置 1000）")
     run.add_argument("--json", action="store_true", help="以 JSON 输出完整事件流（给界面联调用）")
     run.set_defaults(func=cmd_run)
+    validate = sub.add_parser("validate", help="逻辑诊断：断路 / 不可达 / 出口 / 死循环 / 表达式")
+    validate.add_argument("file", help="图文件路径（.flow.json）")
+    validate.add_argument("--json", action="store_true", help="以 JSON 输出 Issue 列表（给界面联调用）")
+    validate.set_defaults(func=cmd_validate)
     return parser
 
 

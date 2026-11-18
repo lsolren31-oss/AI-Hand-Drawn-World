@@ -40,8 +40,15 @@ class AppService:
 
     # ---------- 校验 / 执行 ----------
     def validate(self, graph: FlowGraph) -> list[Issue]:
-        """逻辑诊断，返回问题列表（空列表 = 通过）。"""
-        raise _todo("A8", "成员 A")
+        """逻辑诊断，返回问题列表（空列表 = 通过）。
+
+        实现于 A8：结构问题（Sxxx）在构造 ``FlowGraph`` 时就抛异常了，
+        所以这里只管"能不能跑通"（Exxx）。**永不抛异常**，
+        界面可以无脑调用后直接渲染 `Issue` 列表。
+        """
+        from engines.logic_validator import validate_graph  # 延迟 import：门面保持轻量
+
+        return validate_graph(graph)
 
     def execute(
         self,

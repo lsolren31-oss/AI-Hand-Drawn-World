@@ -2,7 +2,7 @@
 
 用户用手绘、文字或可视化工作流表达逻辑 → 统一 `FlowGraph` IR → 生成可运行 Python 程序 → 逐步执行 → 自动诊断与测试。
 
-> 本仓当前状态：**A1 骨架已就绪 + IR v1.0 冻结（A2）+ 门面骨架（A9 前置）**。
+> 本仓当前状态：**A1 骨架 + IR v1.0 冻结（A2）+ 引擎（A4/A6/A7）+ 逻辑诊断（A8）已就绪**。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 
 ## 快速开始
@@ -31,7 +31,10 @@ python main.py check
 # 5) 跑测试
 pytest -q
 
-# 6) 启动界面（需 interface/app.py 就绪，C1 之后可用）
+# 6) 诊断一张图（不执行，只看逻辑问题）
+python main.py validate tests/fixtures/ir/sum_to_n.flow.json
+
+# 7) 启动界面（需 interface/app.py 就绪，C1 之后可用）
 python main.py ui
 ```
 
@@ -72,7 +75,7 @@ python main.py ui
 │   ├── workflow_scheduler.py   # ★ DAG 调度：并行批次 / 汇合 / TRY 补偿 / 重试（A6）
 │   ├── dispatch.py             # ★ 按 domain 分派解释器或调度器
 │   ├── subflow.py              # ★ 子流程递归执行（深度上限 10）
-│   ├── logic_validator.py      # 逻辑诊断（A8，待建）
+│   ├── logic_validator.py      # ★ 逻辑诊断 A8：Exxx 编码，只返回 Issue 不抛异常
 │   ├── code_generator.py       # 代码生成（B5，待建）
 │   ├── test_generator.py       # 测试生成（B7，待建）
 │   ├── handlers/               # ★ 内置节点 handler（15 种全部已实现）
@@ -98,6 +101,8 @@ python main.py ui
 │   ├── test_registry.py        # 节点注册表契约（A3）
 │   ├── test_expression.py      # 表达式白名单：正向子集 + 必须拒绝的语法
 │   ├── test_execution_engine.py # 解释器：事件流 / 快照隔离 / 死循环 / 边界
+│   ├── test_workflow_scheduler.py # 调度器：并行 / 汇合 / 重试 / 补偿 / 审批
+│   ├── test_logic_validator.py  # ★ A8 验收：5 类错误全中 + 合法图零误报
 │   ├── test_skeleton.py        # 骨架冒烟测试
 │   └── fixtures/ir/            # ★ A2 验收样例：奇偶数 / 累加
 │       ├── odd_even.flow.json
@@ -462,6 +467,72 @@ AppService().execute(workflow, {"n": 5}, subflows={"sum": sum_graph})
 
 `SUBFLOW.params.ref` 在 `subflows` 里查图；`inputs` 里写 `"$n"` 表示取当前变量，
 否则当字面量；`output_var` 可把子图 outputs 整体写回变量。嵌套上限 10 层，防循环引用。
+
+## 逻辑诊断（A8）
+
+**文件**：`engines/logic_validator.py` ｜ **入口**：`AppService.validate(graph)` ｜ **负责人**：成员 A
+
+### 三套编码各管一段（不许串味）
+
+| 前缀 | 模块 | 回答的问题 | 违规表现 |
+|---|---|---|---|
+| `Sxxx` | `ir/validation.py` | 作为**数据结构**是否自洽 | 构造 `FlowGraph` 时抛 `ValidationError` |
+| `Exxx` | `engines/logic_validator.py` | 作为**程序**能否跑通 | 返回 `list[Issue]`，**永不抛异常** |
+| — | `engines/errors.py` | 跑起来才发现的错 | 进 `ExecutionResult.error` |
+
+### 错误编码表
+
+| 编码 | 含义 | 严重度 | 典型修复 |
+|---|---|---|---|
+| E001 | 断路：非 END 节点没有出边，流程无法继续 | error | 连一条出边，或把它改成 END |
+| E002 | 不可达：从 START 遍历不到（死代码） | warning | 从主干连边过来，或删掉 |
+| E003 | 出口异常：分支缺 True/False；流程图非分支节点多出口；判断两侧同一目标 | error / warning | 分支补成对；分叉改 CONDITION |
+| E004 | 死循环：环上节点都到不了 END；`WHILE` 条件恒真；工作流成环 | error | 环里加一条通往 END 的出口 |
+| E005 | 表达式错误：语法错、白名单外语法、变量未声明、赋值目标非法 | error | 按白名单重写；检查变量名拼写 |
+
+> `E002` 与「判断两侧同一目标」是 deliberate 的 **warning**：图能跑，只是没意义，
+> 不该拦住演示。其余一律 `error`——`has_errors()` 为真时界面应禁用「运行」。
+
+### 为什么不用执行就能判出来
+
+- **断路 / 不可达**：纯图遍历，与输入无关；
+- **死循环**：先求「能到达 END 的节点集合」，落在集合外还成环的必然永远出不去。
+  条件取值静态不可知，所以**会退出的环一律不报**——诊断宁可漏报，也不能把
+  `while i <= n` 判成死循环；
+- **表达式**：`ast.parse` + 白名单遍历（复用 A4 的 `validate_expression` /
+  `validate_assignment`），全程**不求值**，所以 `x = 1 / 0` 不算错。
+
+变量名集合取「`variables` 声明 ∪ 任何节点写入」的并集，与执行顺序无关，
+`total = total + i` 只要图里某处给过初值就不会误报。
+
+### 用法
+
+```python
+from engines.logic_validator import has_errors, summarize, validate_graph
+
+issues = validate_graph(graph)          # 空列表 = 通过
+if has_errors(issues):
+    print(summarize(issues))            # "2 个错误 / 1 个警告"
+for issue in issues:                    # 已按 (编码, 节点 id) 排序
+    print(issue.code, issue.node_id, issue.message, issue.suggestion)
+```
+
+```bash
+python main.py validate tests/fixtures/ir/sum_to_n.flow.json          # 表格输出
+python main.py validate logs/broken.flow.json --json                  # 给界面联调
+```
+
+退出码：`0` 无 error（可能有 warning）/ `1` 有 error / `2` 图读不进来。
+
+### 与执行引擎的口径一致
+
+诊断判出来的问题，执行时一定会以对应形式失败——两边不是各写一套：
+
+| 诊断 | 执行时的对应失败 |
+|---|---|
+| E003 流程图多出口 | 解释器 `_route`：`A4 仅支持单出口` |
+| E004 死循环 | `StepLimitExceeded`（超过 `EXEC_MAX_STEPS`） |
+| E005 表达式错 | handler 包装成 `NodeExecutionError`，进 `ExecutionResult.error` |
 
 ## 三条铁律
 

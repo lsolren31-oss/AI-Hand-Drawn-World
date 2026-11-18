@@ -28,11 +28,13 @@ __subclasses__()`` 一类属性链翻出内置函数执行任意代码。本模�
 `**kwargs` / `*args`、赋值表达式 `:=`、集合运算、位运算。
 这些都是"LLM 有可能生成但演示用不上"的语法，宁可直接报错也不放开口子。
 
-## 两个入口
+## 三个入口
 
 - ``evaluate(expr, variables)``：求一个表达式的值（CONDITION / OUTPUT 用）。
 - ``run_assignment(statement, variables)``：执行赋值（PROCESS 用），
   支持 ``total = 0``、``i = i + 1``、``i += 1``、以及分号分隔的多条赋值。
+- ``validate_expression`` / ``validate_assignment``：**只校验不求值**（A8 逻辑诊断用），
+  能在执行前把语法错、白名单外语法、未声明变量一次性报出来。
 """
 
 from __future__ import annotations
@@ -131,6 +133,90 @@ def validate_expression(expression: str, known_names: Iterable[str] | None = Non
     tree = _parse(expression)
     names = frozenset(known_names) if known_names is not None else None
     _Checker(expression, known_names=names).check(tree)
+
+
+def validate_assignment(
+    statement: str, known_names: Iterable[str] | None = None
+) -> list[str]:
+    """只做静态校验，**不执行赋值**（A8 逻辑诊断用）。返回被赋值的变量名列表。
+
+    与 ``run_assignment`` 共用同一套语法/白名单规则，但不会写入任何变量，
+    因此可以安全地作用在 LLM 生成的未验证语句上。
+
+    ``known_names`` 给出时，还会检查两件事：
+    1. 右值引用的变量是否已声明（拼写错误能在执行前就抓住）；
+    2. ``i += 1`` 的目标是否有初始值（引擎不允许对未定义变量做增量）。
+
+    不合规一律抛 ``AssignmentError``（``ExpressionError`` 的子类）。
+    """
+    if not isinstance(statement, str):
+        raise AssignmentError(f"赋值语句必须是字符串，当前是 {type(statement).__name__}")
+
+    text = statement.strip()
+    if not text:
+        raise AssignmentError("赋值语句为空")
+    if len(text) > MAX_EXPRESSION_LENGTH:
+        raise AssignmentError(f"赋值语句过长（{len(text)} 字符 > {MAX_EXPRESSION_LENGTH}）")
+
+    module = _parse_statements(text)
+    if not module.body:
+        raise AssignmentError("赋值语句里没有可执行的内容", expression=text)
+
+    # 同一语句串里"先赋值后使用"（``a = 1; a += 1``）要算已声明，故用可变副本逐个累积
+    known: set[str] | None = set(known_names) if known_names is not None else None
+
+    targets: list[str] = []
+    for stmt in module.body:
+        match stmt:
+            case ast.Assign():
+                if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
+                    target = ast.unparse(stmt.targets[0]) if stmt.targets else "<空>"
+                    raise AssignmentError(
+                        f"不支持这种赋值目标 {target!r}：只允许单个变量，"
+                        "如 `total = 0`；链式赋值 / 元组解包 / 属性赋值都不支持",
+                        expression=text,
+                        offset=stmt.col_offset,
+                    )
+                name = stmt.targets[0].id
+                _check_target_name(name, text, stmt)
+                _Checker(text, known_names=frozenset(known) if known else None).check(
+                    ast.Expression(body=stmt.value)
+                )
+            case ast.AugAssign():
+                if not isinstance(stmt.target, ast.Name):
+                    raise AssignmentError(
+                        "增量赋值的目标必须是单个变量，如 `i += 1`",
+                        expression=text,
+                        offset=stmt.col_offset,
+                    )
+                if type(stmt.op) not in _ALLOWED_BIN_OPS:
+                    raise AssignmentError(
+                        f"不支持的增量运算符 {type(stmt.op).__name__}",
+                        expression=text,
+                        offset=stmt.col_offset,
+                    )
+                name = stmt.target.id
+                _check_target_name(name, text, stmt)
+                if known is not None and name not in known:
+                    raise AssignmentError(
+                        f"变量 {name!r} 还没有值，无法执行 `{name} += ...`；请先赋值一次",
+                        expression=text,
+                        offset=stmt.col_offset,
+                    )
+                _Checker(text, known_names=frozenset(known) if known else None).check(
+                    ast.Expression(body=stmt.value)
+                )
+            case _:
+                raise AssignmentError(
+                    f"不支持的语句类型 {type(stmt).__name__}；"
+                    "PROCESS 节点只执行赋值，如 `total = total + i`",
+                    expression=text,
+                    offset=getattr(stmt, "col_offset", None),
+                )
+        targets.append(name)
+        if known is not None:
+            known.add(name)
+    return targets
 
 
 def run_assignment(statement: str, variables: dict[str, Any]) -> dict[str, Any]:
@@ -636,5 +722,6 @@ __all__ = [
     "eval_node",
     "evaluate",
     "run_assignment",
+    "validate_assignment",
     "validate_expression",
 ]
