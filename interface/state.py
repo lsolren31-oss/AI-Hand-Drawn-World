@@ -31,7 +31,7 @@ __all__ = [
 #: 所有会话键的初始值。新增键请加在这里，别在页面里 ``if "x" not in st.session_state``。
 DEFAULTS: dict[str, Any] = {
     "ui_mode": "dark",          # 配色：dark / light
-    "service": None,            # MockAppService 或 AppService（app.py 注入）
+    "service": None,            # 默认 MockAppService（= 真实门面 + 兜底），由 app.py 注入
     "graph": None,              # 当前编辑/预览的 FlowGraph
     "graph_origin": "empty",    # text / image / manual / project / builder
     "issues": None,             # list[Issue]，None 表示还没校验过

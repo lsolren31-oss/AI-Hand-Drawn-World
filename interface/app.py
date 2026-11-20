@@ -8,14 +8,16 @@
 本文件只干四件事：**配置页面 → 注入主题 → 初始化服务与状态 → 挂六页路由**。
 业务代码全在各自的页面文件里，这里不写任何识别 / 执行逻辑。
 
-### 切真实服务只改一行
+### 默认服务：真实引擎 + 兜底（D9 已切换）
 
 ```python
-SERVICE = MockAppService()      # ← 演示 / 并行开发阶段
-# SERVICE = AppService()        # ← D9 联调：注释上一行、放开这一行
+SERVICE = MockAppService()   # 真名：真实 AppService + 失败降级（历史名字没改，见 mock_service 文档）
+# SERVICE = AppService()     # 裸门面，调试用：任何异常直接抛到页面，不给兜底
 ```
 
 页面代码通过 ``state.service()`` 拿实例，**一行都不用动**（验收标准第 3 条）。
+侧边栏会显示"真实引擎"；一旦某次调用真的降级成脚本数据，同一位置会标出
+「兜底 N 次」与最近一次的原因 —— 静默降级等于骗人。
 """
 
 from __future__ import annotations
@@ -44,8 +46,8 @@ from storage import project_store as store  # noqa: E402
 
 # ---------------------------------------------------------------- 服务选择
 
-SERVICE = MockAppService()
-# SERVICE = AppService()        # ← D9 联调时换成这一行（记得同步上面的 import）
+SERVICE = MockAppService()   # 真实 AppService + 失败降级（D9 默认）
+# SERVICE = AppService()     # 裸门面：调试用，任何异常会直接抛到页面（需同步 import）
 
 # ---------------------------------------------------------------- 初始化
 
@@ -80,14 +82,24 @@ def _sidebar_brand() -> None:
 
 def _sidebar_status() -> None:
     svc = st.session_state.get("service")
-    is_mock = getattr(svc, "is_mock", False)
     graph = state.graph()
     settings = get_settings()
 
+    # "真实引擎"是常态（D9 之后默认就走真实现）。会降级的只有"这次调用的数据来源"，
+    # 所以命中兜底时**在同一行标出来**，而不是笼统地把服务整块标成"演示数据"。
+    degradations = getattr(svc, "degradations", [])
+    fallback_count = getattr(svc, "degradation_count", len(degradations))
+    service_cell = "<b>真实引擎</b>"
+    if fallback_count:
+        service_cell += f" · 兜底 {fallback_count} 次"
+
     rows = [
-        f"服务　<b>{'Mock（演示数据）' if is_mock else '真实引擎'}</b>",
+        f"服务　 {service_cell}",
         f"LLM　 <b>{'已配置' if settings.llm_ready else '未配置'}</b>",
     ]
+    if degradations:
+        # 只显示最近一次：演示时要能当场说出"刚才那次为什么退回了脚本"
+        rows.append(f"最近　 {c.esc(degradations[-1])}")
     if graph is None:
         rows.append("当前图 <b>空</b>")
     else:

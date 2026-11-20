@@ -1,19 +1,20 @@
-"""Mock 服务（C 的并行开发底座）。
+"""真实门面的降级包装 —— 界面层的默认服务（D9 已切换）。
 
-``MockAppService`` 与 ``services.AppService`` **方法签名完全一致**，页面层只认它，
-D9 联调时把 ``interface/app.py`` 里的一行 import 换掉即可切真实实现。
+名字里的 ``Mock`` 是历史遗留：早期它的职责就是"造假数据让 C 先跑起来"。
+**D9 之后它默认包着一个真实的 ``services.AppService``**，所有方法都是"先真、失败才演"，
+所以现在它的准确身份是「真实引擎 + 兜底」，不是"假数据"。
 
-## 策略：能真则真，不能则演
+``MockAppService`` 与 ``AppService`` **方法签名完全一致**，页面层只认它。
 
-不是所有方法都造假。判断标准只有一条——**这个调用会不会联网 / 会不会慢**：
+## 策略：能真则真，失败才演
 
 | 方法 | 做法 | 理由 |
 |---|---|---|
-| ``validate`` | 委托 ``AppService.validate`` | 纯本地、毫秒级、断网可用。造假反而会掩盖真实的 Exxx |
+| ``validate`` | 委托 ``AppService.validate`` | 纯本地、毫秒级。造假反而会掩盖真实的 Exxx |
 | ``execute`` | 委托 ``AppService.execute`` | 同上。真实事件流回放起来才有说服力 |
-| ``generate_tests`` | 委托；``GenerationError`` 原样抛出 | B7 已交付，真报告可用。"域不支持"不是后端没跟上，不能演 |
-| ``generate_code`` | 委托，任何异常降级为骨架 | B5/B6 已交付，骨架只在真生成炸了时兜底（页面可看出是骨架） |
-| ``create_from_text`` | 先真后演：模型 → 本地剧本 | 真实通道要调 LLM：慢、要 key、断网会白屏（验收第 5 条），保留剧本兜底 |
+| ``generate_tests`` | 委托；``GenerationError`` 原样抛出 | 真报告可用。"域不支持"不是后端没跟上，不能演 |
+| ``generate_code`` | 委托，任何异常降级为骨架 | 骨架只在真生成炸了时兜底（页面可看出是骨架） |
+| ``create_from_text`` | 先真后演：模型 → 本地剧本 | 真实通道要调 LLM：慢、要 key、断网会白屏（验收第 5 条） |
 | ``create_from_image`` | 先真后演：CV/VLM → 本地剧本 | 真实通道更慢，且要 GPU/网络 |
 | ``save_project`` / ``load_project`` | 委托 ``storage.project_store`` | 存档本来就是 C 自己的活，没必要造假 |
 
@@ -24,10 +25,21 @@ D9 联调时把 ``interface/app.py`` 里的一行 import 换掉即可切真实�
 （workflow 域没有逐用例测试），不是"后端还没写"。对能力边界编一份演示报告，
 演示现场被追问就会露馅，所以这一种要原样抛给页面。
 
+## 降级是可观测的（D9 新增）
+
+每次真的走了兜底，都会记进 ``degradations``，侧边栏与页面角标据此显示
+"真实引擎"还是"已降级 · 演示数据"。
+
+为什么必须可观测：降级的本质是**静默换了一个数据来源**。演示时如果文字通道
+悄悄退回本地关键词表，观众看到的是"模型理解了这句话"，实际是"命中了内置剧本"——
+这种误报比直接报错更伤可信度。早期版本更糟：``is_mock`` 恒为 ``True``，
+连真模型生成的图也被标成"演示数据"。
+
 ## 依赖边界
 
-只 import ``services.AppService``（唯一接缝）与 ``engines.types``（纯 dataclass 契约，
-成员 C 说明书 §9 明确要求按这些字段渲染）。**不 import 任何引擎逻辑**。
+只 import ``services.AppService``（唯一接缝）、``engines.types``（纯 dataclass 契约，
+成员 C 说明书 §9 明确要求按这些字段渲染）与 ``engines.errors``（异常类型，无逻辑）。
+**不 import 任何引擎实现**。
 """
 
 from __future__ import annotations
@@ -130,14 +142,47 @@ def _load_fixture(name: str) -> FlowGraph:
 
 
 class MockAppService:
-    """``AppService`` 的签名镜像 + 降级脚本。"""
+    """``AppService`` 的真实实现 + 降级兜底（D9 之后的默认服务）。"""
 
-    #: 页面层用它显示"当前是演示数据"角标
-    is_mock = True
+    #: 只保留最近这么多条降级记录：一次演示几十次调用，留全量没意义还占内存。
+    _DEGRADATION_KEEP = 20
 
     def __init__(self, *, backend: AppService | None = None) -> None:
         # 允许注入真实后端（测试里方便），默认自己造一个
         self._backend = backend or AppService()
+        self._degradations: list[str] = []
+        self._degradation_total = 0
+
+    # ------------------------------------------------------------ 降级记账
+
+    @property
+    def degradations(self) -> list[str]:
+        """最近若干次降级的说明（新的在后）。空列表 = 本次会话全部走的是真实链路。"""
+        return list(self._degradations)
+
+    @property
+    def degradation_count(self) -> int:
+        """累计降级次数（不因截断而减少）。"""
+        return self._degradation_total
+
+    @property
+    def is_mock(self) -> bool:
+        """当前是否**曾经**用兜底数据顶替过真实结果。
+
+        页面角标据此显示"真实引擎"或"已降级 · 演示数据"。
+        注意语义：早期它是恒 ``True`` 的类属性，导致真模型生成的图也被标成
+        "演示数据"——误报比不报更伤可信度，所以改成跟着 ``degradations`` 走。
+        """
+        return self._degradation_total > 0
+
+    def _record(self, channel: str, exc: BaseException | None = None) -> None:
+        """记一次降级。``channel`` 用中文短语（会直接显示给用户）。"""
+        why = type(exc).__name__ if exc is not None else "后端未实现"
+        entry = f"{channel}（{why}）"
+        self._degradation_total += 1
+        self._degradations.append(entry)
+        del self._degradations[: -self._DEGRADATION_KEEP]
+        _log.warning("降级到本地兜底：%s", entry)
 
     # ------------------------------------------------------------ 输入 → IR
 
@@ -153,10 +198,10 @@ class MockAppService:
         raw = (text or "").strip()
         try:
             return self._backend.create_from_text(raw, domain)
-        except NotImplementedError:
-            pass
+        except NotImplementedError as exc:
+            self._record("文字通道", exc)
         except Exception as exc:  # noqa: BLE001 - 模型抽风不能把页面打挂
-            _log.warning("真实文字通道失败，降级为本地规则：%s", exc)
+            self._record("文字通道", exc)
 
         lowered = raw.lower()
 
@@ -190,10 +235,10 @@ class MockAppService:
             raise ValueError("没有收到图片数据，请重新上传")
         try:
             return self._backend.create_from_image(image_bytes, domain)
-        except NotImplementedError:
-            pass
+        except NotImplementedError as exc:
+            self._record("手绘识别", exc)
         except Exception as exc:  # noqa: BLE001 - 识别失败要给用户看得懂的结果
-            _log.warning("真实手绘通道失败，降级为演示脚本：%s", exc)
+            self._record("手绘识别", exc)
 
         if domain == Domain.WORKFLOW:
             base = _load_fixture("diamond_parallel")
@@ -206,10 +251,11 @@ class MockAppService:
         """优先用真实诊断；后端没就绪时用启发式规则兜底。**永不抛异常。**"""
         try:
             return self._backend.validate(graph)
-        except NotImplementedError:
+        except NotImplementedError as exc:
+            self._record("逻辑诊断", exc)
             return _heuristic_issues(graph)
         except Exception as exc:  # noqa: BLE001 - 界面不能因为诊断挂掉
-            _log.warning("真实 validate 失败，降级为启发式：%s", exc)
+            self._record("逻辑诊断", exc)
             return _heuristic_issues(graph)
 
     def execute(
@@ -222,10 +268,11 @@ class MockAppService:
         """优先真实执行；失败时返回一段"演示事件流"，让页面不至于空着。"""
         try:
             return self._backend.execute(graph, inputs or {}, subflows=subflows)
-        except NotImplementedError:
+        except NotImplementedError as exc:
+            self._record("执行回放", exc)
             return _scripted_execution(graph, inputs or {})
         except Exception as exc:  # noqa: BLE001 - 后端跑挂了要给用户看得懂的结果
-            _log.warning("真实 execute 失败，降级为演示事件流：%s", exc)
+            self._record("执行回放", exc)
             result = _scripted_execution(graph, inputs or {})
             result.success = False
             result.error = f"执行失败：{exc}"
@@ -234,11 +281,11 @@ class MockAppService:
     # ------------------------------------------------------------ 生成
 
     def generate_code(self, graph: FlowGraph) -> str:
-        """优先真实生成；未就绪时给带注释的骨架（顶部标明来源，不冒充成品）。"""
+        """优先真实生成；真炸了才给带注释的骨架（顶部标明来源，不冒充成品）。"""
         try:
             return self._backend.generate_code(graph)
         except Exception as exc:  # noqa: BLE001
-            _log.info("真实 generate_code 未就绪（%s），返回骨架", exc)
+            self._record("代码生成", exc)
             return _skeleton_code(graph)
 
     def generate_tests(self, graph: FlowGraph) -> TestReport:
@@ -254,7 +301,7 @@ class MockAppService:
         except GenerationError:
             raise
         except Exception as exc:  # noqa: BLE001
-            _log.info("真实 generate_tests 未就绪（%s），返回脚本报告", exc)
+            self._record("测试生成", exc)
             return _scripted_report(graph)
 
     # ------------------------------------------------------------ 存储

@@ -58,15 +58,28 @@ class AppService:
 
 **你只 import 这一个类**，不 import `engines.*` / `inputs.*` / `llm.*`。这是铁律。
 
-### 3.1 Mock 与真实服务的一行切换
+### 3.1 默认服务：真实门面 + 兜底（D9 已切换）
 
 ```python
 # interface/app.py
 from interface.mock_service import MockAppService
 
-SERVICE = MockAppService()      # ← D9 联调时只改这一行
-# SERVICE = AppService()        # ← 改成这样即可，页面代码一行不动
+SERVICE = MockAppService()   # 真名：真实 AppService + 失败降级。名字是历史遗留
+# SERVICE = AppService()     # 裸门面：调试用，任何异常直接抛到页面
 ```
+
+**别被类名骗了**：`MockAppService` 现在默认包着一个真的 `AppService`，
+8 个方法全是"先调真实现、失败才演"。早期它确实只造假数据，D9 之后不是了。
+
+页面靠两个只读属性判断"这次是不是用了兜底数据"：
+
+```python
+svc.degradation_count   # 累计降级次数（0 = 全部走真实现）
+svc.degradations        # 最近若干条降级说明，如 "文字通道（TextAdapterError）"
+```
+
+侧边栏会显示「真实引擎」；一旦有降级，同一行变成「真实引擎 · 兜底 2 次」，
+下一行给出最近一次的原因。**降级必须可见**——悄悄换数据来源比直接报错更伤人。
 
 `MockAppService` 必须**拥有完全相同的 8 个方法签名**，返回结构正确的假数据。
 假数据直接读现成的合法图，不要自己编：

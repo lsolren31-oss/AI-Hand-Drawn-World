@@ -22,7 +22,7 @@ __all__ = ["render"]
 def render() -> None:
     state.ensure()
     svc = state.service()
-    is_mock = getattr(svc, "is_mock", False)
+    degraded = bool(getattr(svc, "degradation_count", 0))
 
     c.hero(
         "直接画，画完就是一张能跑的流程图",
@@ -32,7 +32,7 @@ def render() -> None:
         eyebrow="Step 01 · 画板",
         grad="能跑的流程图",
         badges=[
-            ("演示数据" if is_mock else "真实引擎", "warn" if is_mock else "ok"),
+            ("已降级 · 兜底数据" if degraded else "真实引擎", "warn" if degraded else "ok"),
             ("纯前端绘制 · 不跑 CV", "mute"),
         ],
     )

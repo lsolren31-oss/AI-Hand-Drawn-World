@@ -15,7 +15,7 @@ import inspect
 import pytest
 
 from interface.mock_service import MockAppService
-from ir.flow_ir import Domain, FlowGraph
+from ir.flow_ir import Domain, FlowGraph, load_graph
 from services import AppService, GenerationError
 from storage import project_store as store
 
@@ -149,6 +149,61 @@ def test_generate_tests_does_not_fake_a_report_for_unsupported_domain() -> None:
     graph = MockAppService().create_from_text("并行审批后汇总", Domain.WORKFLOW)
     with pytest.raises(GenerationError):
         MockAppService().generate_tests(graph)
+
+
+# ---------------------------------------------------------------- 降级可观测
+
+
+def test_degradation_is_recorded_and_surfaced() -> None:
+    """降级必须记账：**静默换数据来源等于骗人**。
+
+    演示时文字通道如果悄悄从"模型理解"退回"关键词剧本"，观众看到的是
+    "模型读懂了这句话"，实际是"命中了内置样例"。所以每次兜底都要留痕，
+    并且带上通道名与异常类型，页面才敢如实显示。
+    """
+
+    class Broken(AppService):
+        def create_from_text(self, text, domain):  # noqa: ANN001, ANN201
+            raise RuntimeError("模型超时")
+
+    service = MockAppService(backend=Broken())
+    assert service.degradation_count == 0
+    assert service.is_mock is False
+
+    graph = service.create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    assert graph.nodes, "降级也要给一张能跑的图，不能返回空"
+
+    assert service.degradation_count == 1
+    assert service.is_mock is True
+    entry = service.degradations[-1]
+    assert "文字通道" in entry
+    assert "RuntimeError" in entry
+
+
+def test_real_path_records_nothing() -> None:
+    """真的走通时不许留降级记录，否则"真实引擎"角标永远不敢亮。"""
+    service = MockAppService()
+    service.validate(load_graph("tests/fixtures/ir/odd_even.flow.json"))
+
+    assert service.degradation_count == 0
+    assert service.degradations == []
+    assert service.is_mock is False
+
+
+def test_degradation_log_is_bounded() -> None:
+    """一次演示几十次调用，记录不能无限长（新的在后，旧的丢）。"""
+
+    class Broken(AppService):
+        def validate(self, graph):  # noqa: ANN001, ANN201
+            raise RuntimeError("诊断炸了")
+
+    service = MockAppService(backend=Broken())
+    graph = load_graph("tests/fixtures/ir/odd_even.flow.json")
+    for _ in range(MockAppService._DEGRADATION_KEEP + 5):
+        service.validate(graph)
+
+    assert service.degradation_count == MockAppService._DEGRADATION_KEEP + 5
+    assert len(service.degradations) == MockAppService._DEGRADATION_KEEP
 
 
 def test_save_and_load_project_roundtrip(tmp_path, monkeypatch) -> None:

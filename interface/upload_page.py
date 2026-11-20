@@ -29,7 +29,7 @@ _DOMAIN_LABEL = {"流程图（算法逻辑）": Domain.FLOWCHART, "工作流（�
 def render() -> None:
     state.ensure()
     svc = state.service()
-    is_mock = getattr(svc, "is_mock", False)
+    degraded = bool(getattr(svc, "degradation_count", 0))
 
     c.hero(
         "把一张手绘草图，变成能跑的流程",
@@ -38,7 +38,7 @@ def render() -> None:
         eyebrow="Step 01 · 输入",
         grad="能跑的流程",
         badges=[
-            ("演示数据" if is_mock else "真实引擎", "warn" if is_mock else "ok"),
+            ("已降级 · 兜底数据" if degraded else "真实引擎", "warn" if degraded else "ok"),
             ("支持 图片 / 拍照 / 文字 / 手动", "mute"),
         ],
     )

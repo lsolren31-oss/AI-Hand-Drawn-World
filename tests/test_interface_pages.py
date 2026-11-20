@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,24 @@ def test_app_entry_renders_without_exception() -> None:
     _no_exception(app)
     assert app.markdown, "首页至少要有 hero 文案"
     assert app.session_state.get("service") is not None
+
+
+def test_sidebar_reports_real_engine_by_default() -> None:
+    """D9：默认服务跑的是真实现，侧边栏不该再无脑标"演示数据"。
+
+    旧行为是 ``is_mock`` 恒为 True → 连真模型生成的图也被标成演示数据。
+    误报比不报更伤可信度：观众看到"演示数据"会怀疑整场，看到"真实引擎"
+    但某次降级被如实标出"兜底 1 次"，反而更可信。
+    """
+    entry = Path(__file__).resolve().parent.parent / "interface" / "app.py"
+    app = AppTest.from_file(str(entry), default_timeout=90).run()
+    _no_exception(app)
+
+    text = "".join(block.value for block in app.markdown)
+    assert "真实引擎" in text
+    assert "演示数据" not in text
+    # 排版用的 CSS 注释里也有"兜底"二字（"图标字体兜底"），所以只认状态卡的计数格式
+    assert re.search(r"兜底 \d+ 次", text) is None, "没有任何降级时不该出现兜底计数"
 
 
 # ---------------------------------------------------------------- 各页空状态
