@@ -67,7 +67,14 @@ class Settings:
     logs_dir: Path = BASE_DIR / "logs"
 
     # ---------- 执行引擎（A4/A5） ----------
-    exec_max_steps: int = 1000        # 死循环硬保护：超过即中止
+    #: 步数配额：**不是"死循环判定阈值"**，而是"最多允许走多少步"。
+    #: 原来是 1000，结果"求和 1..1000"这种完全正确的程序直接被判成死循环
+    #: （3 个节点 × 1000 轮 ≈ 3000 步）。默认给到 10 万：正常演示程序够用，
+    #: 真正的死循环也只会跑 10 万步（约 1.5 秒）就停。
+    exec_max_steps: int = 100_000
+    #: 事件流上限：回放页没人会一步步看十万条，而每条都带变量快照。
+    #: 超限后**执行继续**、只停止记录（``ExecutionResult.events_truncated=True``）。
+    exec_max_events: int = 20_000
     exec_default_timeout: int = 60    # 单节点默认超时（秒）
 
     # ---------- 工具适配器（A7） ----------
@@ -126,7 +133,8 @@ def _build_settings() -> Settings:
         assets_dir=Path(_env_str("ASSETS_DIR", str(BASE_DIR / "assets" / "examples"))),
         prompts_dir=Path(_env_str("PROMPTS_DIR", str(BASE_DIR / "llm" / "prompts"))),
         logs_dir=Path(_env_str("LOGS_DIR", str(BASE_DIR / "logs"))),
-        exec_max_steps=_env_int("EXEC_MAX_STEPS", 1000),
+        exec_max_steps=_env_int("EXEC_MAX_STEPS", 100_000),
+        exec_max_events=_env_int("EXEC_MAX_EVENTS", 20_000),
         exec_default_timeout=_env_int("EXEC_DEFAULT_TIMEOUT", 60),
         http_timeout=_env_int("HTTP_TIMEOUT", 30),
         http_allowed_hosts=_env_list("HTTP_ALLOWED_HOSTS"),

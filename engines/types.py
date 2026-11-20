@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 
-@dataclass
+@dataclass(slots=True)
 class StepEvent:
     step: int                    # 第几步（从 1 开始）
     node_id: str                 # 当前节点
@@ -31,6 +31,10 @@ class ExecutionResult:
     events: list[StepEvent] = field(default_factory=list)
     error: str | None = None
     steps: int = 0
+    #: 事件流是否被截断（``events`` 只保留前 ``exec_max_events`` 条）。
+    #: ``steps`` 永远是真实步数 —— 长循环跑 15 万步是正常的，但把 15 万个变量快照
+    #: 全留下会吃掉几十 MB 并把 GC 拖成 O(n²)（实测 3 万步 1.3s / 15 万步 12.7s）。
+    events_truncated: bool = False
 
 
 @dataclass

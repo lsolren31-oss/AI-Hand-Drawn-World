@@ -154,17 +154,45 @@ _STATUS_CLASS = {"success": "ok", "failed": "err", "skipped": "mute", "running":
 _STATUS_TEXT = {"success": "成功", "failed": "失败", "skipped": "跳过", "running": "进行中"}
 
 
+#: 时间轴一次渲染的事件条数上限（当前步之前 / 之后）。
+#: 事件流最长能到 2 万条（见 config.exec_max_events），全量渲染 = 两万个 DOM 节点，
+#: 浏览器会直接卡死。回放页的用途是"看当前这步和上下文"，不是浏览全部。
+_WINDOW_BEFORE = 80
+_WINDOW_AFTER = 20
+
+
+def timeline_window(total: int, cursor: int) -> tuple[int, int]:
+    """时间轴渲染窗口 ``[start, end)``。
+
+    抽成纯函数是为了能直接验边界（第一条 / 最后一条 / 不足一屏），
+    不用为了一个越界 bug 去起 Streamlit。
+    """
+    start = max(0, cursor - _WINDOW_BEFORE)
+    end = min(total, cursor + _WINDOW_AFTER + 1)
+    return start, end
+
+
 def timeline(events: list[Any], cursor: int) -> None:
     """执行事件回放。``cursor`` 是"看到第几步"（0 基），当前步高亮。
 
     变量是**执行后快照**，只展示当前这一步的（全量展示会糊成一片）。
+    只渲染游标附近的窗口，两端用省略提示交代剩余步数。
     """
     if not events:
         empty_state("还没有事件", "先在左侧填输入参数，再点「开始执行」")
         return
 
+    start, end = timeline_window(len(events), cursor)
+
     blocks: list[str] = []
-    for idx, ev in enumerate(events):
+    if start:
+        blocks.append(
+            f'<div class="s2w-ev"><div class="s2w-ev-msg">… 前面还有 {start} 步'
+            "（用「← 上一步」往回翻，或开自动播放）</div></div>"
+        )
+
+    for idx in range(start, end):
+        ev = events[idx]
         status = getattr(ev, "status", "success")
         active = " active" if idx == cursor else ""
         kind_class = _STATUS_CLASS.get(status, "mute")
@@ -186,6 +214,12 @@ def timeline(events: list[Any], cursor: int) -> None:
             f'<div class="s2w-ev-msg">{esc(getattr(ev, "message", ""))}</div>'
             f"{chip_row}</div>"
         )
+
+    if end < len(events):
+        blocks.append(
+            f'<div class="s2w-ev"><div class="s2w-ev-msg">… 后面还有 {len(events) - end} 步</div></div>'
+        )
+
     _render(f'<div class="s2w-timeline">{"".join(blocks)}</div>')
 
 

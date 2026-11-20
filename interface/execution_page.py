@@ -237,6 +237,9 @@ def _result_inline() -> None:
     ]
     for name, value in list(getattr(result, "outputs", {}).items())[:3]:
         chips.append(c.badge(f"{name} = {value!r}", "info"))
+    if getattr(result, "events_truncated", False):
+        # 长循环跑几万步是正常的；不解释一句，用户会以为"步数写错了"
+        chips.append(c.badge(f"回放只留前 {len(result.events)} 步", "warn"))
     warning = st.session_state.get("exec_warning")
     if warning:
         chips.append(c.badge(warning, "warn"))
@@ -293,6 +296,12 @@ def _playback_body(graph: FlowGraph, result) -> None:
             st.session_state["playing"] = False
 
     current = events[cursor]
+
+    if getattr(result, "events_truncated", False):
+        st.caption(
+            f"程序实际走了 {getattr(result, 'steps', total)} 步，"
+            f"为控制内存只保留前 {total} 步供回放（调 EXEC_MAX_EVENTS 可放宽）。"
+        )
 
     st.progress((cursor + 1) / total, text=f"第 {cursor + 1} / {total} 步")
 

@@ -441,6 +441,66 @@ def test_execution_page_works_with_real_app_service() -> None:
     assert app.session_state.get("cursor") == 1
 
 
+#: n 默认 10000 的累加图：跑一次是 30007 步，必然触发事件流截断（上限 2 万）。
+_SUM_LOOP_PAYLOAD: dict = {
+    "schema_version": "1.0",
+    "domain": "flowchart",
+    "name": "累加 1 到 n（长循环）",
+    "nodes": [
+        {"id": "s", "kind": "START"},
+        {"id": "in", "kind": "INPUT", "params": {"var": "n"}},
+        {"id": "i0", "kind": "PROCESS", "params": {"assign": "i = 0"}},
+        {"id": "t0", "kind": "PROCESS", "params": {"assign": "t = 0"}},
+        {"id": "w", "kind": "WHILE", "params": {"expr": "i < n"}},
+        {"id": "b", "kind": "PROCESS", "params": {"assign": "t = t + i"}},
+        {"id": "i1", "kind": "PROCESS", "params": {"assign": "i = i + 1"}},
+        {"id": "o", "kind": "OUTPUT", "params": {"expr": "t"}},
+        {"id": "e", "kind": "END"},
+    ],
+    "edges": [
+        {"from": "s", "to": "in"},
+        {"from": "in", "to": "i0"},
+        {"from": "i0", "to": "t0"},
+        {"from": "t0", "to": "w"},
+        {"from": "w", "to": "b", "type": "conditional", "label": "True"},
+        {"from": "b", "to": "i1"},
+        {"from": "i1", "to": "w"},
+        {"from": "w", "to": "o", "type": "conditional", "label": "False"},
+        {"from": "o", "to": "e"},
+    ],
+    "variables": {
+        "n": {"type": "int", "default": 10000},
+        "i": {"type": "int", "default": 0},
+        "t": {"type": "int", "default": 0},
+    },
+    "provenance": {"source": "manual"},
+}
+_SUM_LOOP = f"parse_graph({_SUM_LOOP_PAYLOAD!r})"
+
+
+def test_execution_page_survives_long_loop_and_says_so() -> None:
+    """3 万步的图：跑得完、回放不卡、页面说清"只留了前 2 万步"。
+
+    D10 之前这里有两个坑：① 3 万步会撞 1000 步配额，报"疑似死循环"；
+    ② 就算跑完了，时间轴会把 3 万条事件全渲染成 DOM，浏览器直接卡死。
+    """
+    app = _run("execution_page", _SUM_LOOP)
+    app = _button(app, "▶ 开始执行").click().run()
+    _no_exception(app)
+
+    result = app.session_state.get("result")
+    assert result is not None and result.success is True
+    assert result.steps == 30_007, "步数必须是真实值"
+    assert result.events_truncated is True
+    assert len(result.events) == 20_000
+
+    text = "".join(block.value for block in app.markdown)
+    assert "回放只留前 20000 步" in text
+    # 回放区的说明是 st.caption，AppTest 里单独一类元素，不在 markdown 里
+    captions = "".join(item.value for item in app.caption)
+    assert "为控制内存只保留前 20000 步" in captions
+
+
 # ---------------------------------------------------------------- 执行页：输入分流
 
 
@@ -509,3 +569,33 @@ def test_execution_page_shows_one_input_for_prime_graph() -> None:
     frames = [df.value for df in app.dataframe]
     assert frames, "内部变量要有个去处"
     assert set(frames[0]["变量"]) == {"i", "is_prime"}
+
+
+def test_timeline_renders_only_a_window_for_huge_streams() -> None:
+    """600 条事件、游标在第 500 条：只渲染窗口内的 101 条 + 两端省略提示。
+
+    这条挡的是"DOM 爆炸"：事件流上限 2 万条，全量渲染会把浏览器拖死。
+    """
+    script = """
+import streamlit as st
+from types import SimpleNamespace
+from interface import components as c
+
+events = [
+    SimpleNamespace(
+        step=i + 1, node_id=f"n{i}", kind="PROCESS", action="执行",
+        variables={"x": i}, result=None, next_node=None,
+        status="success", message="ok",
+    )
+    for i in range(600)
+]
+c.timeline(events, 500)
+"""
+    app = AppTest.from_string(script, default_timeout=60).run()
+    assert [e.value for e in app.exception] == []
+
+    text = "".join(block.value for block in app.markdown)
+    assert "前面还有 420 步" in text
+    assert "后面还有 79 步" in text
+    # 窗口内 101 条（80 前 + 当前 + 20 后），加两条省略块
+    assert text.count('class="s2w-ev ') == 101

@@ -258,3 +258,34 @@ def test_nan_check_uses_math() -> None:
     """守住 clean_records 里 NaN 判定用的是真 NaN，不是字符串 "nan"。"""
     assert math.isnan(float("nan"))
     assert clean_records(pd.DataFrame([{"x": float("nan")}])) == [{}]
+
+
+# ---------------------------------------------------------------- 时间轴窗口
+
+
+@pytest.mark.parametrize(
+    ("total", "cursor", "expected"),
+    [
+        (600, 0, (0, 21)),        # 第一条：只往后看
+        (600, 300, (220, 321)),   # 中间：前后都有
+        (600, 599, (519, 600)),   # 最后一条：窗口被末尾截断，不能越界
+        (30, 10, (0, 30)),        # 不足一屏：全渲染，不做无意义的省略
+        (0, 0, (0, 0)),           # 空流：交给 empty_state
+    ],
+)
+def test_timeline_window_is_bounded(total: int, cursor: int, expected: tuple[int, int]) -> None:
+    """时间轴只渲染游标附近的窗口。
+
+    理由是硬的：事件流上限 2 万条，全量渲染 = 两万个 DOM 节点 + 几 MB HTML，
+    浏览器会卡死。而回放页要看的是"当前这步和上下文"，不是从头翻到尾。
+    """
+    assert c.timeline_window(total, cursor) == expected
+
+
+def test_timeline_window_never_exceeds_the_cap() -> None:
+    """任何游标位置下，渲染条数都不能超过 前后窗口之和。"""
+    cap = c._WINDOW_BEFORE + c._WINDOW_AFTER + 1
+    for cursor in (0, 1, 500, 19_999):
+        start, end = c.timeline_window(20_000, cursor)
+        assert 0 <= start <= cursor < end <= 20_000
+        assert end - start <= cap

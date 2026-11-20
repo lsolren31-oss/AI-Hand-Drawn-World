@@ -96,7 +96,8 @@ def test_settings_lazy_and_immutable() -> None:
     import config
 
     settings = config.get_settings()
-    assert settings.exec_max_steps == 1000
+    assert settings.exec_max_steps == 100_000, "D10 把默认配额从 1000 提到 10 万"
+    assert settings.exec_max_events == 20_000
     assert settings.base_dir == config.BASE_DIR
     with pytest.raises(dataclasses.FrozenInstanceError):
         settings.exec_max_steps = 1  # type: ignore[misc]

@@ -67,11 +67,14 @@ class ProgramInterpreter:
         *,
         registry: NodeRegistry | None = None,
         max_steps: int | None = None,
+        max_events: int | None = None,
     ) -> None:
         self.graph = graph
         self.registry = registry if registry is not None else DEFAULT_REGISTRY
-        #: None → 用 config.exec_max_steps（默认 1000）
+        #: None → 用 config.exec_max_steps（默认 10 万步，见 config 里的说明）
         self.max_steps = max_steps
+        #: None → 用 config.exec_max_events（默认 2 万条）。超限只停止记录，执行继续。
+        self.max_events = max_events
 
     # ---------- 主流程 ----------
     def run(self, inputs: dict[str, Any] | None = None) -> ExecutionResult:
@@ -82,10 +85,28 @@ class ProgramInterpreter:
 
         max_steps = self.max_steps if self.max_steps is not None else get_settings().exec_max_steps
         max_steps = max(1, int(max_steps))
+        max_events = (
+            self.max_events if self.max_events is not None else get_settings().exec_max_events
+        )
+        max_events = max(1, int(max_events))
 
         ctx = StateContext(self.graph, inputs)
         events: list[StepEvent] = []
         trace: deque[str] = deque(maxlen=_TRACE_LIMIT)
+        truncated = False
+
+        def emit(event: StepEvent) -> None:
+            """记录一步。超过 ``max_events`` 后只计数不记录 —— 执行照常跑完。
+
+            为什么必须截断：每步都带一份变量快照，长循环跑到 15 万步时
+            光事件就吃掉 69 MB，而且存活容器一多，GC 分代回收把总耗时从
+            1.8s 拖到 12.7s（实测），页面会像卡死。
+            """
+            nonlocal truncated
+            if len(events) < max_events:
+                events.append(event)
+            elif not truncated:
+                truncated = True
 
         current: Node | None = self.graph.start_node
         steps = 0
@@ -93,7 +114,8 @@ class ProgramInterpreter:
         while current is not None:
             if steps >= max_steps:
                 raise StepLimitExceeded(
-                    f"执行超过最大步数 {max_steps}，疑似死循环。"
+                    f"执行到 {max_steps} 步仍未结束：可能是死循环，也可能是循环次数超过配额。"
+                    f"若这是正常程序，调大 EXEC_MAX_STEPS 后重试（当前 {max_steps}）。"
                     f"最近访问路径：{' → '.join(trace) or '<空>'}"
                 )
             steps += 1
@@ -116,20 +138,18 @@ class ProgramInterpreter:
                     f"节点 {current.id}({current.kind.value}) 的 handler 尚未实现：{exc}；"
                     "工作流节点由 A6 调度器支持"
                 )
-                events.append(
-                    self._event(steps, current, ctx, produced=None, status="failed", message=message)
-                )
-                return self._failure(message, ctx, events, steps)
+                emit(self._event(steps, current, ctx, produced=None, status="failed", message=message))
+                return self._failure(message, ctx, events, steps, truncated=truncated)
             except EngineError as exc:
                 # 表达式错 / 缺输入 / 分支选不到边：带完整事件流返回，不抛
-                events.append(
+                emit(
                     self._event(
                         steps, current, ctx, produced=None, status="failed", message=str(exc)
                     )
                 )
-                return self._failure(str(exc), ctx, events, steps)
+                return self._failure(str(exc), ctx, events, steps, truncated=truncated)
 
-            events.append(self._event(steps, current, ctx, produced=produced, next_id=next_id))
+            emit(self._event(steps, current, ctx, produced=produced, next_id=next_id))
             current = None if next_id is None else self._node(next_id)
 
         return ExecutionResult(
@@ -139,6 +159,7 @@ class ProgramInterpreter:
             events=events,
             error=None,
             steps=steps,
+            events_truncated=truncated,
         )
 
     # ---------- 前置检查 ----------
@@ -263,7 +284,13 @@ class ProgramInterpreter:
 
     # ---------- 失败结果 ----------
     def _failure(
-        self, error: str, ctx: StateContext, events: list[StepEvent], steps: int
+        self,
+        error: str,
+        ctx: StateContext,
+        events: list[StepEvent],
+        steps: int,
+        *,
+        truncated: bool = False,
     ) -> ExecutionResult:
         return ExecutionResult(
             success=False,
@@ -272,6 +299,7 @@ class ProgramInterpreter:
             events=events,
             error=error,
             steps=steps,
+            events_truncated=truncated,
         )
 
     def __repr__(self) -> str:  # pragma: no cover - 仅调试用

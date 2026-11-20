@@ -26,9 +26,16 @@ def run_graph(
     subflows: dict[str, FlowGraph] | None = None,
     depth: int = 0,
     max_steps: int | None = None,
+    max_events: int | None = None,
     max_workers: int = 4,
 ) -> ExecutionResult:
-    """执行任意 domain 的图。结构性错误抛 `EngineError`，运行期错误进结果。"""
+    """执行任意 domain 的图。结构性错误抛 `EngineError`，运行期错误进结果。
+
+    ``max_steps`` / ``max_events`` 不传就用 config 里的默认值
+    （10 万步 / 2 万条事件）。两者含义不同，别混：
+    前者是"最多走多少步"，超了直接报错；后者是"最多记多少条回放事件"，
+    超了**执行继续、只停止记录**。
+    """
     if graph.domain is Domain.WORKFLOW:
         from engines.workflow_scheduler import execute_workflow
 
@@ -44,7 +51,7 @@ def run_graph(
     from engines.execution_engine import ProgramInterpreter
 
     # 流程图不支持 SUBFLOW / TOOL_CALL（结构校验 S007 已禁止），因此不消费 subflows
-    return ProgramInterpreter(graph, max_steps=max_steps).run(inputs)
+    return ProgramInterpreter(graph, max_steps=max_steps, max_events=max_events).run(inputs)
 
 
 __all__ = ["run_graph"]

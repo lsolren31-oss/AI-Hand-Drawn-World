@@ -54,10 +54,14 @@ def test_llm_ready_requires_key() -> None:
 # ==================== 整型解析 ====================
 
 
-@pytest.mark.parametrize(("raw", "expected"), [("50", 50), (" 50 ", 50), ("abc", 1000), ("", 1000)])
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("50", 50), (" 50 ", 50), ("abc", 100_000), ("", 100_000)],
+)
 def test_env_int_falls_back_on_invalid(
     monkeypatch: pytest.MonkeyPatch, raw: str, expected: int
 ) -> None:
+    """非法值回落到 D10 之后的新默认（10 万步）——它只影响"能跑多久"，不是安全阈值。"""
     monkeypatch.setenv("EXEC_MAX_STEPS", raw)
     assert reload_settings().exec_max_steps == expected
 
