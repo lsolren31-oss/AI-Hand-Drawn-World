@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "note": [
+    "演示案例清单。图本身放在 tests/fixtures/ir/（唯一真相），这里只记「怎么演、看什么、坏了好歹怎么救」。",
+    "为什么图不放这儿：同一个案例在演示和回归测试里必须是同一张图，复制一份迟早会不一致。",
+    "改这里之后跑 `pytest tests/test_demo_cases.py`：每个案例都会真跑四关并比对 expect。"
+  ],
+  "cases": [
+    {
+      "id": "circle_area",
+      "order": 1,
+      "title": "圆的面积",
+      "graph": "tests/fixtures/ir/circle_area.flow.json",
+      "domain": "flowchart",
+      "story": "板书级最短链路：输入半径 r → 面积 = 3.14*r*r → 输出。五个节点一条直线。",
+      "checks": [
+        { "inputs": { "r": 3 }, "expect": { "out_area": 28.26 }, "note": "3.14 × 3 × 3" }
+      ],
+      "tolerance": 0.01,
+      "demo_points": [
+        "画板上拖 5 个框、连 4 条线就是这张图，不用拍照也不用描述",
+        "生成的代码只有十来行，函数体 8 行——这是「能跑」而不是「像代码」"
+      ],
+      "fallback": "现场现画容易手忙脚乱：先点「载入示例」拿到骨架，再双击改框里的字，30 秒内能改完"
+    },
+    {
+      "id": "prime",
+      "order": 2,
+      "title": "判断素数",
+      "graph": "tests/fixtures/ir/prime.flow.json",
+      "domain": "flowchart",
+      "story": "10 节点 11 条边：从 2 试除到 √n，一旦整除就把 is_prime 翻成 False。含 while 与嵌套 if。",
+      "checks": [
+        { "inputs": { "n": 9 }, "expect": { "out": false }, "note": "9 = 3×3，第 3 轮 i=3 就翻成 False" },
+        { "inputs": { "n": 7 }, "expect": { "out": true }, "note": "试到 i=3 仍除不尽，循环正常退出" }
+      ],
+      "demo_points": [
+        "同一张图换输入就有不同分支：回放页从 n=9 走到第 6 步能看见 is_prime 由 True 变 False",
+        "生成的代码是 while + if 嵌套，跟图上的循环结构一一对应",
+        "自动生成的测试用例 6 条全绿：期望值来自生成代码、实际值来自解释器"
+      ],
+      "fallback": "回放页步骤多，别一步步点：直接开「自动播放」，到第 6 步按暂停讲 is_prime 翻转"
+    },
+    {
+      "id": "approval",
+      "order": 3,
+      "title": "并行审批（工作流）",
+      "graph": "tests/fixtures/ir/diamond_parallel.flow.json",
+      "domain": "workflow",
+      "story": "一个入口分叉成三条并行分支，全部完成后汇合。展示同一份 IR 也能表达任务编排。",
+      "checks": [
+        {
+          "inputs": {},
+          "expect": { "conclusion": "并行分支已完成并汇合" },
+          "note": "三条分支的产出都汇到 conclusion"
+        }
+      ],
+      "demo_points": [
+        "同一个 IR、同一个执行入口：flowchart 走解释器，workflow 走调度器，前端一行都不用改",
+        "生成的是编排脚本（并行/汇合交给执行器），不是把业务逻辑硬抄一遍",
+        "workflow 没有逐用例测试，报告页会明说「仅支持 flowchart」——能力边界不糊弄"
+      ],
+      "fallback": "评委若问「并行真的并行吗」：坦白说是按批推进 + 汇合等待，真并发在 TOOL_CALL 上，演示里不承诺墙钟加速"
+    }
+  ]
+}

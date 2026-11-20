@@ -5,7 +5,7 @@
 > 本仓当前状态：**门面整合（A9）与真实服务切换（D9）已完成**。
 > 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
 > 默认服务是「真实门面 + 失败降级」，降级会在侧边栏计数显示。
-> 全量测试 643 passed / 17 skipped，覆盖率 81.5%。
+> 全量测试 662 passed / 17 skipped，覆盖率 81%。演示彩排：`python main.py demo --check`。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 
 ## 快速开始
@@ -54,7 +54,11 @@ pytest -q --cov          # 带覆盖率（低于 70% 会失败，A10 门禁）
 # 6) 诊断一张图（不执行，只看逻辑问题）
 python main.py validate tests/fixtures/ir/sum_to_n.flow.json
 
-# 7) 启动界面（需 interface/app.py 就绪，C1 之后可用）
+# 7) 演示彩排：三个案例跑完诊断/执行/代码/测试四关（不联网，断网也能跑）
+python main.py demo
+python main.py demo --check      # 精简输出，任一案例失败返回 1（上台前的门禁）
+
+# 8) 启动界面（需 interface/app.py 就绪，C1 之后可用）
 python main.py ui
 ```
 
@@ -145,8 +149,8 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── dispatch.py             # ★ 按 domain 分派解释器或调度器
 │   ├── subflow.py              # ★ 子流程递归执行（深度上限 10）
 │   ├── logic_validator.py      # ★ 逻辑诊断 A8：Exxx 编码，只返回 Issue 不抛异常
-│   ├── code_generator.py       # 代码生成（B5，待建）
-│   ├── test_generator.py       # 测试生成（B7，待建）
+│   ├── code_generator.py       # ★ 代码生成 B5：flowchart 结构化 / workflow 编排脚本
+│   ├── test_generator.py       # ★ 测试生成 B7：边界值用例 + 与解释器交叉验证
 │   ├── handlers/               # ★ 内置节点 handler（15 种全部已实现）
 │   │   ├── control.py          # 控制流：输入/输出/处理/判断/循环
 │   │   └── workflow.py         # 工作流：子流程/并行/汇合/工具/审批/等待/异常
@@ -154,11 +158,11 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │       ├── __init__.py         # 注册表与 AdapterError
 │       └── builtin.py          # 内置四件套（http 受白名单与超时约束）
 ├── inputs/                     # 输入通道（B）
-│   ├── text_adapter.py         # 文字 → IR（B3，待建）
-│   └── sketch_adapter.py 等    # 手绘链路（B8~B12，待建）
+│   ├── text_adapter.py         # ★ 文字 → IR B3：模型优先，无 key 回落缓存/模板
+│   └── sketch_adapter.py 等    # ★ 手绘链路 B8~B12：CV 离线优先，失败才走 VLM
 ├── llm/                        # LLM 封装（B）
-│   ├── client.py               # 统一超时 / 重试 / 日志（B1，待建）
-│   ├── schema.py               # JSON Schema 约束（B2，待建）
+│   ├── client.py               # ★ 统一超时 / 重试 / 日志（B1）
+│   ├── schema.py               # ★ JSON Schema 约束（B2）
 │   └── prompts/                # few-shot 样例
 ├── interface/                  # 界面（C）
 │   ├── app.py                  # ★ 入口：六页路由 + 侧边栏 + 一行切真实服务（C1）
@@ -185,7 +189,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── test_execution_engine.py # 解释器：事件流 / 快照隔离 / 死循环 / 边界
 │   ├── test_workflow_scheduler.py # 调度器：并行 / 汇合 / 重试 / 补偿 / 审批
 │   ├── test_logic_validator.py  # ★ A8 验收：5 类错误全中 + 合法图零误报
-│   ├── test_cli.py             # ★ main.py 六个子命令与返回码（0/1/2）
+│   ├── test_cli.py             # ★ main.py 七个子命令与返回码（0/1/2）
 │   ├── test_context.py         # 变量环境：初始化优先级 / 类型转换 / 快照隔离
 │   ├── test_tool_adapters.py   # ★ 适配器：echo / delay / http 三道闸门（不碰网络）
 │   ├── test_contracts.py       # ★ 门面签名冻结 + ir 惰性重导出
@@ -196,6 +200,9 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── test_interface_text_plan.py  # ★ 文字通道：公式解析 / 不被单个关键词劫持
 │   ├── test_interface_board_graph.py # ★ 画板 → IR：自动补齐必须标 inferred
 │   ├── test_interface_codegen.py     # ★ 画板图 → 生成代码并 exec 跑一遍
+│   ├── test_service_matrix.py        # ★ A9 联调矩阵：五张图 × 四关 + 代码/解释器对撞
+│   ├── test_execution_limits.py      # ★ D10 配额与事件流截断
+│   ├── test_demo_cases.py            # ★ D11 演示案例：清单契约 + 四关全过 + CLI 门禁
 │   ├── conftest.py             # ★ 全局夹具：默认断网（清 key + 换缓存目录）
 │   ├── test_llm_live.py        # ★ 活体：真调模型验"任意描述"，E2E_LLM=1 才跑
 │   ├── test_project_store.py   # ★ 存档：路径穿越防护 / 坏文件容错 / 草稿可存
@@ -205,10 +212,17 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │       ├── sum_to_n.flow.json
 │       ├── prime.flow.json     # 循环 + 嵌套分支，文字通道「判断素数」用这张
 │       ├── factorial.flow.json # 连乘循环，文字通道「阶乘」用这张
+│       ├── circle_area.flow.json # 线性最短链路，演示案例 1
 │       └── diamond_parallel.flow.json
-├── assets/examples/            # 案例素材（C9）
+├── assets/examples/cases.json  # ★ 三个演示案例：讲法 / 预期输出 / 应急替代（D11）
 ├── data/projects/              # 运行时项目存档（*.flow.json，不入库）
-├── docs/                       # 演示文档（C10）
+├── tools/                      # 压测与演示内核
+│   ├── bench_core.py           # ★ 大图四关 + 长循环压测（D10）
+│   ├── demo_cases.py           # ★ 演示案例执行内核（D11）
+│   └── run_matrix.py / stress_sketch.py # 手绘畸变压测（B）
+├── docs/
+│   ├── 界面说明.md             # 六页使用说明 + 设计取舍（C）
+│   └── 演示手册.md             # ★ 12 分钟脚本 / 三种故障应急 / PPT 提纲（D11）
 └── logs/
 ```
 
@@ -668,7 +682,7 @@ python main.py validate logs/broken.flow.json --json                  # 给界�
 
 ## 测试与覆盖率（A10）
 
-**当前**：收集 660 条（643 passed / 17 skipped），覆盖率 **81.5%**（阈值 70%，写在 `pyproject.toml`）。
+**当前**：收集 679 条（662 passed / 17 skipped），覆盖率 **81%**（阈值 70%，写在 `pyproject.toml`）。
 
 > A10 交付时是"369 条 / 93%"——那时只统计引擎与 IR。后来界面层、AI 通道、
 > 存档都进了同一个分母，数字下降是**统计范围变大**，不是质量变差：
@@ -700,7 +714,7 @@ CI 与本地钩子都跑 `pytest --cov`，所以覆盖率是**会红的门禁**�
 
 | 文件 | 钉住什么 |
 |---|---|
-| `test_cli.py` | 六个子命令能跑 + 返回码契约（0 成功 / 1 业务失败 / 2 图读不进来） |
+| `test_cli.py` | 七个子命令能跑 + 返回码契约（0 成功 / 1 业务失败 / 2 图读不进来） |
 | `test_contracts.py` | `AppService` 签名逐参数冻结、**门面不许再出现 `NotImplementedError`**（AST 判定）、`ir` 惰性重导出 |
 | `test_service_matrix.py` | **A9 联调矩阵**：每张样例图过四关（诊断/执行/代码生成/测试生成）+ 生成代码与解释器对撞 + 存档 roundtrip |
 | `test_context.py` | 初始化优先级、类型转换、快照深拷贝（回放错乱就是这里漏的） |

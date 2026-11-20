@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "domain": "flowchart",
+  "name": "圆的面积",
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "START",
+      "label": "开始",
+      "position": { "x": 0, "y": 120 }
+    },
+    {
+      "id": "in_r",
+      "kind": "INPUT",
+      "label": "输入半径 r",
+      "params": { "var": "r" },
+      "position": { "x": 160, "y": 120 }
+    },
+    {
+      "id": "calc",
+      "kind": "PROCESS",
+      "label": "面积 = 3.14*r*r",
+      "params": { "assign": "面积 = 3.14*r*r" },
+      "position": { "x": 340, "y": 120 }
+    },
+    {
+      "id": "out_area",
+      "kind": "OUTPUT",
+      "label": "输出 面积",
+      "params": { "expr": "面积" },
+      "position": { "x": 540, "y": 120 }
+    },
+    {
+      "id": "end",
+      "kind": "END",
+      "label": "结束",
+      "position": { "x": 720, "y": 120 }
+    }
+  ],
+  "edges": [
+    { "from": "start", "to": "in_r" },
+    { "from": "in_r", "to": "calc" },
+    { "from": "calc", "to": "out_area" },
+    { "from": "out_area", "to": "end" }
+  ],
+  "variables": {
+    "r": { "type": "float", "default": 3.0 }
+  },
+  "provenance": {
+    "source": "manual",
+    "confidence": 1.0,
+    "needs_review": false
+  }
+}

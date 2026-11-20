@@ -291,6 +291,157 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 1 if has_errors(issues) else 0
 
 
+def _fmt_ms(seconds: float) -> str:
+    """耗时：小于 1 秒给毫秒，否则给秒（彩排时一眼看出哪关慢）。"""
+    return f"{seconds * 1000:.1f}ms" if seconds < 1 else f"{seconds:.2f}s"
+
+
+def _fmt_value(value: object) -> str:
+    """把输出值显示成人能读的样子：字符串不加引号，布尔写中文，浮点不留尾巴。
+
+    浮点必须收：``3.14*3*3`` 出来是 28.259999999999998，直接打在屏幕上
+    像是算错了，观众第一反应会是"这系统不靠谱"。
+    """
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, str):
+        return f"「{value}」"
+    if isinstance(value, float):
+        return f"{value:.6g}"
+    return repr(value)
+
+
+def cmd_demo(args: argparse.Namespace) -> int:
+    """演示案例一键彩排（D11）—— **不联网、不调模型**。
+
+    为什么要有这条命令：彩排和上台之间最容易出的事不是代码坏了，而是
+    「图被人改了 / 预期输出记错了 / 哪一关其实早就红了却没人发现」。
+    这里按 ``assets/examples/cases.json`` 把三个案例的四关全跑一遍并比对预期输出，
+    断网也能跑 —— 现场最坏情况下的兜底路线，正是这条。
+    """
+    from tools.demo_cases import CASES_PATH, CaseError, load_cases, run_case
+
+    try:
+        cases = load_cases()
+    except CaseError as exc:
+        print(f"演示资产有问题：{exc}")
+        print(f"清单位置：{CASES_PATH}")
+        return 2
+
+    if args.list:
+        print(f"演示案例共 {len(cases)} 个（清单：{CASES_PATH}）")
+        print("-" * 96)
+        for case in cases:
+            print(f"{_pad(case['id'], 16)}{_pad(case['title'], 20)}{case.get('story', '')}")
+        print("-" * 96)
+        print("用法：python main.py demo           全跑并打印四关")
+        print("      python main.py demo --check   精简输出，失败非零退出（彩排门禁）")
+        return 0
+
+    if args.case and args.case != "all":
+        cases = [case for case in cases if case["id"] == args.case]
+        if not cases:
+            print(f"没有 id 为 {args.case!r} 的案例。")
+            return 2
+
+    results = [run_case(case) for case in cases]
+    failures: list[str] = []
+
+    for index, result in enumerate(results, start=1):
+        case = result.case
+        if args.check:
+            mark = "通过" if result.ok else "失败"
+            detail = ""
+            if result.failure:
+                detail = result.failure
+            elif not result.ok:
+                detail = "；".join(
+                    check.error or "输出不符" for check in result.checks if not check.ok
+                ) or "见完整输出"
+            print(
+                f"[{'✓' if result.ok else '✗'}] {_pad(case['id'], 16)}{_pad(case['title'], 20)}"
+                f"{mark}  {_fmt_ms(result.timings.get('total', 0.0))}  {detail}"
+            )
+            if not result.ok:
+                failures.append(case["id"])
+            continue
+
+        graph = result.graph
+        head = f"{_pad(case['id'], 16)}{case['title']}"
+        scale = f"  {graph.domain.value} · {len(graph.nodes)} 节点 · {len(graph.edges)} 条边" if graph else ""
+        print(f"[{index}/{len(results)}] {head}{scale}")
+        print(f"      故事  {case.get('story', '')}")
+
+        if result.failure:
+            print(f"      ✗ 失败  {result.failure}")
+            failures.append(case["id"])
+            continue
+
+        # 诊断
+        if result.error_issues:
+            print(f"      诊断  ✗ {len(result.error_issues)} 个 error：" + "、".join(i.code for i in result.error_issues))
+        else:
+            warn = len(result.issues)
+            print(f"      诊断  ✓ 无问题{'（' + str(warn) + ' 条提醒）' if warn else ''}")
+
+        # 执行（每个 check 一行）
+        for check in result.checks:
+            args_text = "、".join(f"{k}={v!r}" for k, v in check.inputs.items()) or "无输入"
+            outs = "、".join(f"{k} = {_fmt_value(v)}" for k, v in check.actual.items())
+            mark = "✓" if check.ok else "✗"
+            note = f"（{check.note}）" if check.note else ""
+            print(f"      执行  {mark} {args_text} → {outs} · {check.steps} 步{note}")
+            if not check.ok and check.error:
+                print(f"             {check.error}")
+
+        # 代码
+        if result.code_compiles:
+            lines = len(result.code.splitlines())
+            print(f"      代码  ✓ {lines} 行，编译通过，入口 {result.entry}()")
+        else:
+            print("      代码  ✗ 生成失败或编译不通过")
+
+        # 测试
+        if result.tests_unsupported:
+            print(f"      测试  ⏭ 不适用（{result.tests_unsupported}）")
+        elif result.report is not None:
+            report = result.report
+            mark = "✓" if report.failed == 0 else "✗"
+            print(f"      测试  {mark} {report.passed}/{report.total} 全绿")
+        else:
+            print("      测试  ✗ 未生成")
+
+        print("      讲点  · " + "\n            · ".join(case.get("demo_points") or ["—"]))
+        if case.get("fallback"):
+            print(f"      弃案  {case['fallback']}")
+        timings = result.timings
+        print(
+            "      用时  "
+            f"诊断 {_fmt_ms(timings.get('diagnose', 0))} · "
+            f"执行 {_fmt_ms(timings.get('execute', 0))} · "
+            f"代码 {_fmt_ms(timings.get('code', 0))} · "
+            f"测试 {_fmt_ms(timings.get('tests', 0))}"
+        )
+        if not result.ok:
+            failures.append(case["id"])
+        print()
+
+    total = len(results)
+    if failures:
+        print("-" * 96)
+        print(f"结论：{total - len(failures)}/{total} 通过；失败：{'、'.join(failures)}")
+        return 1
+
+    if not args.check:
+        print("-" * 96)
+        print(f"结论：{total}/{total} 全部通过（诊断 / 执行 / 代码 / 测试四关）")
+        print("现场提示")
+        print("  · 断网 / 没配 key：以上链路照跑（用的是预生成 IR，不调模型）")
+        print("  · 想看「文字 → IR」：需要 LLM key，或 data/llm_cache 里有缓存")
+        print("  · 哪一步颜色不对：先跑 python main.py check")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description="Sketch2World 启动入口")
     sub = parser.add_subparsers(dest="command")
@@ -318,6 +469,11 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("file", help="图文件路径（.flow.json）")
     validate.add_argument("--json", action="store_true", help="以 JSON 输出 Issue 列表（给界面联调用）")
     validate.set_defaults(func=cmd_validate)
+    demo = sub.add_parser("demo", help="演示案例彩排：三个案例跑完诊断/执行/代码/测试四关（不联网）")
+    demo.add_argument("--case", metavar="ID", default="all", help="只跑指定案例（默认 all）")
+    demo.add_argument("--list", action="store_true", help="只列案例清单")
+    demo.add_argument("--check", action="store_true", help="精简输出；任一案例失败时返回码 1（彩排门禁）")
+    demo.set_defaults(func=cmd_demo)
     return parser
 
 
