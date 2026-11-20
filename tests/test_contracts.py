@@ -5,15 +5,17 @@
 
 1. `AppService` 的**方法签名与参数名**是 C 的 Mock 与前端页面对齐的依据，
    改了就是全链路返工，所以逐参数断言；
-2. 尚未实现的方法必须抛 `NotImplementedError` 并在消息里写明任务号与负责人——
-   否则调用方只会看到一句"没实现"，不知道该等谁；
+2. A9 之后门面**没有任何"未实现"方法**了，所以这条反过来守：谁再往公开方法里塞
+   `raise NotImplementedError`，测试立刻红——而不是等演示当天页面弹栈才发现；
 3. `ir` 包的惰性重导出（PEP 562）不能悄悄失效：失效时 `from ir import FlowGraph`
    会在不同 Python 版本上表现不一致。
 """
 
 from __future__ import annotations
 
+import ast
 import inspect
+import textwrap
 
 import pytest
 
@@ -53,24 +55,44 @@ def test_execute_inputs_is_optional() -> None:
     assert params["inputs"].default is None
 
 
-# ==================== 未实现方法的提示语 ====================
+# ==================== 门面已全部接线（A9） ====================
 
-#: 尚未实现的方法 → 调用参数。B / C 落地后请删除对应行（这条契约就到期了）。
-PENDING: dict[str, tuple] = {
-    "save_project": (None, "t"),
-    "load_project": ("p1",),
-}
+#: 到 A9 为止，门面**不该再有**任何"未实现"的方法。留成空集合而不是删掉，
+#: 是为了让下一个人加方法时有个显式的落点：要么实现它，要么往这里加一行并说明等谁。
+PENDING: dict[str, tuple] = {}
 
 
-@pytest.mark.parametrize("method", PENDING)
-def test_pending_methods_name_the_owner(method: str) -> None:
-    """未实现 ≠ 静默返回 None：消息里要有任务号与负责人，调用方才知道该等谁。"""
-    with pytest.raises(NotImplementedError) as excinfo:
-        getattr(AppService(), method)(*PENDING[method])
+def _raises_not_implemented(func) -> bool:
+    """AST 级判定：这个函数体内有没有 ``raise NotImplementedError`` / ``_todo(...)``。
 
-    message = str(excinfo.value)
-    assert "任务" in message
-    assert "负责人" in message
+    不能用 ``"NotImplementedError" in source`` —— docstring 里解释"不再抛
+    NotImplementedError"会被自己误伤（踩过）。只认真正的 raise 语句。
+    """
+    tree = ast.parse(textwrap.dedent(inspect.getsource(func)))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Raise) and node.exc is not None:
+            target = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+            if isinstance(target, ast.Name) and target.id == "NotImplementedError":
+                return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id == "_todo":
+                return True
+    return False
+
+
+def test_no_public_method_still_raises_not_implemented() -> None:
+    """A9 收尾铁律：8 个公开方法一个都不能再是"未实现"。
+
+    比 PENDING 更狠——PENDING 是人工登记的，登记漏了照样绿；
+    这条直接逐个方法查源码，谁也躲不过。
+    """
+    offenders = [name for name in EXPECTED_SIGNATURES if _raises_not_implemented(getattr(AppService, name))]
+    assert not offenders, f"仍有未实现的门面方法：{offenders}"
+
+
+def test_pending_registry_is_empty() -> None:
+    """PENDING 一旦非空，说明有人在门面上留了窟窿——必须同步说明等谁，不能偷偷留。"""
+    assert PENDING == {}, f"仍有未实现方法，请补齐或写明负责人：{sorted(PENDING)}"
 
 
 def test_input_channels_are_actually_wired() -> None:

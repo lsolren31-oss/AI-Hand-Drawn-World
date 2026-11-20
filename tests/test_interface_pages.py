@@ -19,14 +19,16 @@ pytest.importorskip("streamlit.testing.v1")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 #: 页面脚本的公共前缀：配置 + 注入服务 + 预置会话
+#: ``{service}`` 由 ``_run`` 填：默认 Mock，"A9 真实门面"那两条用例传 ``AppService()``。
 _PREAMBLE = """
 import streamlit as st
 st.set_page_config(layout="wide")
 from interface import state, theme
 from interface.mock_service import MockAppService
+from services import AppService
 from ir.flow_ir import load_graph, parse_graph, Domain
 
-st.session_state["service"] = MockAppService()
+st.session_state["service"] = {service}
 # 只在初次进入时塞图：无条件赋值会把页面动作产生的图在 rerun 时冲掉
 _seed = {graph}
 if _seed is not None:
@@ -37,6 +39,7 @@ theme.inject("dark")
 
 _ODD_EVEN = 'load_graph("tests/fixtures/ir/odd_even.flow.json")'
 _SUM_TO_N = 'load_graph("tests/fixtures/ir/sum_to_n.flow.json")'
+_DIAMOND = 'load_graph("tests/fixtures/ir/diamond_parallel.flow.json")'
 
 #: 用户截图里那张图的形状：声明了 n / i / is_prime 三个变量，但只有 n 有 INPUT 节点。
 #: 不用现成模板拼，是因为不同模板声明的变量集合不一致，钉死这份 payload 才测得住。
@@ -69,8 +72,11 @@ _PRIME_PAYLOAD: dict = {
 _PRIME = f"parse_graph({_PRIME_PAYLOAD!r})"
 
 
-def _run(module: str, graph_expr: str = "None") -> AppTest:
-    script = _PREAMBLE.format(graph=graph_expr) + f"from interface.{module} import render\nrender()\n"
+def _run(module: str, graph_expr: str = "None", *, service: str = "MockAppService()") -> AppTest:
+    script = (
+        _PREAMBLE.format(graph=graph_expr, service=service)
+        + f"from interface.{module} import render\nrender()\n"
+    )
     return AppTest.from_string(script, default_timeout=90).run()
 
 
@@ -374,6 +380,46 @@ def test_report_page_generates_tests_and_code() -> None:
     app = _button(app, "生成代码").click().run()
     code = app.session_state.get("code")
     assert code and "def solve" in code
+
+
+def test_report_page_shows_real_limitation_for_workflow_tests() -> None:
+    """workflow 没有逐用例测试：页面要显示"做不到"，而不是一份编造的报告。
+
+    A9 之前 Mock 会把 ``TestGenError`` 一起吃进降级分支，于是页面弹出一份
+    "3 条用例、1 条失败"的演示报告。演示现场被追问"这条为什么失败"就露馅了。
+    """
+    app = _run("report_page", _DIAMOND)
+    app = _button(app, "生成测试报告").click().run()
+    _no_exception(app)
+
+    assert app.session_state.get("test_report") is None, "不该留下假报告"
+    assert any("仅支持 flowchart" in block.value for block in app.error)
+
+
+# ---------------------------------------------------------------- A9：切真实门面
+
+
+def test_execution_page_works_with_real_app_service() -> None:
+    """``app.py`` 里把 Mock 换成 ``AppService()`` 之后，页面必须照样跑得通。
+
+    Mock 与真实服务签名一致只是必要条件；这条真跑一遍，"D9 只改一行 import"
+    才算有证据。用真实门面执行 + 步进，事件流本身也来自 A4 而不是 Mock 脚本。
+    """
+    app = _run("execution_page", _SUM_TO_N, service="AppService()")
+
+    run_button = _button(app, "▶ 开始执行")
+    assert run_button is not None
+    app = run_button.click().run()
+    _no_exception(app)
+
+    result = app.session_state.get("result")
+    assert result is not None and result.success is True
+    assert result.events and result.steps == len(result.events)
+    # 事件不能来自 Mock 的"演示数据"分支
+    assert not any("演示数据" in event.message for event in result.events)
+
+    app = _button(app, "下一步 →").click().run()
+    assert app.session_state.get("cursor") == 1
 
 
 # ---------------------------------------------------------------- 执行页：输入分流

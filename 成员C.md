@@ -40,14 +40,16 @@
 
 ## 3. 你唯一要认的接口：`AppService`
 
-`services.py` 已写好签名骨架（方法体暂为 `NotImplementedError`），**签名已冻结**：
+`services.py` 的门面**已于 A9 全部接线完毕**（8 个方法都有真实实现，没有一个再抛
+`NotImplementedError`），**签名冻结、不得变更**：
 
 ```python
 class AppService:
     def create_from_text(self, text: str, domain: Domain) -> FlowGraph: ...
     def create_from_image(self, image_bytes: bytes, domain: Domain) -> FlowGraph: ...
     def validate(self, graph: FlowGraph) -> list[Issue]: ...
-    def execute(self, graph: FlowGraph, inputs: dict) -> ExecutionResult: ...
+    def execute(self, graph: FlowGraph, inputs: dict | None = None,
+                *, subflows: dict[str, FlowGraph] | None = None) -> ExecutionResult: ...
     def generate_code(self, graph: FlowGraph) -> str: ...
     def generate_tests(self, graph: FlowGraph) -> TestReport: ...
     def save_project(self, graph: FlowGraph, name: str) -> str: ...
@@ -74,6 +76,18 @@ from ir import load_graph
 GRAPH = load_graph("tests/fixtures/ir/odd_even.flow.json")   # 奇偶数，有判断分支
 GRAPH2 = load_graph("tests/fixtures/ir/sum_to_n.flow.json")  # 累加，有循环
 ```
+
+### 3.2 异常语义：哪些能降级，哪些必须原话报错
+
+A9 之后门面里没有"未实现"了，剩下的失败分两类，处理方式完全不同：
+
+| 异常 | 含义 | 页面该做什么 |
+|---|---|---|
+| `GenerationError`（含 `TestGenError`） | 这件事**本身做不到**，例如 workflow 域没有逐用例测试 | **原话展示**。降级成假报告 = 演示现场被追问就露馅 |
+| 其它 `Exception` / `NotImplementedError` | 偶发故障、后端没跟上 | 可以降级成演示数据（`MockAppService` 已经这么做） |
+| `load_project` 的 `ValueError` / `FileNotFoundError` | id 非法 / 存档被删 | 提示"存档不存在或已删除"，不要显示 Python 栈 |
+
+判断标准只有一句：**这是能力边界还是临时故障**。前者说真话，后者兜底。
 
 ---
 

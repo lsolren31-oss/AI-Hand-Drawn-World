@@ -9,6 +9,7 @@
 | `NodeExecutionError` | 单个节点的执行失败（含缺输入、分支选边失败） | 解释器转成 `status="failed"` 的事件 + `ExecutionResult.error` |
 | `StepLimitExceeded` | 超过 `max_steps`，通常是死循环 | 直接抛给调用方（说明图本身有问题，不是某一步的错） |
 | `InputError` | 外部传入 / 声明默认值无法转成声明的类型 | 解释器在 `run()` 开头就失败，不进循环 |
+| `GenerationError` | 生成代码 / 测试用例失败（域不支持、参照实现编译不过） | 门面直接抛给调用方，界面展示原话，**不可**降级成演示数据 |
 
 **结构性错误抛异常、运行期错误进 `ExecutionResult`**：
 「图里没有 START」「节点没有 handler」「domain 与执行器不匹配」属于调用方用错了，
@@ -67,6 +68,18 @@ class StepLimitExceeded(EngineError):
     """步数超限（大概率死循环）。消息里带最近访问路径，否则没法排查。"""
 
 
+class GenerationError(EngineError):
+    """代码 / 测试**生成**阶段的失败（不是执行失败）。
+
+    典型场景：该 domain 尚未支持测试生成、生成的参照实现编译不过、期望值算不出来。
+    与 ``NotImplementedError`` 的区别是语义，不是严重程度：
+
+    - ``NotImplementedError`` = "后端还没跟上"，界面可以降级成演示数据；
+    - ``GenerationError`` = "这件事本身做不到"，降级成演示数据就是**撒谎**，
+      界面必须把原话展示给用户。
+    """
+
+
 class PendingApproval(EngineError):
     """HUMAN 节点需要人工确认，但本次执行没有拿到审批结果。
 
@@ -88,6 +101,7 @@ __all__ = [
     "AssignmentError",
     "EngineError",
     "ExpressionError",
+    "GenerationError",
     "InputError",
     "MissingInputError",
     "NodeExecutionError",

@@ -11,14 +11,18 @@ D9 联调时把 ``interface/app.py`` 里的一行 import 换掉即可切真实�
 |---|---|---|
 | ``validate`` | 委托 ``AppService.validate`` | 纯本地、毫秒级、断网可用。造假反而会掩盖真实的 Exxx |
 | ``execute`` | 委托 ``AppService.execute`` | 同上。真实事件流回放起来才有说服力 |
-| ``generate_tests`` | 委托，未实现时给脚本 | B7 就绪后自动升级为真报告 |
-| ``generate_code`` | 委托，未实现时给骨架 | B5/B6 就绪后自动升级为真代码 |
-| ``create_from_text`` | **纯脚本** | 真实通道要调 LLM：慢、要 key、断网就白屏（验收第 5 条） |
-| ``create_from_image`` | **纯脚本** | 真实通道要跑 CV + VLM：更慢，且要 GPU/网络 |
+| ``generate_tests`` | 委托；``GenerationError`` 原样抛出 | B7 已交付，真报告可用。"域不支持"不是后端没跟上，不能演 |
+| ``generate_code`` | 委托，任何异常降级为骨架 | B5/B6 已交付，骨架只在真生成炸了时兜底（页面可看出是骨架） |
+| ``create_from_text`` | 先真后演：模型 → 本地剧本 | 真实通道要调 LLM：慢、要 key、断网会白屏（验收第 5 条），保留剧本兜底 |
+| ``create_from_image`` | 先真后演：CV/VLM → 本地剧本 | 真实通道更慢，且要 GPU/网络 |
 | ``save_project`` / ``load_project`` | 委托 ``storage.project_store`` | 存档本来就是 C 自己的活，没必要造假 |
 
 委托失败（``NotImplementedError`` / 任何后端异常）一律降级成脚本数据，
 **绝不把栈抛到页面上** —— 演示时后端一个人没跟上，不能带着全场一起看爆炸。
+
+**唯一的例外是 ``GenerationError``**（A9 加入）：它表示"这件事本身做不到"
+（workflow 域没有逐用例测试），不是"后端还没写"。对能力边界编一份演示报告，
+演示现场被追问就会露馅，所以这一种要原样抛给页面。
 
 ## 依赖边界
 
@@ -41,7 +45,7 @@ from ir.flow_ir import (
     load_graph,
     parse_graph,
 )
-from services import AppService
+from services import AppService, GenerationError
 from storage import project_store as store
 
 __all__ = ["MockAppService", "fixture_names"]
@@ -238,9 +242,17 @@ class MockAppService:
             return _skeleton_code(graph)
 
     def generate_tests(self, graph: FlowGraph) -> TestReport:
-        """优先真实测试生成；未就绪时给脚本报告。"""
+        """优先真实测试生成；未就绪时给脚本报告。
+
+        ``GenerationError`` 例外，**原样抛给页面**：它表示"这个域就是做不到"
+        （例如 workflow 没有逐用例测试），此时给一份编造的报告等于骗人 ——
+        演示现场一旦被追问"这条为什么失败"，就没人答得出来。
+        只有 ``NotImplementedError`` / 偶发异常才降级成脚本报告（"后端没跟上"）。
+        """
         try:
             return self._backend.generate_tests(graph)
+        except GenerationError:
+            raise
         except Exception as exc:  # noqa: BLE001
             _log.info("真实 generate_tests 未就绪（%s），返回脚本报告", exc)
             return _scripted_report(graph)

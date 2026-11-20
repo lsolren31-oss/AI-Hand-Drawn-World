@@ -16,7 +16,7 @@ import pytest
 
 from interface.mock_service import MockAppService
 from ir.flow_ir import Domain, FlowGraph
-from services import AppService
+from services import AppService, GenerationError
 from storage import project_store as store
 
 #: 界面只允许调这 8 个方法，多一个少一个都算破坏契约
@@ -138,6 +138,17 @@ def test_generate_tests_returns_structured_report() -> None:
     assert report.total == report.passed + report.failed
     assert report.details
     assert all({"case", "actual", "ok"} <= set(row) for row in report.details)
+
+
+def test_generate_tests_does_not_fake_a_report_for_unsupported_domain() -> None:
+    """workflow 没有逐用例测试 —— 这是**能力边界**，不是"后端还没跟上"。
+
+    所以 Mock 必须原样抛出 ``GenerationError``，让页面显示真话；
+    一旦被降级成脚本报告，演示现场被问"这条为什么失败"就只能答"我编的"。
+    """
+    graph = MockAppService().create_from_text("并行审批后汇总", Domain.WORKFLOW)
+    with pytest.raises(GenerationError):
+        MockAppService().generate_tests(graph)
 
 
 def test_save_and_load_project_roundtrip(tmp_path, monkeypatch) -> None:

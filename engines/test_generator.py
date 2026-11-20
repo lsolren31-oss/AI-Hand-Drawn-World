@@ -21,6 +21,7 @@ import re
 from typing import Any
 
 from engines.code_generator import generate
+from engines.errors import GenerationError
 from engines.types import ExecutionResult, TestCase, TestReport
 from ir import Domain, FlowGraph, NodeKind
 
@@ -31,8 +32,13 @@ _LIST_BASE: list[list] = [[], [1], [5, 2, 9, 1], [3, 3]]
 _MAX_VALUES_PER_VAR = 10
 
 
-class TestGenError(Exception):
-    """测试生成失败（如参考实现无法执行）。"""
+class TestGenError(GenerationError):
+    """测试生成失败（域不支持、参照实现编译/执行失败）。
+
+    继承 ``GenerationError`` 而不是裸 ``Exception``：界面层只需要 catch 一个基类
+    就能把"生成阶段做不了"和"执行阶段跑挂了"分开处理。老代码里 ``except TestGenError``
+    的行为不变（子类关系只增不减）。
+    """
 
 
 def _input_vars(graph: FlowGraph) -> list[str]:

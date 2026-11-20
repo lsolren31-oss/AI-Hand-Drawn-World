@@ -2,7 +2,9 @@
 
 用户用手绘、文字或可视化工作流表达逻辑 → 统一 `FlowGraph` IR → 生成可运行 Python 程序 → 逐步执行 → 自动诊断与测试。
 
-> 本仓当前状态：**A1 骨架 + IR v1.0 冻结（A2）+ 引擎（A4/A6/A7）+ 逻辑诊断（A8）已就绪**。
+> 本仓当前状态：**门面整合（A9）已完成 —— 8 个门面方法全部接线，无任何 `NotImplementedError`**。
+> 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
+> 全量测试 625 passed / 17 skipped，覆盖率 81%。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 
 ## 快速开始
@@ -112,7 +114,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 .
 ├── main.py                     # 启动入口：check / ui / version
 ├── config.py                   # 全局配置（懒加载，import 无副作用）
-├── services.py                 # 服务门面 AppService（A9，当前为骨架）
+├── services.py                 # 服务门面 AppService（A9 已整合完毕，界面唯一接缝）
 ├── BACKLOG.md                  # ★ D1~D14 任务清单（按人分组，勾选即进度）
 ├── 成员B.md                     # ★ 成员 B 角色说明书（AI 与生成）
 ├── 成员C.md                     # ★ 成员 C 角色说明书（界面与交付）
@@ -669,14 +671,17 @@ CI 与本地钩子都跑 `pytest --cov`，所以覆盖率是**会红的门禁**�
 | 文件 | 钉住什么 |
 |---|---|
 | `test_cli.py` | 六个子命令能跑 + 返回码契约（0 成功 / 1 业务失败 / 2 图读不进来） |
-| `test_contracts.py` | `AppService` 签名逐参数冻结、未实现方法必须写明负责人、`ir` 惰性重导出 |
+| `test_contracts.py` | `AppService` 签名逐参数冻结、**门面不许再出现 `NotImplementedError`**（AST 判定）、`ir` 惰性重导出 |
+| `test_service_matrix.py` | **A9 联调矩阵**：每张样例图过四关（诊断/执行/代码生成/测试生成）+ 生成代码与解释器对撞 + 存档 roundtrip |
 | `test_context.py` | 初始化优先级、类型转换、快照深拷贝（回放错乱就是这里漏的） |
 | `test_tool_adapters.py` | echo / delay / http 边界与 `AdapterError` 统一包装 |
 | `test_logic_validator.py` | A8 五类编码 + 合法图零误报 + 诊断不执行表达式 |
 | `test_config.py` | 环境变量非法值回落、布尔词表、逗号列表 |
 
-> `test_contracts.py` 里 `PENDING` 那张表是**到期契约**：B / C 实现对应方法后，
-> 测试会红，删掉那一行即可——这是故意的，它保证"没实现"不会悄悄变成"静默返回 None"。
+> `test_contracts.py` 里的 `PENDING` 表到 A9 已经**清空并上了锁**：非空会直接红。
+> 反向守卫是 `test_no_public_method_still_raises_not_implemented`（AST 查 `raise
+> NotImplementedError` / `_todo(...)`），谁再往公开方法里塞"未实现"都躲不过。
+> 历史原因：这张表本来靠"人工登记到期"来防"静默返回 None"，但登记本身也可能漏。
 
 ## 三条铁律
 
