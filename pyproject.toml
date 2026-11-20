@@ -9,6 +9,9 @@ minversion = "8.0"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+markers = [
+    "live_llm: 真调模型的活体用例，默认跳过；E2E_LLM=1 才跑（联网、慢、不进 CI）",
+]
 
 [tool.ruff]
 line-length = 100

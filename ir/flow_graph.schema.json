@@ -45,6 +45,18 @@
           ],
           "default": null,
           "title": "Join Key"
+        },
+        "inferred": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inferred"
         }
       },
       "required": [

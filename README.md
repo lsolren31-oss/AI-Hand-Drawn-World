@@ -55,7 +55,11 @@ python main.py validate tests/fixtures/ir/sum_to_n.flow.json
 python main.py ui
 ```
 
-复制 `.env.example` 为 `.env` 并填 `LLM_API_KEY`（仅文字通道需要；不填不影响其它功能）。
+复制 `.env.example` 为 `.env` 并填 `LLM_API_KEY`（只影响文字通道的"任意描述"能力；
+不填也能用，只是退化成模板 + 关键词，覆盖说法有限）。
+
+侧边栏会显示「LLM 已配置 / 未配置」，页面 toast 会带本次耗时 —— 秒出是命中模板，
+10 秒以上才是真走了模型。
 
 ### 手绘链路验证环境（`.venv-cv`，可选）
 
@@ -69,6 +73,16 @@ py -3.12 -m venv .venv-cv
     "networkx>=3.3,<4" "requests>=2.32,<3" "python-dotenv>=1,<2" "pytest>=8.2,<9"
 .venv-cv\Scripts\python.exe -m pytest tests/test_parser.py tests/test_sketch_robustness.py -q
 ```
+
+> **如果 `py -3.12` 报 `No suitable Python runtime found`**：说明你的 3.12 不是官方安装包
+> （例如 uv 托管的 CPython），`py` 启动器不认它。`py -0p` 可以看到带 tag 的真实版本号，
+> 用 tag 或绝对路径代替 `-3.12`：
+>
+> ```bash
+> py -0p                                          # 例如显示 -V:Astral/CPython3.12.13
+> py -V:Astral/CPython3.12.13 -m venv .venv-cv
+> uv venv --python 3.12 .venv-cv                  # 或者直接用 uv 建
+> ```
 
 `paddlepaddle` / `paddleocr` 只有 OCR 真模型用例（`RUN_OCR_TESTS=1`）需要，形状/预处理/连线用例用
 headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批用例，避免"本地 skip、线上也 skip"。
@@ -144,10 +158,23 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── schema.py               # JSON Schema 约束（B2，待建）
 │   └── prompts/                # few-shot 样例
 ├── interface/                  # 界面（C）
-│   ├── app.py                  # 页面骨架与路由（C1，待建）
-│   ├── mock_service.py         # 与 AppService 同签名（C2，待建）
-│   └── *_page.py               # 上传 / 校正 / 执行 / 报告
-├── storage/                    # 项目存储（C8，待建）
+│   ├── app.py                  # ★ 入口：六页路由 + 侧边栏 + 一行切真实服务（C1）
+│   ├── theme.py                # ★ 主题层：深/浅两套配色 + 自建 CSS（纯本地，不联网）
+│   ├── components.py           # ★ 渲染件：SVG 流程图 / 事件时间线 / 指标卡 / 表格清洗
+│   ├── state.py                # ★ 会话状态中心：键名集中，避免 rerun 丢状态
+│   ├── mock_service.py         # ★ 与 AppService 同签名（C2）：能真则真，不能则演
+│   ├── board_page.py           # ★ 画板页：拖框 + 连线，画完直接生成 IR
+│   ├── board.py                # ★ 画板组件封装（declare_component + postMessage）
+│   ├── board_component/        # ★ 画板前端：单文件 HTML/JS，无 npm、无构建
+│   ├── board_graph.py          # ★ 画板 payload → IR（缺开始/结束/分支自动补齐并标 inferred）
+│   ├── text_plan.py            # ★ 文字 → IR：抽 `变量 = 表达式` 拼「输入→计算→输出」
+│   ├── upload_page.py          # 上传 / 拍照 / 文字 / 手动建图（C3）
+│   ├── editor_page.py          # 人工校正：节点 / 边 / 变量三表 + 实时校验（C4）
+│   ├── workflow_builder.py     # 表单式工作流搭建 + 预览（C5）
+│   ├── execution_page.py       # 执行回放：单步 / 自动播放 / 图上高亮（C6）
+│   └── report_page.py          # 诊断 / 测试 / 代码 / 导出（C7）
+├── storage/
+│   └── project_store.py        # ★ 项目存档 save / load / list / delete（C8）
 ├── tests/                      # 单测
 │   ├── test_ir_schema.py       # IR 契约测试（42 条，含 S001~S011）
 │   ├── test_registry.py        # 节点注册表契约（A3）
@@ -160,10 +187,22 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── test_tool_adapters.py   # ★ 适配器：echo / delay / http 三道闸门（不碰网络）
 │   ├── test_contracts.py       # ★ 门面签名冻结 + ir 惰性重导出
 │   ├── test_config.py          # 环境变量解析与非法值兜底
+│   ├── test_interface_mock.py  # ★ Mock 与 AppService 签名逐方法一致（反射比对）
+│   ├── test_interface_components.py # ★ SVG 布局 / NaN 清洗 / 文件名 ASCII 化
+│   ├── test_interface_pages.py # ★ 页面冒烟：AppTest 真跑六页 + 关键交互
+│   ├── test_interface_text_plan.py  # ★ 文字通道：公式解析 / 不被单个关键词劫持
+│   ├── test_interface_board_graph.py # ★ 画板 → IR：自动补齐必须标 inferred
+│   ├── test_interface_codegen.py     # ★ 画板图 → 生成代码并 exec 跑一遍
+│   ├── conftest.py             # ★ 全局夹具：默认断网（清 key + 换缓存目录）
+│   ├── test_llm_live.py        # ★ 活体：真调模型验"任意描述"，E2E_LLM=1 才跑
+│   ├── test_project_store.py   # ★ 存档：路径穿越防护 / 坏文件容错 / 草稿可存
 │   ├── test_skeleton.py        # 骨架冒烟测试
-│   └── fixtures/ir/            # ★ A2 验收样例：奇偶数 / 累加 / 并行汇合
+│   └── fixtures/ir/            # ★ A2 验收样例：奇偶数 / 累加 / 素数 / 阶乘 / 并行汇合
 │       ├── odd_even.flow.json
-│       └── sum_to_n.flow.json
+│       ├── sum_to_n.flow.json
+│       ├── prime.flow.json     # 循环 + 嵌套分支，文字通道「判断素数」用这张
+│       ├── factorial.flow.json # 连乘循环，文字通道「阶乘」用这张
+│       └── diamond_parallel.flow.json
 ├── assets/examples/            # 案例素材（C9）
 ├── data/projects/              # 运行时项目存档（*.flow.json，不入库）
 ├── docs/                       # 演示文档（C10）

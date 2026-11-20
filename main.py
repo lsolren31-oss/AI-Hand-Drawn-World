@@ -91,7 +91,10 @@ def cmd_check(_: argparse.Namespace) -> int:
     print(f"  base_dir      {settings.base_dir}")
     print(f"  storage_dir   {settings.storage_dir}")
     print(f"  exec_max_steps {settings.exec_max_steps}")
-    print(f"  llm_ready     {settings.llm_ready}（无 key 时文字通道不可用，其余功能正常）")
+    # 别写成"无 key 就不可用"：没 key 时文字通道照样能跑，只是退化成模板 + 关键词，
+    # 覆盖的说法有限。这里说清楚差别，免得有人以为断了 key 界面就废了。
+    llm_note = "走模型：任意描述可生成" if settings.llm_ready else "走模板+关键词：覆盖说法有限，能跑"
+    print(f"  llm_ready     {settings.llm_ready}（{llm_note}）")
 
     print("\n[结论]", "全部通过" if ok else "存在失败项")
     return 0 if ok else 1

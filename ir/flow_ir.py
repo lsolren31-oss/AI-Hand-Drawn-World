@@ -136,6 +136,11 @@ class Edge(BaseModel):
     label: str | None = None               # 条件分支：True / False
     type: EdgeType = EdgeType.DATA
     join_key: str | None = None            # 同一汇合组共用
+    #: 是否为「补齐推断」出来的边。图上并无此连线，是结构补齐按阅读顺序猜的。
+    #: None = 有图像证据；True = 推断，前端应高亮让用户确认（别当成事实展示）。
+    #: 用 None 而不是 False 作默认值，配合 model_dump(exclude_none=True) 才不会
+    #: 给每一条正常边都塞一个 "inferred": false，把已有快照/断言的 diff 撑爆。
+    inferred: bool | None = None
 
     @field_validator("from_", "to")
     @classmethod

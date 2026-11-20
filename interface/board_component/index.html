@@ -1,0 +1,1040 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-mode="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sketch2World · 画板</title>
+<style>
+  :root {
+    --font: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --r-sm: 8px;
+    --r-md: 10px;
+    --r-lg: 14px;
+  }
+  html[data-mode="dark"] {
+    --bg: #06070e;
+    --panel: #0e1220;
+    --panel-2: #141a2c;
+    --border: rgba(148, 163, 200, 0.16);
+    --border-strong: rgba(148, 163, 200, 0.34);
+    --text: #e9eefa;
+    --text-dim: #9aa7c2;
+    --text-faint: #6b7793;
+    --accent: #8b5cf6;
+    --accent-2: #22d3ee;
+    --accent-bg: rgba(139, 92, 246, 0.16);
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --grid: rgba(148, 163, 200, 0.13);
+    --shadow: 0 12px 34px rgba(0, 0, 0, 0.46);
+  }
+  html[data-mode="light"] {
+    --bg: #f4f6fb;
+    --panel: #ffffff;
+    --panel-2: #f7f8fd;
+    --border: rgba(20, 28, 50, 0.12);
+    --border-strong: rgba(20, 28, 50, 0.26);
+    --text: #1a2233;
+    --text-dim: #55617c;
+    --text-faint: #8b95ac;
+    --accent: #7c3aed;
+    --accent-2: #0891b2;
+    --accent-bg: rgba(124, 58, 237, 0.1);
+    --ok: #059669;
+    --warn: #b45309;
+    --grid: rgba(20, 28, 50, 0.1);
+    --shadow: 0 10px 26px rgba(20, 28, 50, 0.1);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: var(--font);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  body { padding: 2px 0 0; }
+
+  #app {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+
+  /* ---------------- 工具栏 ---------------- */
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, var(--panel-2), transparent);
+  }
+  .brand {
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .brand i {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-bg);
+    display: inline-block;
+  }
+  .title {
+    flex: 1 1 160px;
+    min-width: 120px;
+    max-width: 260px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    padding: 6px 9px;
+    outline: none;
+  }
+  .title:focus { border-color: var(--accent); }
+  .title::placeholder { color: var(--text-faint); }
+
+  .tools { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+  .tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 9px;
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.2;
+    color: var(--text-dim);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+    white-space: nowrap;
+  }
+  .tool:hover { background: var(--accent-bg); color: var(--text); }
+  .tool.on {
+    background: var(--accent-bg);
+    border-color: color-mix(in srgb, var(--accent) 46%, transparent);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .tool .glyph { font-size: 12px; opacity: 0.9; }
+
+  /* ---------------- 画布 ---------------- */
+  .stage-wrap { position: relative; padding: 10px 12px 4px; }
+  svg#stage {
+    display: block;
+    width: 100%;
+    height: 440px;
+    border-radius: var(--r-md);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    touch-action: none;
+    cursor: default;
+  }
+  svg#stage.tool-draw { cursor: crosshair; }
+  svg#stage.tool-link { cursor: alias; }
+
+  .node rect, .node polygon { vector-effect: non-scaling-stroke; }
+  .node { cursor: grab; }
+  .node.sel rect, .node.sel polygon {
+    stroke: var(--accent-2) !important;
+    stroke-width: 2.4 !important;
+  }
+  .node.pending rect, .node.pending polygon {
+    stroke: var(--warn) !important;
+    stroke-width: 2.4 !important;
+    stroke-dasharray: 5 4;
+  }
+  .node text {
+    font-family: var(--font);
+    font-size: 12.5px;
+    font-weight: 550;
+    fill: #f2f5ff;
+    pointer-events: none;
+    user-select: none;
+  }
+  html[data-mode="light"] .node text { fill: #16203a; }
+  .node.tag-start text, .node.tag-end text { fill: #ffffff; font-weight: 650; }
+  .edge-hit { stroke: transparent; stroke-width: 14; fill: none; cursor: pointer; }
+  .edge-path { fill: none; stroke: var(--text-faint); stroke-width: 1.7; }
+  .edge-path.sel { stroke: var(--accent-2); stroke-width: 2.8; }
+
+  /* 文字编辑浮层 */
+  .text-editor {
+    position: absolute;
+    z-index: 5;
+    border: 1px solid var(--accent);
+    border-radius: var(--r-sm);
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    padding: 6px 8px;
+    outline: none;
+    box-shadow: 0 0 0 3px var(--accent-bg);
+    display: none;
+  }
+
+  .hint {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    max-width: 80%;
+    font-size: 13px;
+    color: var(--text-faint);
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+  .hint.hide { opacity: 0; }
+
+  /* ---------------- 底栏 ---------------- */
+  .foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px 10px;
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .mode {
+    font-size: 11.5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text-dim);
+    white-space: nowrap;
+  }
+  .stat { font-size: 12px; color: var(--text-dim); margin-right: auto; }
+  .stat b { color: var(--text); font-weight: 650; }
+  .btn {
+    font: inherit;
+    font-size: 12px;
+    padding: 6px 11px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text-dim);
+    cursor: pointer;
+    transition: color 0.14s, border-color 0.14s, background 0.14s;
+  }
+  .btn:hover { color: var(--text); border-color: var(--border-strong); }
+  .btn.primary {
+    color: #fff;
+    border-color: transparent;
+    background: linear-gradient(120deg, var(--accent), var(--accent-2));
+    font-weight: 650;
+    padding: 6px 14px;
+  }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="bar">
+    <div class="brand"><i></i>画板</div>
+    <input id="title" class="title" maxlength="32" placeholder="图名，如「圆的面积」（可留空）" />
+    <div class="tools" id="tools">
+      <button class="tool on" data-tool="select"><span class="glyph">▣</span>选择</button>
+      <button class="tool" data-tool="start"><span class="glyph">◖</span>开始</button>
+      <button class="tool" data-tool="process"><span class="glyph">▭</span>处理</button>
+      <button class="tool" data-tool="decision"><span class="glyph">◇</span>判断</button>
+      <button class="tool" data-tool="input"><span class="glyph">▱</span>输入</button>
+      <button class="tool" data-tool="output"><span class="glyph">▱</span>输出</button>
+      <button class="tool" data-tool="end"><span class="glyph">◗</span>结束</button>
+      <button class="tool" data-tool="link"><span class="glyph">→</span>连线</button>
+    </div>
+  </div>
+
+  <div class="stage-wrap">
+    <svg id="stage" viewBox="0 0 1240 560" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9.2" refY="5"
+                markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--text-faint)" />
+        </marker>
+        <marker id="arrow-t" viewBox="0 0 10 10" refX="9.2" refY="5"
+                markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ok)" />
+        </marker>
+        <marker id="arrow-f" viewBox="0 0 10 10" refX="9.2" refY="5"
+                markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--warn)" />
+        </marker>
+        <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r="1" fill="var(--grid)" />
+        </pattern>
+      </defs>
+      <rect x="0" y="0" width="1240" height="560" fill="url(#grid)" />
+      <g id="edges"></g>
+      <g id="nodes"></g>
+    </svg>
+    <div class="hint" id="hint">选一个图形，在画布上<b>按住拖一下</b>就放好；<b>双击</b>写字；用「连线」把框连起来</div>
+    <input id="editor" class="text-editor" />
+  </div>
+
+  <div class="foot">
+    <span class="mode" id="mode">选择 · 拖动框</span>
+    <span class="stat" id="stat">0 个框 · 0 条箭头</span>
+    <button class="btn" id="undo">撤销</button>
+    <button class="btn" id="sample">载入示例</button>
+    <button class="btn" id="clear">清空</button>
+    <button class="btn primary" id="emit">生成流程图 →</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var NS = "http://www.w3.org/2000/svg";
+  var W = 1240, H = 560;
+  var STORE_KEY = "s2w.board.v1";
+
+  var stage = document.getElementById("stage");
+  var edgesG = document.getElementById("edges");
+  var nodesG = document.getElementById("nodes");
+  var hintEl = document.getElementById("hint");
+  var statEl = document.getElementById("stat");
+  var titleEl = document.getElementById("title");
+  var editorEl = document.getElementById("editor");
+
+  var S = {
+    shapes: [],
+    links: [],
+    tool: "select",
+    selected: null,      // {kind:'node'|'edge', id}
+    pending: null,       // 连线起点 shape id
+    drag: null,          // 拖动/画框的临时状态
+    seq: 1,
+    history: []
+  };
+
+  var DEFAULT_SIZE = {
+    start: [132, 52],
+    end: [132, 52],
+    process: [158, 58],
+    decision: [152, 86],
+    input: [158, 58],
+    output: [158, 58]
+  };
+
+  var PLACEHOLDER = {
+    start: "开始",
+    end: "结束",
+    process: "a = b + 1",
+    decision: "x > 0 ?",
+    input: "输入 n",
+    output: "输出 n"
+  };
+
+  // ------------------------------------------------------------ Streamlit 通信
+
+  function post(type, extra) {
+    var msg = { isStreamlitMessage: true, type: type };
+    for (var k in extra) { if (Object.prototype.hasOwnProperty.call(extra, k)) msg[k] = extra[k]; }
+    window.parent.postMessage(msg, "*");
+  }
+
+  function setValue(value) {
+    post("streamlit:setComponentValue", { value: value, dataType: "json" });
+  }
+
+  var lastHeight = 0;
+  function syncHeight() {
+    var h = Math.ceil(document.getElementById("app").getBoundingClientRect().height) + 8;
+    h = Math.max(320, Math.min(900, h));
+    if (Math.abs(h - lastHeight) > 2) {
+      lastHeight = h;
+      post("streamlit:setFrameHeight", { height: h });
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.type !== "streamlit:render") return;
+    var args = data.args || {};
+    if (args.mode) document.documentElement.setAttribute("data-mode", args.mode);
+    render();
+    syncHeight();
+  });
+
+  if (window.ResizeObserver) {
+    new ResizeObserver(syncHeight).observe(document.getElementById("app"));
+  }
+
+  // ------------------------------------------------------------ 坐标换算
+
+  function toLocal(event) {
+    var pt = stage.createSVGPoint();
+    pt.x = event.clientX;
+    pt.y = event.clientY;
+    var m = stage.getScreenCTM();
+    if (!m) return { x: 0, y: 0 };
+    var p = pt.matrixTransform(m.inverse());
+    return { x: p.x, y: p.y };
+  }
+
+  function shapeById(id) {
+    for (var i = 0; i < S.shapes.length; i++) {
+      if (S.shapes[i].id === id) return S.shapes[i];
+    }
+    return null;
+  }
+
+  function center(s) {
+    return { x: s.x + s.w / 2, y: s.y + s.h / 2 };
+  }
+
+  // ------------------------------------------------------------ 历史 / 存档
+
+  function snapshot() {
+    S.history.push(JSON.stringify({ shapes: S.shapes, links: S.links, seq: S.seq }));
+    if (S.history.length > 40) S.history.shift();
+  }
+
+  function undo() {
+    if (!S.history.length) return;
+    var prev = JSON.parse(S.history.pop());
+    S.shapes = prev.shapes;
+    S.links = prev.links;
+    S.seq = prev.seq;
+    S.selected = null;
+    S.pending = null;
+    render();
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify({
+        shapes: S.shapes, links: S.links, seq: S.seq, title: titleEl.value
+      }));
+    } catch (e) { /* 隐私模式下 localStorage 会抛，画板不该因此挂掉 */ }
+  }
+
+  function restore() {
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return false;
+      var data = JSON.parse(raw);
+      if (!data || !data.shapes || !data.shapes.length) return false;
+      S.shapes = data.shapes;
+      S.links = data.links || [];
+      S.seq = data.seq || S.shapes.length + 1;
+      titleEl.value = data.title || "";
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // ------------------------------------------------------------ 绘制
+
+  function nodeEl(s) {
+    var g = document.createElementNS(NS, "g");
+    g.setAttribute("class", "node tag-" + s.type);
+    g.setAttribute("data-id", s.id);
+    if (S.selected && S.selected.kind === "node" && S.selected.id === s.id) {
+      g.classList.add("sel");
+    }
+    if (S.pending === s.id) g.classList.add("pending");
+
+    var shape;
+    var cx = s.x + s.w / 2, cy = s.y + s.h / 2;
+    if (s.type === "decision") {
+      shape = document.createElementNS(NS, "polygon");
+      shape.setAttribute("points", [
+        cx + "," + s.y,
+        s.x + s.w + "," + cy,
+        cx + "," + (s.y + s.h),
+        s.x + "," + cy
+      ].join(" "));
+      shape.setAttribute("fill", "var(--accent-bg)");
+      shape.setAttribute("stroke", "var(--accent)");
+    } else if (s.type === "input" || s.type === "output") {
+      var k = 20;
+      shape = document.createElementNS(NS, "polygon");
+      shape.setAttribute("points", [
+        (s.x + k) + "," + s.y,
+        (s.x + s.w) + "," + s.y,
+        (s.x + s.w - k) + "," + (s.y + s.h),
+        s.x + "," + (s.y + s.h)
+      ].join(" "));
+      shape.setAttribute("fill", "var(--panel-2)");
+      shape.setAttribute("stroke", "var(--border-strong)");
+    } else {
+      shape = document.createElementNS(NS, "rect");
+      shape.setAttribute("x", s.x);
+      shape.setAttribute("y", s.y);
+      shape.setAttribute("width", s.w);
+      shape.setAttribute("height", s.h);
+      if (s.type === "start" || s.type === "end") {
+        shape.setAttribute("rx", s.h / 2);
+        shape.setAttribute("fill", "var(--accent)");
+        shape.setAttribute("stroke", "transparent");
+      } else {
+        shape.setAttribute("rx", 10);
+        shape.setAttribute("fill", "var(--panel-2)");
+        shape.setAttribute("stroke", "var(--border-strong)");
+      }
+    }
+    shape.setAttribute("stroke-width", "1.5");
+    g.appendChild(shape);
+
+    var lines = wrap(s.text || "", Math.max(4, Math.floor((s.w - 16) / 12)), 2);
+    var startY = cy - (lines.length - 1) * 8 + 4;
+    for (var i = 0; i < lines.length; i++) {
+      var t = document.createElementNS(NS, "text");
+      t.setAttribute("x", cx);
+      t.setAttribute("y", startY + i * 16);
+      t.setAttribute("text-anchor", "middle");
+      t.textContent = lines[i];
+      g.appendChild(t);
+    }
+    return g;
+  }
+
+  function anchorOf(s, tx, ty) {
+    var c = center(s);
+    var dx = tx - c.x, dy = ty - c.y;
+    if (!dx && !dy) return c;
+    var rx = s.w / 2, ry = s.h / 2;
+    var k = Math.min(
+      rx / (Math.abs(dx) || 1e-6),
+      ry / (Math.abs(dy) || 1e-6)
+    ) * 0.94;
+    return { x: c.x + dx * k, y: c.y + dy * k };
+  }
+
+  function edgeGeometry(link) {
+    var a = shapeById(link.from), b = shapeById(link.to);
+    if (!a || !b) return null;
+    var ca = center(a), cb = center(b);
+    var p1 = anchorOf(a, cb.x, cb.y);
+    var p2 = anchorOf(b, ca.x, ca.y);
+    var mx = (p1.x + p2.x) / 2;
+    var d = "M " + p1.x + " " + p1.y + " C " + mx + " " + p1.y + ", " + mx + " " + p2.y + ", " + p2.x + " " + p2.y;
+    var mid = {
+      x: 0.125 * p1.x + 0.375 * mx + 0.375 * mx + 0.125 * p2.x,
+      y: 0.125 * p1.y + 0.375 * p1.y + 0.375 * p2.y + 0.125 * p2.y
+    };
+    return { d: d, mid: mid };
+  }
+
+  function edgeEl(link) {
+    var geo = edgeGeometry(link);
+    if (!geo) return null;
+    var src = shapeById(link.from);
+    var g = document.createElementNS(NS, "g");
+    g.setAttribute("data-id", link.id);
+
+    var hit = document.createElementNS(NS, "path");
+    hit.setAttribute("d", geo.d);
+    hit.setAttribute("class", "edge-hit");
+    g.appendChild(hit);
+
+    var path = document.createElementNS(NS, "path");
+    path.setAttribute("d", geo.d);
+    path.setAttribute("class", "edge-path" + (S.selected && S.selected.kind === "edge" && S.selected.id === link.id ? " sel" : ""));
+    var marker = "arrow";
+    if (link.label === "True") marker = "arrow-t";
+    if (link.label === "False") marker = "arrow-f";
+    path.setAttribute("marker-end", "url(#" + marker + ")");
+    g.appendChild(path);
+
+    if (link.label) {
+      var bg = document.createElementNS(NS, "rect");
+      var w = 26, h = 17;
+      bg.setAttribute("x", geo.mid.x - w / 2);
+      bg.setAttribute("y", geo.mid.y - h / 2);
+      bg.setAttribute("width", w);
+      bg.setAttribute("height", h);
+      bg.setAttribute("rx", 5);
+      bg.setAttribute("fill", "var(--panel)");
+      bg.setAttribute("stroke", link.label === "True" ? "var(--ok)" : "var(--warn)");
+      bg.setAttribute("stroke-width", "1");
+      g.appendChild(bg);
+
+      var t = document.createElementNS(NS, "text");
+      t.setAttribute("x", geo.mid.x);
+      t.setAttribute("y", geo.mid.y + 4);
+      t.setAttribute("text-anchor", "middle");
+      t.setAttribute("font-size", "10.5");
+      t.setAttribute("fill", link.label === "True" ? "var(--ok)" : "var(--warn)");
+      t.setAttribute("font-family", "var(--font)");
+      t.textContent = link.label === "True" ? "是" : "否";
+      g.appendChild(t);
+    }
+
+    hit.addEventListener("pointerdown", function (ev) {
+      if (S.tool !== "select") return;
+      ev.stopPropagation();
+      S.selected = { kind: "edge", id: link.id };
+      render();
+    });
+    return g;
+  }
+
+  function render() {
+    edgesG.textContent = "";
+    nodesG.textContent = "";
+    for (var i = 0; i < S.links.length; i++) {
+      var e = edgeEl(S.links[i]);
+      if (e) edgesG.appendChild(e);
+    }
+    for (var j = 0; j < S.shapes.length; j++) {
+      nodesG.appendChild(nodeEl(S.shapes[j]));
+    }
+    statEl.innerHTML = "<b>" + S.shapes.length + "</b> 个框 · <b>" + S.links.length + "</b> 条箭头";
+    hintEl.classList.toggle("hide", S.shapes.length > 0);
+    stage.setAttribute("class", S.tool === "link" ? "tool-link" : (S.tool === "select" ? "" : "tool-draw"));
+    save();
+    syncHeight();
+  }
+
+  function wrap(text, perLine, maxLines) {
+    text = String(text || "");
+    var out = [];
+    var i = 0;
+    while (i < text.length && out.length < maxLines) {
+      var chunk = text.slice(i, i + perLine);
+      if (out.length === maxLines - 1 && i + perLine < text.length) {
+        chunk = text.slice(i, i + perLine - 1) + "…";
+      }
+      out.push(chunk);
+      i += perLine;
+    }
+    return out.length ? out : [""];
+  }
+
+  // ------------------------------------------------------------ 交互
+
+  var TOOL_LABEL = {
+    select: "选择 · 拖动框",
+    start: "放「开始」框：按住拖一下",
+    end: "放「结束」框：按住拖一下",
+    process: "放「处理」框：按住拖一下",
+    decision: "放「判断」框：按住拖一下",
+    input: "放「输入」框：按住拖一下",
+    output: "放「输出」框：按住拖一下",
+    link: "连线：点起点 → 点终点"
+  };
+
+  function setTool(name) {
+    S.tool = name;
+    S.pending = null;
+    var all = document.querySelectorAll(".tool");
+    for (var i = 0; i < all.length; i++) {
+      all[i].classList.toggle("on", all[i].getAttribute("data-tool") === name);
+    }
+    var badge = document.getElementById("mode");
+    if (badge) badge.textContent = TOOL_LABEL[name] || name;
+    stage.setAttribute("class", name === "link" ? "tool-link" : (name === "select" ? "" : "tool-draw"));
+  }
+
+  // 拖动时每帧只重绘一次：pointermove 的触发频率远高于 60fps，逐次重绘又卡又掉帧
+  var rafId = 0;
+  function scheduleRender() {
+    if (rafId) return;
+    rafId = window.requestAnimationFrame(function () {
+      rafId = 0;
+      render();
+    });
+  }
+
+  /** 只切换选中态，不重建 DOM —— 按下就重建会让浏览器判定"拖拽目标已消失" */
+  function paintSelection() {
+    var nodes = nodesG.querySelectorAll(".node");
+    for (var i = 0; i < nodes.length; i++) {
+      var on = !!(S.selected && S.selected.kind === "node"
+        && nodes[i].getAttribute("data-id") === S.selected.id);
+      nodes[i].classList.toggle("sel", on);
+    }
+    var edges = edgesG.querySelectorAll("g[data-id]");
+    for (var j = 0; j < edges.length; j++) {
+      var path = edges[j].querySelector(".edge-path");
+      if (!path) continue;
+      path.classList.toggle("sel", !!(S.selected && S.selected.kind === "edge"
+        && edges[j].getAttribute("data-id") === S.selected.id));
+    }
+  }
+
+  function hitNode(event) {
+    var el = event.target.closest ? event.target.closest(".node") : null;
+    return el ? el.getAttribute("data-id") : null;
+  }
+
+  function beginMove(nodeId, p) {
+    var s = shapeById(nodeId);
+    if (!s) return;
+    S.selected = { kind: "node", id: nodeId };
+    S.drag = { mode: "move", id: nodeId, dx: p.x - s.x, dy: p.y - s.y, moved: false };
+    snapshot();
+    paintSelection();
+  }
+
+  var lastTap = { id: null, t: 0 };
+  // 双击要等 pointerup 再弹输入框：在 pointerdown 里弹，紧接着的 mouseup
+  // 会把焦点抢回画布，输入框瞬间 blur 自关（实测踩到过）
+  var pendingEdit = null;
+
+  function dropGhost() {
+    var ghost = document.getElementById("ghost");
+    if (ghost) ghost.remove();
+  }
+
+  stage.addEventListener("pointerdown", function (event) {
+    if (event.button !== 0) return;
+    // 捕获指针：拖到画布外面再松手也能收到 pointerup，不会留下"半截拖拽"
+    try { stage.setPointerCapture(event.pointerId); } catch (err) { void err; }
+    var p = toLocal(event);
+    var nodeId = hitNode(event);
+
+    if (S.tool === "link") {
+      if (!nodeId) return;
+      if (!S.pending) {
+        S.pending = nodeId;
+        S.selected = null;
+      } else if (S.pending === nodeId) {
+        S.pending = null;
+      } else {
+        addLink(S.pending, nodeId);
+        S.pending = null;
+      }
+      render();
+      return;
+    }
+
+    // 按在已有的框上 → 不管当前是什么工具，都先当成"拖这个框"。
+    // 之前这里会再叠一个新框，于是"框拖不动"和"点一下就多一个框"同时发生。
+    if (nodeId) {
+      if (S.tool !== "select") setTool("select");
+      // 自己判双击：原生 dblclick 依赖"两次点击命中同一个元素"，
+      // 而我们拖动时会重建 DOM，原生事件经常打空
+      var now = Date.now();
+      var isDouble = lastTap.id === nodeId && (now - lastTap.t) < 420;
+      lastTap = { id: isDouble ? null : nodeId, t: now };
+      if (isDouble) {
+        S.selected = { kind: "node", id: nodeId };
+        paintSelection();
+        pendingEdit = nodeId;
+        return;
+      }
+      beginMove(nodeId, p);
+      return;
+    }
+
+    if (S.tool === "select") {
+      if (!(event.target.closest && event.target.closest(".edge-hit"))) {
+        S.selected = null;
+        paintSelection();
+      }
+      return;
+    }
+
+    // 画图形：按下即开始拖一个框
+    S.selected = null;
+    paintSelection();
+    S.drag = { mode: "create", x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    var ghost = document.createElementNS(NS, "rect");
+    ghost.setAttribute("id", "ghost");
+    ghost.setAttribute("fill", "var(--accent-bg)");
+    ghost.setAttribute("stroke", "var(--accent)");
+    ghost.setAttribute("stroke-dasharray", "4 3");
+    ghost.setAttribute("rx", 8);
+    nodesG.appendChild(ghost);
+  });
+
+  stage.addEventListener("pointermove", function (event) {
+    if (!S.drag) return;
+    var p = toLocal(event);
+    if (S.drag.mode === "move") {
+      var s = shapeById(S.drag.id);
+      if (!s) return;
+      s.x = Math.max(-60, Math.min(W - 30, p.x - S.drag.dx));
+      s.y = Math.max(-30, Math.min(H - 20, p.y - S.drag.dy));
+      S.drag.moved = true;
+      scheduleRender();
+      return;
+    }
+    var ghost = document.getElementById("ghost");
+    if (!ghost) return;
+    S.drag.x1 = p.x;
+    S.drag.y1 = p.y;
+    ghost.setAttribute("x", Math.min(S.drag.x0, p.x));
+    ghost.setAttribute("y", Math.min(S.drag.y0, p.y));
+    ghost.setAttribute("width", Math.abs(p.x - S.drag.x0));
+    ghost.setAttribute("height", Math.abs(p.y - S.drag.y0));
+  });
+
+  stage.addEventListener("pointerup", function (event) {
+    try { stage.releasePointerCapture(event.pointerId); } catch (err) { void err; }
+    if (pendingEdit) {
+      var editId = pendingEdit;
+      pendingEdit = null;
+      var editingShape = shapeById(editId);
+      if (editingShape) openEditor(editingShape);
+      return;
+    }
+    if (!S.drag) return;
+    var drag = S.drag;
+    S.drag = null;
+    dropGhost();
+
+    if (drag.mode === "move") {
+      if (!drag.moved) {
+        // 只是点了一下：不重建 DOM —— 双击的两次按下之间把元素换掉，
+        // 浏览器可能把 dblclick 派给父节点，双击改字就失效了
+        S.history.pop();
+        paintSelection();
+        return;
+      }
+      render();
+      return;
+    }
+
+    var p = toLocal(event);
+    var w = Math.abs(p.x - drag.x0);
+    var h = Math.abs(p.y - drag.y0);
+    var x = Math.min(p.x, drag.x0);
+    var y = Math.min(p.y, drag.y0);
+
+    // 只是点了一下（没真的拖）→ 什么都不放。
+    // 以前单击会掉落一个默认框，用户想选中/拖动时反而越点越多。
+    if (w < 24 && h < 20) {
+      var badge = document.getElementById("mode");
+      if (badge) {
+        badge.textContent = "按住鼠标拖一下，才放框";
+        window.setTimeout(function () { setTool(S.tool); }, 1600);
+      }
+      render();
+      return;
+    }
+
+    var size = DEFAULT_SIZE[S.tool] || DEFAULT_SIZE.process;
+    // 只在一个方向上拖了一点 → 那个轴用默认尺寸，
+    // 免得拖出一条 200×6 的"面条框"（截图里那个细长条就是）
+    if (w < 40) { w = size[0]; x = drag.x0 - w / 2; }
+    if (h < 26) { h = size[1]; y = drag.y0 - h / 2; }
+    if (S.tool === "start" || S.tool === "end") h = Math.min(h, 48);
+    if (S.tool === "decision") h = Math.max(h, 62);
+
+    snapshot();
+    var shape = {
+      id: "s" + (S.seq++),
+      type: S.tool,
+      x: Math.round(x),
+      y: Math.round(y),
+      w: Math.round(w),
+      h: Math.round(h),
+      text: PLACEHOLDER[S.tool] || "处理"
+    };
+    S.shapes.push(shape);
+    S.selected = { kind: "node", id: shape.id };
+    setTool("select");   // 放完立刻回到选择模式：下一个动作就能拖它
+    render();
+    // 不自动弹输入框：每放一个框都弹一次会打断节奏，双击才是改字入口
+  });
+
+  stage.addEventListener("pointercancel", function () {
+    S.drag = null;
+    dropGhost();
+    render();
+  });
+
+  // 兜底：触摸屏/某些设备只发 dblclick 不发两次 pointerdown
+  stage.addEventListener("dblclick", function (event) {
+    if (Date.now() - lastTap.t < 420) return;
+    var nodeId = hitNode(event);
+    if (!nodeId) return;
+    var s = shapeById(nodeId);
+    if (s) openEditor(s);
+  });
+
+  function addLink(from, to) {
+    if (from === to) return;
+    for (var i = 0; i < S.links.length; i++) {
+      if (S.links[i].from === from && S.links[i].to === to) return;
+    }
+    snapshot();
+    // 判断框的前两条出边自动标成 是/否（IR 要求 True/False）
+    var src = shapeById(from);
+    var label = "";
+    if (src && src.type === "decision") {
+      var outs = S.links.filter(function (l) { return l.from === from; });
+      if (outs.length === 0) label = "True";
+      else if (outs.length === 1 && !outs[0].label) label = "False";
+    }
+    S.links.push({ id: "l" + (S.seq++), from: from, to: to, label: label });
+  }
+
+  // ------------------------------------------------------------ 文字编辑
+
+  var editing = null;
+
+  function openEditor(s) {
+    editing = s;
+    var m = stage.getScreenCTM();
+    if (!m) return;
+    var p = new DOMPoint(s.x, s.y).matrixTransform(m);
+    var q = new DOMPoint(s.x + s.w, s.y + s.h).matrixTransform(m);
+    editorEl.value = s.text || "";
+    editorEl.style.display = "block";
+    editorEl.style.left = p.x + "px";
+    editorEl.style.top = p.y + "px";
+    editorEl.style.width = Math.max(90, q.x - p.x) + "px";
+    editorEl.style.height = Math.max(30, Math.min(64, q.y - p.y)) + "px";
+    editorEl.focus();
+    editorEl.select();
+  }
+
+  function commitEditor() {
+    if (!editing) return;
+    var text = editorEl.value.trim();
+    if (text !== editing.text) {
+      snapshot();
+      editing.text = text;
+    }
+    editing = null;
+    editorEl.style.display = "none";
+    render();
+  }
+
+  editorEl.addEventListener("blur", commitEditor);
+  editorEl.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") { event.preventDefault(); commitEditor(); }
+    if (event.key === "Escape") { editing = null; editorEl.style.display = "none"; render(); }
+    event.stopPropagation();
+  });
+
+  // ------------------------------------------------------------ 键盘
+
+  window.addEventListener("keydown", function (event) {
+    if (document.activeElement === editorEl || document.activeElement === titleEl) return;
+    if (event.key === "Escape") {
+      S.pending = null;
+      S.selected = null;
+      render();
+      return;
+    }
+    if ((event.key === "Delete" || event.key === "Backspace") && S.selected) {
+      event.preventDefault();
+      removeSelected();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      undo();
+    }
+  });
+
+  function removeSelected() {
+    if (!S.selected) return;
+    snapshot();
+    if (S.selected.kind === "node") {
+      var id = S.selected.id;
+      S.shapes = S.shapes.filter(function (s) { return s.id !== id; });
+      S.links = S.links.filter(function (l) { return l.from !== id && l.to !== id; });
+    } else {
+      var lid = S.selected.id;
+      S.links = S.links.filter(function (l) { return l.id !== lid; });
+    }
+    S.selected = null;
+    render();
+  }
+
+  // ------------------------------------------------------------ 工具栏
+
+  document.getElementById("tools").addEventListener("click", function (event) {
+    var btn = event.target.closest(".tool");
+    if (!btn) return;
+    setTool(btn.getAttribute("data-tool"));
+    render();
+  });
+
+  document.getElementById("undo").addEventListener("click", undo);
+
+  document.getElementById("clear").addEventListener("click", function () {
+    if (!S.shapes.length && !S.links.length) return;
+    snapshot();
+    S.shapes = [];
+    S.links = [];
+    S.seq = 1;
+    S.selected = null;
+    render();
+  });
+
+  document.getElementById("sample").addEventListener("click", function () {
+    snapshot();
+    S.shapes = [
+      { id: "s1", type: "start", x: 60, y: 240, w: 132, h: 52, text: "开始" },
+      { id: "s2", type: "input", x: 250, y: 236, w: 158, h: 58, text: "输入 r" },
+      { id: "s3", type: "process", x: 460, y: 236, w: 176, h: 58, text: "面积 = 3.14*r*r" },
+      { id: "s4", type: "output", x: 690, y: 236, w: 158, h: 58, text: "输出 面积" },
+      { id: "s5", type: "end", x: 900, y: 240, w: 132, h: 52, text: "结束" }
+    ];
+    S.links = [
+      { id: "l1", from: "s1", to: "s2", label: "" },
+      { id: "l2", from: "s2", to: "s3", label: "" },
+      { id: "l3", from: "s3", to: "s4", label: "" },
+      { id: "l4", from: "s4", to: "s5", label: "" }
+    ];
+    S.seq = 6;
+    if (!titleEl.value) titleEl.value = "圆的面积";
+    S.selected = null;
+    render();
+  });
+
+  document.getElementById("emit").addEventListener("click", function () {
+    if (!S.shapes.length) {
+      hintEl.classList.remove("hide");
+      hintEl.textContent = "画板还是空的：先放几个框，再用「连线」连起来";
+      return;
+    }
+    var payload = {
+      stamp: Date.now(),
+      title: titleEl.value.trim(),
+      shapes: S.shapes.map(function (s) {
+        return { id: s.id, type: s.type, x: s.x, y: s.y, w: s.w, h: s.h, text: s.text || "" };
+      }),
+      links: S.links.map(function (l) {
+        return { id: l.id, from: l.from, to: l.to, label: l.label || "" };
+      })
+    };
+    setValue(payload);
+  });
+
+  titleEl.addEventListener("input", save);
+
+  // ------------------------------------------------------------ 启动
+
+  if (!restore()) {
+    // 第一次进来什么都不放，让 hint 起引导作用
+  }
+  setTool("select");
+  render();
+  post("streamlit:componentReady", { apiVersion: 1 });
+  syncHeight();
+  // 字体/布局稳定后再报一次高度：只报一次偶尔会差几十像素，底栏被裁
+  window.addEventListener("load", syncHeight);
+  setTimeout(syncHeight, 120);
+  setTimeout(syncHeight, 600);
+})();
+</script>
+</body>
+</html>

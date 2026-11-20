@@ -99,8 +99,12 @@ def test_paths_can_be_overridden(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 
 
 def test_api_key_falls_back_to_openai_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """LLM_API_KEY 是首选名，OPENAI_API_KEY 兼容历史写法。"""
-    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    """LLM_API_KEY 是首选名，OPENAI_API_KEY 兼容历史写法。
+
+    注意这里是 `setenv("")` 而不是 `delenv`：本地 `.env` 里有真 key，
+    删掉变量只会让 `load_dotenv` 把它写回来。空串才等于"没配"。
+    """
+    monkeypatch.setenv("LLM_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-from-openai")
     assert reload_settings().llm_api_key == "sk-from-openai"
 

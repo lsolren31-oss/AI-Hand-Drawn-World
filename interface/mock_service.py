@@ -1,0 +1,581 @@
+"""Mock 服务（C 的并行开发底座）。
+
+``MockAppService`` 与 ``services.AppService`` **方法签名完全一致**，页面层只认它，
+D9 联调时把 ``interface/app.py`` 里的一行 import 换掉即可切真实实现。
+
+## 策略：能真则真，不能则演
+
+不是所有方法都造假。判断标准只有一条——**这个调用会不会联网 / 会不会慢**：
+
+| 方法 | 做法 | 理由 |
+|---|---|---|
+| ``validate`` | 委托 ``AppService.validate`` | 纯本地、毫秒级、断网可用。造假反而会掩盖真实的 Exxx |
+| ``execute`` | 委托 ``AppService.execute`` | 同上。真实事件流回放起来才有说服力 |
+| ``generate_tests`` | 委托，未实现时给脚本 | B7 就绪后自动升级为真报告 |
+| ``generate_code`` | 委托，未实现时给骨架 | B5/B6 就绪后自动升级为真代码 |
+| ``create_from_text`` | **纯脚本** | 真实通道要调 LLM：慢、要 key、断网就白屏（验收第 5 条） |
+| ``create_from_image`` | **纯脚本** | 真实通道要跑 CV + VLM：更慢，且要 GPU/网络 |
+| ``save_project`` / ``load_project`` | 委托 ``storage.project_store`` | 存档本来就是 C 自己的活，没必要造假 |
+
+委托失败（``NotImplementedError`` / 任何后端异常）一律降级成脚本数据，
+**绝不把栈抛到页面上** —— 演示时后端一个人没跟上，不能带着全场一起看爆炸。
+
+## 依赖边界
+
+只 import ``services.AppService``（唯一接缝）与 ``engines.types``（纯 dataclass 契约，
+成员 C 说明书 §9 明确要求按这些字段渲染）。**不 import 任何引擎逻辑**。
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from engines.types import ExecutionResult, Issue, StepEvent, TestReport
+from interface.text_plan import plan_from_text
+from ir.flow_ir import (
+    Domain,
+    FlowGraph,
+    Provenance,
+    load_graph,
+    parse_graph,
+)
+from services import AppService
+from storage import project_store as store
+
+__all__ = ["MockAppService", "fixture_names"]
+
+_log = logging.getLogger(__name__)
+
+#: 仓库根目录（从本文件上溯两级），用来定位 tests/fixtures
+_BASE = Path(__file__).resolve().parent.parent
+_FIXTURE_DIR = _BASE / "tests" / "fixtures" / "ir"
+
+class _Recipe(NamedTuple):
+    """一个内置套路：``core`` 里的词一出现基本就定了意图，``hints`` 只做加权。"""
+
+    name: str
+    core: tuple[str, ...]    # 权重 2
+    hints: tuple[str, ...]   # 权重 1
+
+
+#: 关键词 → 样例图。**加权计分，总分 ≥ 2 才算数**（见 ``_match_recipe``）。
+#:
+#: 为什么分两档：早期是 ``any(k in raw ...)``，句子里凑巧出现一个"判断"就整句
+#: 劫持成「判断奇偶数」；改成"命中 ≥2 个词"之后，"判断一个数是不是素数"又只剩
+#: 一个"判断"，照样落空。真正的区别是词的**特异性**：`素数` 一出现就该锁定，
+#: `判断` 只是语气词。所以核心词记 2 分，辅助词记 1 分。
+_TEXT_RECIPES: tuple[_Recipe, ...] = (
+    _Recipe("odd_even", ("偶数", "奇数", "奇偶"), ("判断", "整除")),
+    # 「1 到」「1到」是范围修饰，不是意图本身：「求 1 到 n 的阶乘」里也有它。
+    # 早期把它当核心词，导致这句话和 sum_to_n 打平、靠表格顺序误判成累加。
+    _Recipe("sum_to_n", ("累加", "求和", "加到", "的和", "之和"), ("循环", "while", "for", "1 到", "1到")),
+    _Recipe("prime", ("素数", "质数"), ("判断", "整除", "prime")),
+    _Recipe("factorial", ("阶乘", "factorial"), ("连乘", "递归", "n!")),
+    _Recipe("diamond_parallel", ("审批", "并行"), ("工作流", "工具", "调用接口")),
+)
+
+#: 加权总分达到多少才承认用户想说的是这个套路
+_RECIPE_MIN_SCORE = 2
+
+#: 流程图能用的套路（工作流样例不给流程图用）
+_FLOWCHART_RECIPES = frozenset({"odd_even", "sum_to_n", "prime", "factorial"})
+
+
+def fixture_names() -> list[str]:
+    """可用的样例图名（供侧边栏"载入样例"下拉）。"""
+    return [recipe.name for recipe in _TEXT_RECIPES]
+
+
+def _score(raw: str, recipe: _Recipe) -> int:
+    text = raw.lower()
+    return sum(2 for word in recipe.core if word.lower() in text) + sum(
+        1 for word in recipe.hints if word.lower() in text
+    )
+
+
+def _core_hits(raw: str, recipe: _Recipe) -> int:
+    """命中了几个核心词（只数个数，不看权重）。同分时用它决胜。"""
+    text = raw.lower()
+    return sum(1 for word in recipe.core if word.lower() in text)
+
+
+def _match_recipe(raw: str, allowed: set[str] | frozenset[str] | None = None) -> str | None:
+    """按加权得分挑套路，够分才返回图名。
+
+    同分时的顺序：**核心词命中多的赢** → 再平就按 ``_TEXT_RECIPES`` 的先后。
+    只比总分是不够的：「求 1 到 n 的阶乘」的"1 到"和"阶乘"各值 2 分，
+    谁在前面谁赢，结果得看表格排版——这种隐式规则以后加一条词就会翻车。
+    """
+    best: tuple[int, int] | None = None
+    best_name: str | None = None
+    for recipe in _TEXT_RECIPES:
+        if allowed is not None and recipe.name not in allowed:
+            continue
+        score = _score(raw, recipe)
+        if best is not None and (score, _core_hits(raw, recipe)) <= best:
+            continue
+        best, best_name = (score, _core_hits(raw, recipe)), recipe.name
+    return best_name if best is not None and best[0] >= _RECIPE_MIN_SCORE else None
+
+
+def _load_fixture(name: str) -> FlowGraph:
+    """读样例图。找不到就抛，让调用方决定降级——静默返回空图会让人以为识别没结果。"""
+    return load_graph(_FIXTURE_DIR / f"{name}.flow.json")
+
+
+class MockAppService:
+    """``AppService`` 的签名镜像 + 降级脚本。"""
+
+    #: 页面层用它显示"当前是演示数据"角标
+    is_mock = True
+
+    def __init__(self, *, backend: AppService | None = None) -> None:
+        # 允许注入真实后端（测试里方便），默认自己造一个
+        self._backend = backend or AppService()
+
+    # ------------------------------------------------------------ 输入 → IR
+
+    def create_from_text(self, text: str, domain: Domain) -> FlowGraph:
+        """真实通道优先，读不懂再退回本地规则。
+
+        顺序是刻意的：``AppService.create_from_text`` 已接上 LLM（``inputs/text_adapter``），
+        配了 key 就是"用户说什么就画什么"；没 key 时它自己会回落缓存/模板，
+        模板也没命中才抛 ``TextAdapterError``，这时才轮到下面这套关键词 + 公式脚本。
+
+        所以同一份界面代码，**填不填 key 都能跑**，只是"任意描述"的覆盖率不同。
+        """
+        raw = (text or "").strip()
+        try:
+            return self._backend.create_from_text(raw, domain)
+        except NotImplementedError:
+            pass
+        except Exception as exc:  # noqa: BLE001 - 模型抽风不能把页面打挂
+            _log.warning("真实文字通道失败，降级为本地规则：%s", exc)
+
+        lowered = raw.lower()
+
+        if domain == Domain.WORKFLOW:
+            if _match_recipe(raw, {"diamond_parallel"}):
+                return self._with_provenance(_load_fixture("diamond_parallel"), "text", 0.82)
+            return self._with_provenance(self._minimal_workflow(raw), "text", 0.74)
+
+        recipe = _match_recipe(raw, _FLOWCHART_RECIPES)
+        if recipe is not None:
+            return self._with_provenance(_load_fixture(recipe), "text", 0.9)
+
+        planned = plan_from_text(raw, domain=domain)
+        if planned is not None:
+            return planned
+
+        if "workflow" in lowered:
+            return self._with_provenance(self._minimal_workflow(raw), "text", 0.7)
+        # 什么都没读出来：给模板，但**明确标成待校正**，别让人当成识别结果
+        return self._with_provenance(
+            self._minimal_flowchart(raw), "text", 0.55, needs_review=True
+        )
+
+    def create_from_image(self, image_bytes: bytes, domain: Domain) -> FlowGraph:
+        """先让真实链路试一次（CV → 可选 VLM），失败才给演示脚本。
+
+        手绘链路的真实形态是"能认出大概、细节要人补"，所以真实结果本身就带
+        ``needs_review``；这里的脚本只是最后一道"绝不能白屏"的保险。
+        """
+        if not image_bytes:
+            raise ValueError("没有收到图片数据，请重新上传")
+        try:
+            return self._backend.create_from_image(image_bytes, domain)
+        except NotImplementedError:
+            pass
+        except Exception as exc:  # noqa: BLE001 - 识别失败要给用户看得懂的结果
+            _log.warning("真实手绘通道失败，降级为演示脚本：%s", exc)
+
+        if domain == Domain.WORKFLOW:
+            base = _load_fixture("diamond_parallel")
+            return self._with_provenance(base, "sketch", 0.45, needs_review=True)
+        return parse_graph(_sketch_payload())
+
+    # ------------------------------------------------------------ 校验 / 执行
+
+    def validate(self, graph: FlowGraph) -> list[Issue]:
+        """优先用真实诊断；后端没就绪时用启发式规则兜底。**永不抛异常。**"""
+        try:
+            return self._backend.validate(graph)
+        except NotImplementedError:
+            return _heuristic_issues(graph)
+        except Exception as exc:  # noqa: BLE001 - 界面不能因为诊断挂掉
+            _log.warning("真实 validate 失败，降级为启发式：%s", exc)
+            return _heuristic_issues(graph)
+
+    def execute(
+        self,
+        graph: FlowGraph,
+        inputs: dict | None = None,
+        *,
+        subflows: dict[str, FlowGraph] | None = None,
+    ) -> ExecutionResult:
+        """优先真实执行；失败时返回一段"演示事件流"，让页面不至于空着。"""
+        try:
+            return self._backend.execute(graph, inputs or {}, subflows=subflows)
+        except NotImplementedError:
+            return _scripted_execution(graph, inputs or {})
+        except Exception as exc:  # noqa: BLE001 - 后端跑挂了要给用户看得懂的结果
+            _log.warning("真实 execute 失败，降级为演示事件流：%s", exc)
+            result = _scripted_execution(graph, inputs or {})
+            result.success = False
+            result.error = f"执行失败：{exc}"
+            return result
+
+    # ------------------------------------------------------------ 生成
+
+    def generate_code(self, graph: FlowGraph) -> str:
+        """优先真实生成；未就绪时给带注释的骨架（顶部标明来源，不冒充成品）。"""
+        try:
+            return self._backend.generate_code(graph)
+        except Exception as exc:  # noqa: BLE001
+            _log.info("真实 generate_code 未就绪（%s），返回骨架", exc)
+            return _skeleton_code(graph)
+
+    def generate_tests(self, graph: FlowGraph) -> TestReport:
+        """优先真实测试生成；未就绪时给脚本报告。"""
+        try:
+            return self._backend.generate_tests(graph)
+        except Exception as exc:  # noqa: BLE001
+            _log.info("真实 generate_tests 未就绪（%s），返回脚本报告", exc)
+            return _scripted_report(graph)
+
+    # ------------------------------------------------------------ 存储
+
+    def save_project(self, graph: FlowGraph, name: str) -> str:
+        return store.save(graph, name)
+
+    def load_project(self, project_id: str) -> FlowGraph:
+        return store.load(project_id)
+
+    # ------------------------------------------------------------ 内部工具
+
+    @staticmethod
+    def _with_provenance(
+        graph: FlowGraph,
+        source: str,
+        confidence: float,
+        *,
+        needs_review: bool = False,
+    ) -> FlowGraph:
+        """复制一份并改写 provenance（不改原图，样例图对象是共享的）。"""
+        return graph.model_copy(
+            update={
+                "provenance": Provenance(
+                    source=source,  # type: ignore[arg-type]
+                    confidence=confidence,
+                    needs_review=needs_review,
+                )
+            }
+        )
+
+    @staticmethod
+    def _minimal_flowchart(text: str) -> FlowGraph:
+        """按一句自然语言拼一张能跑通的最小流程图（输入 → 处理 → 输出）。"""
+        title = (text or "未命名流程").strip().splitlines()[0][:24]
+        return parse_graph(
+            {
+                "schema_version": "1.0",
+                "domain": "flowchart",
+                "name": title or "未命名流程",
+                "nodes": [
+                    {"id": "start", "kind": "START", "label": "开始", "position": {"x": 0, "y": 120}},
+                    {
+                        "id": "in_x",
+                        "kind": "INPUT",
+                        "label": "输入 x",
+                        "params": {"var": "x"},
+                        "position": {"x": 180, "y": 120},
+                    },
+                    {
+                        "id": "calc",
+                        "kind": "PROCESS",
+                        "label": "y = x * 2",
+                        "params": {"assign": "y = x * 2"},
+                        "position": {"x": 380, "y": 120},
+                    },
+                    {
+                        "id": "out_y",
+                        "kind": "OUTPUT",
+                        "label": "输出 y",
+                        "params": {"expr": "y"},
+                        "position": {"x": 580, "y": 120},
+                    },
+                    {"id": "end", "kind": "END", "label": "结束", "position": {"x": 760, "y": 120}},
+                ],
+                "edges": [
+                    {"from": "start", "to": "in_x"},
+                    {"from": "in_x", "to": "calc"},
+                    {"from": "calc", "to": "out_y"},
+                    {"from": "out_y", "to": "end"},
+                ],
+                "variables": {"x": {"type": "int", "default": 3}},
+                "provenance": {"source": "text", "confidence": 0.55, "needs_review": True},
+            }
+        )
+
+    @staticmethod
+    def _minimal_workflow(text: str) -> FlowGraph:
+        """工作流版最小图：开始 → 调用工具 → 输出 → 结束。"""
+        title = (text or "未命名工作流").strip().splitlines()[0][:24]
+        return parse_graph(
+            {
+                "schema_version": "1.0",
+                "domain": "workflow",
+                "name": title or "未命名工作流",
+                "nodes": [
+                    {"id": "start", "kind": "START", "label": "开始", "position": {"x": 0, "y": 120}},
+                    {
+                        "id": "call",
+                        "kind": "TOOL_CALL",
+                        "label": "调用接口",
+                        "params": {"tool": "echo", "value": {"ok": True}},
+                        "position": {"x": 220, "y": 120},
+                    },
+                    {
+                        "id": "report",
+                        "kind": "OUTPUT",
+                        "label": "输出结果",
+                        "params": {"expr": "'完成'", "var": "conclusion"},
+                        "position": {"x": 460, "y": 120},
+                    },
+                    {"id": "end", "kind": "END", "label": "结束", "position": {"x": 680, "y": 120}},
+                ],
+                "edges": [
+                    {"from": "start", "to": "call"},
+                    {"from": "call", "to": "report"},
+                    {"from": "report", "to": "end"},
+                ],
+                "variables": {},
+                "provenance": {"source": "text", "confidence": 0.74, "needs_review": False},
+            }
+        )
+
+
+# ---------------------------------------------------------------- 剧本数据
+
+
+def _sketch_payload() -> dict[str, Any]:
+    """"手绘识别"结果：置信度低 + 两条推断边，专门用来演示校正流程。"""
+    return {
+        "schema_version": "1.0",
+        "domain": "flowchart",
+        "name": "手绘识图 · 待校正",
+        "nodes": [
+            {"id": "start", "kind": "START", "label": "开始", "position": {"x": 0, "y": 150}},
+            {
+                "id": "in_n",
+                "kind": "INPUT",
+                "label": "输入订单金额",
+                "params": {"var": "amount"},
+                "position": {"x": 170, "y": 150},
+            },
+            {
+                "id": "cond",
+                "kind": "CONDITION",
+                "label": "金额 > 200 ?",
+                "params": {"expr": "amount > 200"},
+                "position": {"x": 370, "y": 150},
+            },
+            {
+                "id": "discount",
+                "kind": "PROCESS",
+                "label": "打 8 折",
+                "params": {"assign": "amount = amount * 0.8"},
+                "position": {"x": 590, "y": 60},
+            },
+            {
+                "id": "out",
+                "kind": "OUTPUT",
+                "label": "输出实付",
+                "params": {"expr": "amount"},
+                "position": {"x": 590, "y": 250},
+            },
+            {"id": "end", "kind": "END", "label": "结束", "position": {"x": 810, "y": 150}},
+        ],
+        "edges": [
+            {"from": "start", "to": "in_n"},
+            {"from": "in_n", "to": "cond", "inferred": True},
+            {"from": "cond", "to": "discount", "label": "True", "type": "conditional"},
+            {"from": "cond", "to": "out", "label": "False", "type": "conditional"},
+            {"from": "discount", "to": "out", "inferred": True},
+            {"from": "out", "to": "end"},
+        ],
+        "variables": {"amount": {"type": "float", "default": 0.0}},
+        "provenance": {"source": "sketch", "confidence": 0.42, "needs_review": True},
+    }
+
+
+def _heuristic_issues(graph: FlowGraph) -> list[Issue]:
+    """真实诊断未就绪时的兜底规则：只看得到"肉眼可见"的几类问题。
+
+    刻意不假装比真实实现聪明 —— 这里只覆盖孤立节点、不可达、终点缺失三种。
+    """
+    issues: list[Issue] = []
+    known = {n.id for n in graph.nodes}
+    has_in = {e.to for e in graph.edges}
+    has_out = {e.from_ for e in graph.edges}
+
+    for node in graph.nodes:
+        if node.kind.value in {"START", "END"}:
+            continue
+        if node.id not in has_in and node.id not in has_out:
+            issues.append(
+                Issue(
+                    node_id=node.id,
+                    severity="error",
+                    code="E001",
+                    message=f"节点 {node.id} 没有任何连线，执行时会成为孤岛",
+                    suggestion="从上游节点连一条边进来，或者删掉这个节点",
+                )
+            )
+
+    start = graph.start_node
+    if start is not None:
+        reachable = {start.id}
+        queue = [start.id]
+        while queue:
+            current = queue.pop(0)
+            for edge in graph.out_edges(current):
+                if edge.to in known and edge.to not in reachable:
+                    reachable.add(edge.to)
+                    queue.append(edge.to)
+        for node in graph.nodes:
+            if node.id not in reachable and node.id not in {i.node_id for i in issues}:
+                issues.append(
+                    Issue(
+                        node_id=node.id,
+                        severity="warning",
+                        code="E002",
+                        message=f"节点 {node.id} 从 START 走不到",
+                        suggestion="检查入口分支是否漏连了这条路径",
+                    )
+                )
+
+    if not graph.end_nodes:
+        issues.append(
+            Issue(
+                node_id=None,
+                severity="error",
+                code="E004",
+                message="图里没有 END 节点",
+                suggestion="补一个 END 节点作为流程出口",
+            )
+        )
+    return issues
+
+
+def _scripted_execution(graph: FlowGraph, inputs: dict[str, Any]) -> ExecutionResult:
+    """降级用的事件流：按节点声明顺序线性走一遍，变量只做快照不做计算。
+
+    顶部 ``message`` 会明确写"演示数据"，不让人误以为是真执行结果。
+    """
+    variables: dict[str, Any] = {name: spec.get("default") for name, spec in graph.variables.items()}
+    variables.update(inputs)
+
+    events: list[StepEvent] = []
+    ordered = list(graph.nodes)
+    for idx, node in enumerate(ordered):
+        nxt = graph.out_edges(node.id)
+        variables.setdefault(node.id, "-")
+        events.append(
+            StepEvent(
+                step=idx + 1,
+                node_id=node.id,
+                kind=node.kind.value,
+                action="执行",
+                variables=dict(variables),
+                result=None,
+                next_node=nxt[0].to if nxt else None,
+                status="success",
+                message=f"（演示数据）经过节点「{node.label or node.id}」",
+            )
+        )
+
+    return ExecutionResult(
+        success=True,
+        outputs={},
+        final_variables=variables,
+        events=events,
+        error=None,
+        steps=len(events),
+    )
+
+
+def _scripted_report(graph: FlowGraph) -> TestReport:
+    """降级用的测试报告：3 条用例，其中 1 条故意失败，好让"失败标红"能被看到。"""
+    details = [
+        {
+            "case": f"正常路径 · {graph.name}",
+            "inputs": "默认输入",
+            "expected": "success",
+            "actual": "success",
+            "ok": True,
+            "purpose": "主干流程可以跑通",
+        },
+        {
+            "case": "边界值 · 最小值",
+            "inputs": "边界下限",
+            "expected": "success",
+            "actual": "success",
+            "ok": True,
+            "purpose": "边界不崩",
+        },
+        {
+            "case": "异常输入 · 类型不符",
+            "inputs": "'abc'",
+            "expected": "抛出可读错误",
+            "actual": "TypeError",
+            "ok": False,
+            "purpose": "错误信息对用户可读",
+        },
+    ]
+    passed = sum(1 for row in details if row["ok"])
+    return TestReport(
+        total=len(details),
+        passed=passed,
+        failed=len(details) - passed,
+        details=details,
+    )
+
+
+def _skeleton_code(graph: FlowGraph) -> str:
+    """未就绪时的代码骨架：按节点顺序输出带真实 params 的注释 + 占位语句。"""
+    lines = [
+        f'"""由 Sketch2World 导出的骨架代码（{graph.name}）。',
+        "",
+        "注意：后端代码生成器尚未就绪，这里是按图结构逐节点生成的骨架，",
+        "每个节点保留了原始 params，方便手工补全。",
+        '"""',
+        "",
+        "from __future__ import annotations",
+        "",
+        "",
+        "def main(inputs: dict) -> dict:",
+        "    env: dict = dict(inputs)",
+    ]
+    for node in graph.nodes:
+        params = ", ".join(f"{k}={v!r}" for k, v in node.params.items())
+        lines.append(f"    # [{node.kind.value}] {node.label or node.id}" + (f" | {params}" if params else ""))
+        if node.kind.value == "INPUT" and node.params.get("var"):
+            var = node.params["var"]
+            lines.append(f"    {var} = env.get({var!r})")
+        elif node.kind.value == "PROCESS" and node.params.get("assign"):
+            lines.append(f"    {node.params['assign']}")
+        elif node.kind.value == "CONDITION" and node.params.get("expr"):
+            lines.append(f"    _ = bool({node.params['expr']})  # TODO: 按结果分派两条分支")
+        elif node.kind.value == "OUTPUT" and node.params.get("expr"):
+            lines.append(f"    print({node.params['expr']})")
+        else:
+            lines.append("    pass")
+        lines.append("")
+    lines.append("    return env")
+    lines.append("")
+    lines.append('if __name__ == "__main__":')
+    lines.append("    main({})")
+    return "\n".join(lines) + "\n"

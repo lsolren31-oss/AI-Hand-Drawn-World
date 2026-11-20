@@ -17,6 +17,12 @@ SHAPE_KINDS = ("rectangle", "diamond", "rounded_rect", "parallelogram", "arrow")
 
 _MIN_AREA = 200  # 像素面积下限：过滤噪点与文字笔画
 
+#: 「填充块」通道（电子绘制图）的判据，实测于一张 8 节点电子流程图。
+_FILL_BG_TOLERANCE = 8   # 与背景灰度中位数相差多少算前景
+_FILL_MIN_AREA = 600     # 填充块最小面积
+_FILL_MIN_SIDE = 22      # 填充块最小边长
+_FILL_MIN_RATIO = 0.45   # 填充率下限：菱形约 0.5，细长工具条明显更低
+
 
 @dataclass
 class DetectedShape:
@@ -185,6 +191,62 @@ def _reading_order(shapes: list[DetectedShape]) -> list[DetectedShape]:
     return result
 
 
+def detect_filled_shapes(image: Any) -> tuple[list[DetectedShape], Any] | None:
+    """按「填充色块」定位节点——电子绘制图（画图工具/白板导出）专用通道。
+
+    这类图与手绘的本质差别：节点有**彩色填充**，连线是**细线**。于是可以先按
+    "与背景色的偏差"取前景，再用形态学开运算把细线抹掉，剩下的连通块就是节点。
+    实测一张 8 节点电子流程图：本通道 8/8 命中，且填充率天然区分形状
+    （矩形 0.92~0.96、菱形 0.53~0.57、椭圆末梢 0.86）。
+
+    返回 (shapes, 前景二值图)；图里没有明显填充块时返回 None（交给手绘通道）。
+    """
+    cv2, np = _cv2(), _np()
+    if image is None or getattr(image, "ndim", 0) not in (2, 3):
+        return None
+    gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    background = float(np.median(gray))
+    mask = (np.abs(gray.astype(np.int16) - background) > _FILL_BG_TOLERANCE).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8), iterations=1)
+    # 开运算（圆盘核）抹掉细连线与文字笔画，只留填充块
+    blocks = cv2.morphologyEx(
+        mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    )
+
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(blocks, connectivity=8)
+    height, width = gray.shape
+    shapes: list[DetectedShape] = []
+    for index in range(1, count):
+        x, y, w, h, area = (int(v) for v in stats[index][:5])
+        if area < _FILL_MIN_AREA or min(w, h) < _FILL_MIN_SIDE:
+            continue
+        # UI 边框/工具条往往贴着图像边缘，节点不会
+        if x <= 2 or y <= 2 or x + w >= width - 2 or y + h >= height - 2:
+            continue
+        if area / (w * h) < _FILL_MIN_RATIO:  # 工具栏、文字行等细长块填充率低
+            continue
+        block = ((labels == index).astype(np.uint8) * 255)[y : y + h, x : x + w]
+        contours, _ = cv2.findContours(block, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            continue
+        contour = max(contours, key=cv2.contourArea)
+        contour[:, :, 0] += x
+        contour[:, :, 1] += y
+        kind, confidence = _classify(contour, gray.shape)
+        shapes.append(
+            DetectedShape(
+                kind=kind,
+                bbox=(x, y, w, h),
+                center=(x + w / 2.0, y + h / 2.0),
+                confidence=min(0.9, confidence),
+                contour=contour,
+            )
+        )
+    if len(shapes) < 3:  # 少于 3 个块说明这张图不是"填充块式"电子图
+        return None
+    return _reading_order(shapes), mask
+
+
 def detect_shapes(binary: Any) -> list[DetectedShape]:
     """在二值图上检测五类形状，按阅读顺序（先上后下、先左后右）返回。
 
@@ -247,4 +309,9 @@ def detect_shapes(binary: Any) -> list[DetectedShape]:
     return _reading_order(shapes)
 
 
-__all__ = ["SHAPE_KINDS", "DetectedShape", "detect_shapes"]
+def reading_order(shapes: list[DetectedShape]) -> list[DetectedShape]:
+    """按阅读顺序（先上后下、先左后右）排列形状，供跨通道合并后重排使用。"""
+    return _reading_order(shapes)
+
+
+__all__ = ["SHAPE_KINDS", "DetectedShape", "detect_shapes", "detect_filled_shapes", "reading_order"]

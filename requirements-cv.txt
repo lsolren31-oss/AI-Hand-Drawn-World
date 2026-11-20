@@ -1,12 +1,20 @@
 # 手绘识别链路依赖（成员 B 使用）
 # ---------------------------------------------------------------
-# 团队已统一 Python 3.12（见 .python-version），PaddleOCR 有 3.12 官方 wheel，
-# 因此可以直接装进主 venv：
-#   pip install -r requirements-cv.txt
-# 注意 numpy 必须 <2，paddle 暂不支持 numpy 2.x。
+# 跑形状/连线/预处理只需 numpy + opencv（不装 paddle 也能跑，OCR 用例会自动 skip）：
+#   pip install "numpy<2" "opencv-python-headless>=4.9,<5"
+#
+# 要跑 OCR 真模型才需要 paddle。注意两条硬约束：
+#   1) paddle 只支持 numpy<2，而主 venv 常见是 numpy 2.x —— 别装进主 venv；
+#   2) 装 paddle 时 pip 可能顺手升级 numpy/opencv，把已装好的 cv2 搞坏
+#      （表现为 IndexError: too many indices 或 DLL 加载失败）。
+# 推荐单独建环境，与手绘环境隔离：
+#   py -3.12 -m venv .venv-ocr && .venv-ocr\Scripts\python.exe -m pip install -r requirements-cv.txt
 # ---------------------------------------------------------------
 
 numpy>=1.24,<2            # paddle 要求 numpy<2
-opencv-python>=4.9,<5     # 预处理 / 透视矫正（B8）
+# 用 headless：本项目只做文件级图像处理，没有 cv2.imshow / waitKey 之类 GUI 调用，
+# 也避免在 CI/无桌面环境缺少 GUI 依赖。opencv-python 与 opencv-python-headless
+# 提供同一个 cv2 模块，**只能装一个**——两个都装会出现版本错乱与 DLL 冲突。
+opencv-python-headless>=4.9,<5   # 预处理 / 透视矫正（B8）
 paddlepaddle>=2.6,<3      # 推理引擎
 paddleocr>=2.8,<3         # 文字识别（B10）

@@ -1,0 +1,24 @@
+# Streamlit 原生主题（C 负责）
+#
+# 为什么要这个文件：界面是深色玻璃拟态，但 Streamlit 的原生控件（单选、开关、
+# 复选框、数据表格、下拉弹层）取的是这里的配置，不归 CSS 管。不配的话
+# 主色是默认的红色 #FF4B4B —— 侧边栏那个开关会变成一颗红药丸，和整体紫色对不上。
+#
+# 注意：Streamlit **不支持运行期切主题**（改这里要重启服务），
+# 所以界面只暴露深色一套；theme.py 里保留的浅色色板仅为后续换皮留的接口。
+
+[theme]
+base = "dark"
+primaryColor = "#8B5CF6"              # 与 theme.py 的 --accent 保持一致
+backgroundColor = "#06070E"
+secondaryBackgroundColor = "#0E1220"
+textColor = "#E9EEFA"
+font = "sans serif"
+
+[server]
+headless = true
+# 大图上传（手绘照片常见 5~10MB），默认 200MB 够用，这里显式写出来免得后人踩坑
+maxUploadSize = 200
+
+[browser]
+gatherUsageStats = false

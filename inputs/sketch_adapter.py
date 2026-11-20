@@ -18,13 +18,24 @@ import re
 from itertools import combinations
 from typing import Any
 
-from inputs.edge_detector import detect_edges
-from inputs.image_processor import preprocess
-from inputs.shape_detector import DetectedShape, detect_shapes
+from inputs.edge_detector import _LABEL_MAP, detect_edges
+from inputs.image_processor import _cv2, preprocess
+from inputs.shape_detector import (
+    DetectedShape,
+    detect_filled_shapes,
+    detect_shapes,
+    reading_order,
+)
+from inputs.text_blocks import merge_with_shapes, to_shapes
 from inputs.text_recognizer import OCRError, TextRecognizer
 from ir import Domain, FlowGraph, Provenance, diagnose_payload, parse_graph
 
 logger = logging.getLogger("inputs.sketch_adapter")
+
+#: 几何通道认出的节点少于这个数时，才启用 OCR 文字块补位通道。
+#: 典型手绘流程图 ≥6 个节点；少于 6 个说明框线识别已经不可靠，
+#: 而 OCR 大概率还能认出字（实测样本：几何 1 个 vs 文字 9 个）。
+_MIN_GEOMETRY_NODES = 6
 
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGN_RE = re.compile(r"^\s*[A-Za-z_一-鿿][\w一-鿿]*\s*=[^=]")
@@ -117,6 +128,13 @@ def _build_node(
             params = {"assign": f"{placeholder} = 0"}
             variables.setdefault(placeholder, {"type": "int", "default": 0})
 
+    # 兜底：任何 PROCESS 节点都必须带 assign|expr|code，否则结构校验 S008 直接报错。
+    # 圆角矩形的「中间」角色会落到这里（它既不是 START/END，也没有专属参数）。
+    if kind == "PROCESS" and not params:
+        placeholder = f"step{index}"
+        params = {"assign": f"{placeholder} = 0"}
+        variables.setdefault(placeholder, {"type": "int", "default": 0})
+
     return {
         "id": nid,
         "kind": kind,
@@ -126,10 +144,15 @@ def _build_node(
     }
 
 
-def _repair_structure(payload: dict[str, Any]) -> None:
-    """结构补齐：保证 START/END、无悬空节点、分支恰好两条 True/False 出边。"""
+def _repair_structure(payload: dict[str, Any]) -> int:
+    """结构补齐：保证 START/END、无悬空节点、分支恰好两条 True/False 出边。
+
+    Returns:
+        补出来的边数（调用方据此判断"拓扑到底是读出来的还是编出来的"）。
+    """
     nodes: list[dict] = payload["nodes"]
     edges: list[dict] = payload["edges"]
+    added_count = 0
     ids = [n["id"] for n in nodes]
     kinds = {n["id"]: n["kind"] for n in nodes}
 
@@ -157,12 +180,14 @@ def _repair_structure(payload: dict[str, Any]) -> None:
         return [e for e in edges if e["to"] == nid]
 
     def add(frm: str, to: str, **kw: Any) -> None:
-        """追加一条去重、无自环的边。"""
+        """追加一条去重、无自环的边（补齐而来，标记 inferred）。"""
+        nonlocal added_count
         if frm == to:
             return
         if any(e["from"] == frm and e["to"] == to for e in edges):
             return
-        edges.append({"from": frm, "to": to, **kw})
+        edges.append({"from": frm, "to": to, "inferred": True, **kw})
+        added_count += 1
 
     # 非分支节点不得有 conditional 出边
     for edge in edges:
@@ -196,8 +221,9 @@ def _repair_structure(payload: dict[str, Any]) -> None:
             target = fallback if len(branch_outs) == 0 else end_id
             if target == nid or any(e["to"] == target for e in branch_outs):
                 target = end_id
-            edge = {"from": nid, "to": target}
+            edge = {"from": nid, "to": target, "inferred": True}
             edges.append(edge)
+            added_count += 1
             branch_outs.append(edge)
         for edge, label in zip(branch_outs, ("True", "False"), strict=True):
             edge["label"] = label
@@ -208,6 +234,7 @@ def _repair_structure(payload: dict[str, Any]) -> None:
     payload["edges"] = [
         e for e in edges if e["from"] in id_set and e["to"] in id_set and e["from"] != e["to"]
     ]
+    return added_count
 
 
 def _topology_violations(payload: dict[str, Any]) -> int:
@@ -296,22 +323,114 @@ def _repair_orientation(payload: dict[str, Any]) -> None:
         logger.warning("连线方向已按拓扑自洽性纠正：%s → %s", flipped["from"], flipped["to"])
 
 
-def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
-    """整幅手绘图 → FlowGraph（needs_review=True，走人工校正页）。"""
-    processed = preprocess(image_bytes)
-    shapes = detect_shapes(processed.binary)
+def _detect_nodes(
+    processed: Any, recognizer: TextRecognizer | None = None
+) -> tuple[Any, list[DetectedShape], bool]:
+    """选一条能认出最多节点的识别通道，返回 (binary, shapes, 是否用了 OCR 补位)。
+
+    两条几何通道对应两类输入，各有所长：
+    - **填充块通道**（`detect_filled_shapes`）：画图工具/白板导出的电子图 —— 节点有
+      彩色填充、连线是细线，按填充块分割比按墨迹阈值稳得多（实测 8 节点全中）；
+    - **内孔通道**（`detect_shapes`）：手绘与扫描件 —— 白纸黑线，靠闭合内孔定位。
+
+    填充块通道认出的节点不足 3 个时，说明这张图不是"填充块式"的，退回内孔通道。
+    几何通道整体认出的节点太少时，再叠加 **OCR 文字块补位**（见 `_augment_with_text`）。
+    """
+    filled = detect_filled_shapes(processed.corrected)
+    if filled is not None:
+        filled_shapes, fill_mask = filled
+        if sum(1 for shape in filled_shapes if shape.kind != "arrow") >= 3:
+            logger.info("识别通道：填充块（节点 %d 个）", len(filled_shapes))
+            return _augment_with_text(fill_mask, filled_shapes, processed, recognizer)
+    binary, shapes = _select_binary(processed)
+    return _augment_with_text(binary, shapes, processed, recognizer)
+
+
+def _augment_with_text(
+    binary: Any,
+    shapes: list[DetectedShape],
+    processed: Any,
+    recognizer: TextRecognizer | None,
+) -> tuple[Any, list[DetectedShape], bool]:
+    """几何通道节点太少时，用 OCR 文字块补节点。
+
+    只在"框线认不出、字还认得出"时生效。补出来的节点**没有轮廓证据**，
+    置信度压到 0.3，并且与已有形状按重叠度去重（有真实轮廓的优先）。
+    标注 `used_text=True` 让调用方对拓扑更保守——补出来的节点如果连不出
+    足够的边，说明整张图的线也没认出来，此时必须报错而不是补成一张假图。
+    """
+    geometry_nodes = sum(1 for shape in shapes if shape.kind != "arrow")
+    if recognizer is None or geometry_nodes >= _MIN_GEOMETRY_NODES:
+        return binary, shapes, False
+    try:
+        regions = recognizer.recognize_regions(processed.corrected)
+    except OCRError as exc:
+        logger.warning("OCR 文字块通道不可用，节点数保持 %d：%s", geometry_nodes, exc)
+        return binary, shapes, False
+
+    text_shapes, _labels = to_shapes(regions, processed.corrected.shape)
+    merged, added = merge_with_shapes(shapes, text_shapes)
+    if not added:
+        return binary, shapes, False
+    logger.warning(
+        "几何通道只认出 %d 个节点，OCR 文字块补入 %d 个（无轮廓证据，置信度 0.3）",
+        geometry_nodes,
+        added,
+    )
+    return binary, reading_order(merged), True
+
+
+def _select_binary(processed: Any) -> tuple[Any, list[DetectedShape]]:
+    """挑一个能认出更多节点的二值图，返回 (binary, shapes)。
+
+    两种二值化各有适配的输入类型，靠"数出多少节点"来选，不给输入分类打标签：
+    - 自适应阈值：适合光照不均的**拍照**（纸张、阴影）。代价是对"彩色填充 +
+      细边框"的**电子绘制图**会把填充也算成墨迹，整个框被填实、内孔消失；
+    - Canny 边缘：只认灰度突变，对填充色不敏感，正好救回上面那类图。
+
+    这是真实样本实测出来的：同一张电子流程图，自适应阈值认出 0 个节点，
+    Canny 认出 6 个。
+    """
+    candidates = [processed.binary]
+    try:
+        cv2 = _cv2()
+        gray = processed.gray
+        candidates.append(cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 30, 90))
+    except Exception:  # noqa: BLE001 - 边缘通道只是加分项，失败不影响主路径
+        logger.debug("Canny 通道不可用，跳过", exc_info=True)
+
+    best_binary, best_shapes, best_score = processed.binary, [], -1
+    for binary in candidates:
+        shapes = detect_shapes(binary)
+        score = sum(1 for shape in shapes if shape.kind != "arrow")
+        if score > best_score:
+            best_binary, best_shapes, best_score = binary, shapes, score
+        if score >= 3:  # 已经够搭一张图，不必再看下一个通道
+            break
+    return best_binary, best_shapes
+
+
+def _safe_recognizer() -> TextRecognizer | None:
+    """取 OCR 识别器；不可用（没装/模型加载失败）时返回 None，整条链路降级不报错。"""
+    try:
+        from inputs.text_recognizer import get_recognizer
+
+        recognizer = get_recognizer()
+        recognizer._ensure_ocr()
+        return recognizer
+    except OCRError as exc:
+        logger.warning("OCR 不可用（%s），文字降级为空", exc)
+        return None
+
+
+def _to_graph_cv(
+    processed: Any, domain: Domain, recognizer: TextRecognizer | None
+) -> FlowGraph:
+    """CV 通道：预处理产物 → FlowGraph。失败抛 SketchAdapterError，由 to_graph 决定是否兜底。"""
+    binary, shapes, used_text_channel = _detect_nodes(processed, recognizer)
     node_shapes = [(idx, s) for idx, s in enumerate(shapes) if s.kind != "arrow"]
     if not node_shapes:
         raise SketchAdapterError("手绘图中未识别到任何节点形状")
-
-    recognizer: TextRecognizer | None
-    try:
-        from inputs.text_recognizer import get_recognizer
-        recognizer = get_recognizer()
-        recognizer._ensure_ocr()
-    except OCRError as exc:
-        logger.warning("OCR 不可用（%s），文字降级为空", exc)
-        recognizer = None
 
     texts = _ocr_texts([s for _, s in node_shapes], processed.corrected, recognizer)
 
@@ -327,7 +446,7 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
 
     edges = [
         e.model_dump(by_alias=True, mode="json", exclude_none=True)
-        for e in detect_edges(processed.binary, shapes, node_ids, recognizer, processed.corrected)
+        for e in detect_edges(binary, shapes, node_ids, recognizer, processed.corrected)
     ]
 
     # 识别结果太少时必须报错，不能靠 _repair_structure 补成一张"合法但空洞"的图。
@@ -344,6 +463,19 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
             f"识别出 {len(node_shapes)} 个节点，但一条连线都没识别出来，无法确定流程走向。"
             "请确认节点之间有带箭头的连线，且连线两端靠近节点边框"
         )
+    # 节点是 OCR 文字块补出来的（没有轮廓证据）时，对拓扑更保守：
+    # 边太少意味着连线本身也没认出来，此时 _repair_structure 会按阅读顺序
+    # 硬串出一条"看起来能跑"的链——那正是本项目最不该产出的东西。
+    if used_text_channel:
+        min_edges = max(1, len(node_shapes) // 3)
+        if len(edges) < min_edges:
+            raise SketchAdapterError(
+                f"节点主要靠文字块补出（{len(node_shapes)} 个），但连线只检出 {len(edges)} 条"
+                f"（至少需要 {min_edges} 条才敢补拓扑）。"
+                "说明这张图的框线与连线都过淡/断续，靠图像处理无法还原流程走向。"
+                "建议：提高拍摄分辨率（长边 ≥1200px）、用中性笔重画、避免铅笔淡墨；"
+                "若输入无法改善，这类图需要视觉大模型直接读图出结构"
+            )
 
     payload: dict[str, Any] = {
         "schema_version": "1.0",
@@ -355,7 +487,18 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
         "provenance": {"source": "sketch", "confidence": 0.5, "needs_review": True},
     }
     _repair_orientation(payload)
-    _repair_structure(payload)
+    fabricated = _repair_structure(payload)
+    # 文字块通道下，节点位置本身就只是"字在哪里"，没有任何轮廓证据。
+    # 若拓扑还要靠补齐（按阅读顺序硬串）才成立，那这张图就是编出来的——
+    # 宁可报错，也不能给用户一张看起来能跑、实际流程全错的图。
+    if used_text_channel and fabricated:
+        raise SketchAdapterError(
+            f"节点是 OCR 文字块补出的（{len(node_shapes)} 个），但连线只如实认出 "
+            f"{len(edges)} 条，还差 {fabricated} 条要靠按阅读顺序硬串才能凑成流程图。"
+            "这种图的结构不可信，已拒绝生成。"
+            "建议提高输入质量（长边 ≥1200px、中性笔、正面拍摄、框线闭合），"
+            "或改用视觉大模型直接读图出结构"
+        )
     errors = diagnose_payload(payload)
     if errors:
         raise SketchAdapterError("手绘识别结果无法补齐为合法 IR", errors)
@@ -365,3 +508,154 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
 
 
 __all__ = ["to_graph", "SketchAdapterError"]
+
+
+#: VLM 通道最多容忍多少条"补齐"出来的边。
+#: VLM 读出来的结构常有收尾级遗漏（漏了 END、某个判断少一条出边、孤立节点没连上），
+#: 实测一张 12 节点的手绘图典型要补 4~6 条。这里的态度是**不隐瞒、不静默**：
+#: 允许补，但每一条都逐条打 warning 日志，并按下限把 provenance.confidence 降档，
+#: UI 上走 needs_review 让人工确认。超过上限说明拓扑压根没读出来，直接拒绝。
+_VLM_MAX_FABRICATED = 6
+
+
+def _try_vlm(image: Any) -> tuple[Any | None, str]:
+    """尝试 VLM 读图，返回 (reading 或 None, 失败原因)。
+
+    不抛异常：VLM 是兜底通道，它失败不该盖掉 CV 通道给出的原始错误。
+    """
+    from inputs.vlm_reader import VLMError, VLMNotConfiguredError, read_sketch
+
+    try:
+        return read_sketch(image), ""
+    except VLMNotConfiguredError as exc:
+        logger.info("VLM 通道未启用：%s", exc)
+        return None, str(exc)
+    except VLMError as exc:
+        logger.warning("VLM 读图失败：%s", exc)
+        return None, str(exc)
+
+
+def _reading_to_payload(reading: Any, positions: list[tuple[int, int, int, int]],
+                        domain: Domain) -> dict[str, Any]:
+    """VLM 读数 + 已对齐的位置 → IR payload（params 仍由 _build_node 生成）。"""
+    kind_map = {
+        "START": "rounded_rect",
+        "END": "rounded_rect",
+        "CONDITION": "diamond",
+        "INPUT": "parallelogram",
+        "OUTPUT": "parallelogram",
+        "PROCESS": "rectangle",
+    }
+    variables: dict[str, Any] = {}
+    nodes: list[dict[str, Any]] = []
+    last = len(reading.nodes) - 1
+    for index, item in enumerate(reading.nodes):
+        bbox = positions[index] if index < len(positions) else (0, 0, 80, 24)
+        shape = DetectedShape(
+            kind=kind_map.get(item.kind, "rectangle"),
+            bbox=bbox,
+            center=(bbox[0] + bbox[2] / 2.0, bbox[1] + bbox[3] / 2.0),
+            confidence=item.confidence,
+            contour=None,
+        )
+        role = "first" if index == 0 else ("last" if index == last else "middle")
+        nodes.append(_build_node(shape, item.label, index, role, variables))
+
+    edges: list[dict[str, Any]] = []
+    for edge in reading.edges:
+        if edge.source == edge.target:
+            continue
+        item: dict[str, Any] = {"from": f"n{edge.source}", "to": f"n{edge.target}"}
+        # IR 只认 True/False；图上的 是/否/Y/N 用既有映射归一化
+        label = _LABEL_MAP.get(edge.label.strip().lower()) if edge.label else None
+        if label:
+            item["label"] = label
+            item["type"] = "conditional"
+        edges.append(item)
+
+    return {
+        "schema_version": "1.0",
+        "domain": domain.value,
+        "name": "手绘识别图（VLM）",
+        "nodes": nodes,
+        "edges": edges,
+        "variables": variables,
+        "provenance": {"source": "sketch", "confidence": 0.6, "needs_review": True},
+    }
+
+
+def _to_graph_from_reading(
+    reading: Any, processed: Any, recognizer: TextRecognizer | None, domain: Domain
+) -> FlowGraph:
+    """VLM 通道：读数 → 对齐位置 → IR。结构不合法就报错，不硬凑。"""
+    from inputs.vlm_reader import align_positions
+
+    regions: list[Any] = []
+    if recognizer is not None:
+        try:
+            regions = recognizer.recognize_regions(processed.corrected)
+        except OCRError as exc:  # OCR 只是位置参照，失败不影响主流程
+            logger.warning("OCR 位置参照不可用：%s", exc)
+    _binary, shapes = _select_binary(processed)
+
+    positions, aligned = align_positions(reading, regions, shapes, processed.corrected.shape)
+    payload = _reading_to_payload(reading, positions, domain)
+
+    # 不做 _repair_orientation：VLM 的边方向来自看图，比墨迹密度可靠，翻它反而会错。
+    before = {(e["from"], e["to"]) for e in payload["edges"]}
+    fabricated = _repair_structure(payload)
+    if fabricated > _VLM_MAX_FABRICATED:
+        raise SketchAdapterError(
+            f"VLM 读出的结构缺 {fabricated} 条连线（超过可容忍的 {_VLM_MAX_FABRICATED} 条），"
+            "补齐就成了编造拓扑，已拒绝生成。建议提高拍摄质量后重试，或在人工校正页手工连线"
+        )
+    labels = {n["id"]: n["label"] for n in payload["nodes"]}
+    for edge in payload["edges"]:
+        if (edge["from"], edge["to"]) in before:
+            continue
+        logger.warning(
+            "拓扑项为补齐（按阅读顺序推断，图上并无此连线，需人工确认）：%s(%s) -> %s(%s)",
+            edge["from"], labels.get(edge["from"], "?"), edge["to"], labels.get(edge["to"], "?"),
+        )
+
+    errors = diagnose_payload(payload)
+    if errors:
+        raise SketchAdapterError("VLM 读数无法构成合法 IR", errors)
+
+    graph = parse_graph(payload)
+    confidence = 0.6 - 0.05 * fabricated - (0.05 if not all(aligned) else 0.0)
+    graph.provenance = Provenance(
+        source="sketch", confidence=max(0.2, round(confidence, 2)), needs_review=True
+    )
+    logger.info(
+        "VLM 通道成图：节点=%d 边=%d 补齐=%d 位置对齐=%d/%d",
+        len(graph.nodes), len(graph.edges), fabricated, sum(aligned), len(aligned),
+    )
+    return graph
+
+
+def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
+    """整幅手绘图 → FlowGraph（needs_review=True，走人工校正页）。
+
+    降级链：**先走 CV**（不需要网络、可离线），CV 明确失败且配置了 VLM 时才走 VLM。
+    两条都失败时，异常里同时带上两边的失败原因，便于判断是输入质量还是模型能力问题。
+    """
+    processed = preprocess(image_bytes)
+    recognizer = _safe_recognizer()
+    try:
+        return _to_graph_cv(processed, domain, recognizer)
+    except SketchAdapterError as cv_error:
+        reading, why = _try_vlm(processed.corrected)
+        if reading is None:
+            raise
+        logger.warning(
+            "CV 通道失败（%s），改用 VLM 读图：%d 节点 / %d 边",
+            str(cv_error).splitlines()[0], len(reading.nodes), len(reading.edges),
+        )
+        try:
+            return _to_graph_from_reading(reading, processed, recognizer, domain)
+        except SketchAdapterError as vlm_error:
+            raise SketchAdapterError(
+                "图像处理与 VLM 读图都没能还原这张流程图",
+                [f"CV：{cv_error}", f"VLM：{vlm_error}"],
+            ) from vlm_error

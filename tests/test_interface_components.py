@@ -1,0 +1,260 @@
+"""渲染件的纯函数测试（C）。
+
+原则：**能纯测就不点浏览器**。这条线上真正容易坏的是三件事 ——
+① SVG 布局在坐标退化/间距过密时会不会糊；② 表格 NaN 清洗；
+③ 下载文件名与节点 id 的 ASCII 化。三者都是纯函数，全在下面覆盖。
+
+真正的"页面能不能点"交给 ``tests/test_interface_pages.py`` 用 AppTest 跑。
+"""
+
+from __future__ import annotations
+
+import math
+
+import pandas as pd
+import pytest
+
+from interface import components as c
+from interface.components import (
+    _layout_scale,
+    _positions,
+    _wrap_label,
+    ascii_slug,
+    clean_records,
+    graph_svg,
+    natural_width,
+    parse_json_cell,
+    safe_node_id,
+)
+from ir.flow_ir import load_graph, parse_graph
+from ir.validation import check_structure
+
+FIXTURES = ("odd_even", "sum_to_n", "diamond_parallel")
+
+
+def _fixture(name: str):
+    return load_graph(f"tests/fixtures/ir/{name}.flow.json")
+
+
+def _zero_position_graph():
+    """坐标全是 0 的图（手绘识别失败的典型产物）。"""
+    return parse_graph(
+        {
+            "schema_version": "1.0",
+            "domain": "flowchart",
+            "name": "无坐标",
+            "nodes": [
+                {"id": "a", "kind": "START", "label": "开始"},
+                {"id": "b", "kind": "PROCESS", "label": "处理", "params": {"assign": "x = 1"}},
+                {"id": "c", "kind": "END", "label": "结束"},
+            ],
+            "edges": [
+                {"from": "a", "to": "b"},
+                {"from": "b", "to": "c"},
+            ],
+            "variables": {},
+            "provenance": {"source": "sketch", "confidence": 0.3, "needs_review": True},
+        }
+    )
+
+
+# ---------------------------------------------------------------- SVG
+
+
+@pytest.mark.parametrize("name", FIXTURES)
+def test_graph_svg_contains_every_label(name: str) -> None:
+    """每份样例的节点文字都要出现在 SVG 里 —— 少一个就是渲染吞节点了。"""
+    graph = _fixture(name)
+    svg = graph_svg(graph, mode="dark")
+    assert svg.startswith("<svg")
+    assert svg.rstrip().endswith("</svg>")
+    for node in graph.nodes:
+        first_line = _wrap_label(node.label or node.id, 18)[0]
+        assert c.esc(first_line) in svg
+
+
+def test_graph_svg_survives_zero_positions() -> None:
+    """坐标全 0 时必须自动分层，而不是把所有节点叠在原点上。"""
+    graph = _zero_position_graph()
+    positions = _positions(graph)
+    assert len({round(x) for x, _ in positions.values()}) >= 3
+
+    svg = graph_svg(graph, mode="dark")
+    assert svg.count(">开始<") >= 1
+
+
+def test_graph_svg_highlight_adds_glow_but_only_for_target() -> None:
+    graph = _fixture("odd_even")
+    plain = graph_svg(graph, mode="dark")
+    hot = graph_svg(graph, highlight="cond", mode="dark")
+    assert "<ellipse" not in plain
+    assert hot.count("<ellipse") == 1
+
+
+def test_graph_svg_draws_inferred_edges_dashed() -> None:
+    """推断边必须是虚线 + 琥珀色 + 「推断」标签，且与实线可区分。"""
+    graph = parse_graph(
+        {
+            "schema_version": "1.0",
+            "domain": "flowchart",
+            "name": "含推断边",
+            "nodes": [
+                {"id": "a", "kind": "START", "label": "开始", "position": {"x": 0, "y": 0}},
+                {"id": "b", "kind": "END", "label": "结束", "position": {"x": 220, "y": 0}},
+            ],
+            "edges": [{"from": "a", "to": "b", "inferred": True}],
+            "variables": {},
+            "provenance": {"source": "sketch", "confidence": 0.4, "needs_review": True},
+        }
+    )
+    svg = graph_svg(graph, mode="dark")
+    assert 'stroke-dasharray="7 5"' in svg
+    assert "推断" in svg
+
+
+def test_graph_svg_empty_graph_returns_empty_string() -> None:
+    assert graph_svg(None, mode="dark") == ""
+
+
+def test_layout_scale_expands_tight_spacing() -> None:
+    """sum_to_n 的坐标间距只有 160，配 156 宽的框 —— 必须拉开或缩框。"""
+    graph = _fixture("sum_to_n")
+    spread, shrink = _layout_scale(_positions(graph), graph.edges)
+    assert 1.0 <= spread <= 1.2
+    assert 0.78 <= shrink <= 1.0
+    assert spread > 1.0 or shrink < 1.0, "贴太近的图必须被调整，否则框会连成一片"
+
+
+def test_layout_scale_keeps_roomy_graph_untouched() -> None:
+    """间距本来就够（260 > 156 框宽 + 58 余量）时不该被无端缩放。"""
+    graph = load_graph("tests/fixtures/ir/odd_even.flow.json")  # 间距 160，先改大
+    for node in graph.nodes:
+        node.position = {"x": node.position["x"] * 1.7, "y": node.position["y"]}
+    spread, shrink = _layout_scale(_positions(graph), graph.edges)
+    assert (spread, shrink) == (1.0, 1.0)
+
+
+def test_natural_width_matches_viewbox_width() -> None:
+    """``natural_width`` 存在的唯一理由就是"图比容器宽时提示可以拖动"，
+    所以它必须和 SVG 自己的 viewBox 宽完全一致，否则提示会在边界上撒谎。"""
+    graph = _fixture("sum_to_n")
+    svg = graph_svg(graph, mode="dark")
+    vb_w = float(svg.split('viewBox="')[1].split('"')[0].split()[2])
+    assert natural_width(graph) == pytest.approx(vb_w, abs=0.2)
+
+
+def test_natural_width_is_empty_for_no_graph() -> None:
+    assert natural_width(None) == 0.0
+
+
+# ---------------------------------------------------------------- 文本折行
+
+
+def test_wrap_label_breaks_cjk_and_truncates() -> None:
+    lines = _wrap_label("输入订单金额并判断是否满足满减条件", 10)
+    assert len(lines) == 2
+    assert lines[-1].endswith("…")
+    # 每行不超过给定显示宽度（中文按 2 计）
+    assert all(sum(2 if ord(ch) > 127 else 1 for ch in line) <= 11 for line in lines)
+
+
+def test_wrap_label_keeps_short_text_on_one_line() -> None:
+    assert _wrap_label("开始", 18) == ["开始"]
+
+
+# ---------------------------------------------------------------- 表格清洗
+
+
+def test_clean_records_drops_nan_and_blank() -> None:
+    """这是 Streamlit + 表格的头号坑：空单元格回来是 NaN，直接进 pydantic 就炸。"""
+    frame = pd.DataFrame(
+        [
+            {"id": "cond", "label": "判断", "params": "", "extra": None},
+            {"id": "end", "label": float("nan"), "params": '{"a": 1}', "extra": "x"},
+        ]
+    )
+    rows = clean_records(frame)
+    assert rows[0] == {"id": "cond", "label": "判断"}
+    assert rows[1] == {"id": "end", "params": '{"a": 1}', "extra": "x"}
+
+
+def test_clean_records_converts_numpy_scalars() -> None:
+    frame = pd.DataFrame([{"step": 3, "score": 0.75}])
+    row = clean_records(frame)[0]
+    assert type(row["step"]) is int
+    assert type(row["score"]) is float
+
+
+def test_clean_records_handles_empty_input() -> None:
+    assert clean_records(None) == []
+    assert clean_records(pd.DataFrame()) == []
+
+
+# ---------------------------------------------------------------- JSON 单元格
+
+
+def test_parse_json_cell_valid() -> None:
+    assert parse_json_cell('{"expr": "n % 2 == 0"}') == ({"expr": "n % 2 == 0"}, None)
+
+
+def test_parse_json_cell_blank_is_empty_dict() -> None:
+    assert parse_json_cell("") == ({}, None)
+    assert parse_json_cell(None) == ({}, None)
+
+
+def test_parse_json_cell_reports_error_without_raising() -> None:
+    """用户手打错 JSON 只该看到一句提示，不该整页崩掉连草稿一起丢。"""
+    params, error = parse_json_cell("{expr: bad}")
+    assert params == {}
+    assert error and "JSON" in error
+
+    params, error = parse_json_cell("[1, 2, 3]")
+    assert params == {}
+    assert error and "对象" in error
+
+
+# ---------------------------------------------------------------- 命名
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("node 1", "node_1"),
+        ("  cond  ", "cond"),
+        ("a.b/c", "a_b_c"),
+    ],
+)
+def test_safe_node_id_cleans_whitespace_and_symbols(raw: str, expected: str) -> None:
+    assert safe_node_id(raw) == expected
+
+
+def test_safe_node_id_falls_back_when_empty() -> None:
+    assert safe_node_id("", fallback="n1") == "n1"
+
+
+def test_ascii_slug_for_download_filenames() -> None:
+    """中文项目名不能直接进文件名（Windows + 浏览器下载会乱码）。"""
+    assert ascii_slug("判断奇偶") == "graph"
+    assert ascii_slug("sum-to-n_v2") == "sum-to-n_v2"
+    assert ascii_slug("累加 case1") == "case1"
+
+
+# ---------------------------------------------------------------- 与 IR 的一致性
+
+
+def test_zero_position_graph_is_structurally_valid() -> None:
+    """测试用的"无坐标图"本身得是合法图，否则上面的断言没有意义。"""
+    assert check_structure(_zero_position_graph()) == []
+
+
+def test_component_kind_catalog_covers_all_ir_kinds() -> None:
+    """``KIND_ZH`` 少一种，图例/无障碍标签就会缺一块。"""
+    from ir.flow_ir import NodeKind
+
+    assert set(c.KIND_ZH) == {k.value for k in NodeKind}
+
+
+def test_nan_check_uses_math() -> None:
+    """守住 clean_records 里 NaN 判定用的是真 NaN，不是字符串 "nan"。"""
+    assert math.isnan(float("nan"))
+    assert clean_records(pd.DataFrame([{"x": float("nan")}])) == [{}]

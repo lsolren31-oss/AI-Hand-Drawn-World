@@ -1,0 +1,157 @@
+"""``MockAppService`` 的契约测试（C）。
+
+这一组测试守的是**唯一一条铁律**：Mock 与真实服务的方法签名必须完全一致。
+签名一歪，D9 联调那天就会出现"页面调了个参数，真实服务不认识"的事故，
+而且现场很难改。所以用反射把它钉死。
+
+另外验证"能真则真，不能则演"的降级策略确实生效：
+``validate`` / ``execute`` 走真实引擎，生成类方法在后端未实现时不抛栈。
+"""
+
+from __future__ import annotations
+
+import inspect
+
+import pytest
+
+from interface.mock_service import MockAppService
+from ir.flow_ir import Domain, FlowGraph
+from services import AppService
+from storage import project_store as store
+
+#: 界面只允许调这 8 个方法，多一个少一个都算破坏契约
+PUBLIC_METHODS = (
+    "create_from_text",
+    "create_from_image",
+    "validate",
+    "execute",
+    "generate_code",
+    "generate_tests",
+    "save_project",
+    "load_project",
+)
+
+
+def _shape(func) -> list[tuple[str, object, object]]:
+    """把签名压成可比较的形态：名字、参数种类、默认值。"""
+    return [
+        (p.name, p.kind.name, p.default)
+        for p in inspect.signature(func).parameters.values()
+    ]
+
+
+@pytest.mark.parametrize("method", PUBLIC_METHODS)
+def test_mock_signature_matches_app_service(method: str) -> None:
+    """逐方法比对签名（含 ``*`` 之后的关键字参数与默认值）。"""
+    assert _shape(getattr(AppService, method)) == _shape(getattr(MockAppService, method))
+
+
+def test_mock_exposes_exactly_the_contract_methods() -> None:
+    """Mock 不能自己加公开方法：页面只要用了，真实服务就接不住。"""
+    public = {
+        name
+        for name in vars(MockAppService)
+        if not name.startswith("_") and callable(getattr(MockAppService, name, None))
+    }
+    assert public <= set(PUBLIC_METHODS), f"多出来的公开方法：{sorted(public - set(PUBLIC_METHODS))}"
+
+
+def test_create_from_text_returns_valid_graph() -> None:
+    graph = MockAppService().create_from_text("输入整数 n，判断奇偶后输出", Domain.FLOWCHART)
+    assert isinstance(graph, FlowGraph)
+    assert graph.domain is Domain.FLOWCHART
+    assert graph.provenance.source == "text"
+    # 关键词命中样例图，应该真有判断分支
+    assert any(node.kind.value == "CONDITION" for node in graph.nodes)
+
+
+def test_create_from_text_falls_back_to_minimal_graph() -> None:
+    """没命中任何关键词时也要给一张能跑的图，而不是空图或异常。"""
+    graph = MockAppService().create_from_text("随便说点什么", Domain.FLOWCHART)
+    assert len(graph.nodes) >= 3
+    assert graph.start_node is not None
+
+
+def test_create_from_workflow_domain_uses_workflow_nodes() -> None:
+    graph = MockAppService().create_from_text("并行审批后汇总", Domain.WORKFLOW)
+    assert graph.domain is Domain.WORKFLOW
+    kinds = {node.kind.value for node in graph.nodes}
+    assert "WHILE" not in kinds and "FOR" not in kinds
+
+
+def test_create_from_image_marks_needs_review_and_inferred_edges() -> None:
+    """手绘通道必须返回"待校正 + 含推断边"的图，否则校正页永远测不到。"""
+    graph = MockAppService().create_from_image(b"fake-bytes", Domain.FLOWCHART)
+    assert graph.provenance.needs_review is True
+    assert graph.provenance.confidence < 0.6
+    assert any(getattr(edge, "inferred", None) for edge in graph.edges)
+
+
+def test_create_from_image_rejects_empty_payload() -> None:
+    with pytest.raises(ValueError, match="图片"):
+        MockAppService().create_from_image(b"", Domain.FLOWCHART)
+
+
+def test_validate_delegates_to_real_engine() -> None:
+    """正常图的真实诊断不该报 error（说明确实是真引擎在跑，不是瞎编）。"""
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    issues = MockAppService().validate(graph)
+    assert isinstance(issues, list)
+    assert [i for i in issues if i.severity == "error"] == []
+
+
+def test_execute_returns_real_event_stream() -> None:
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    result = MockAppService().execute(graph, {"n": 5})
+    assert result.success is True
+    assert result.steps == len(result.events) > 0
+    # 事件必须按 step 升序，回放页依赖这个顺序
+    assert [e.step for e in result.events] == sorted(e.step for e in result.events)
+    assert result.outputs
+
+
+def test_execute_falls_back_when_backend_raises() -> None:
+    """后端没就绪时要给"演示事件流"，不能让页面空着或抛栈。"""
+
+    class Broken(AppService):
+        def execute(self, graph, inputs=None, *, subflows=None):  # noqa: ANN001, ANN201
+            raise NotImplementedError("还没做")
+
+    service = MockAppService(backend=Broken())
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    result = service.execute(graph, {"n": 3})
+    assert result.events, "降级也必须给事件流"
+    assert "演示数据" in result.events[0].message
+
+
+def test_generate_code_returns_text_without_raising() -> None:
+    """B5/B6 接上之后生成的是真代码（``def solve`` + 真实语句），不再是骨架。"""
+    graph = MockAppService().create_from_text("判断奇偶", Domain.FLOWCHART)
+    code = MockAppService().generate_code(graph)
+    assert isinstance(code, str) and "def solve" in code
+    assert "尚未就绪" not in code
+
+
+def test_generate_tests_returns_structured_report() -> None:
+    graph = MockAppService().create_from_text("判断奇偶", Domain.FLOWCHART)
+    report = MockAppService().generate_tests(graph)
+    assert report.total == report.passed + report.failed
+    assert report.details
+    assert all({"case", "actual", "ok"} <= set(row) for row in report.details)
+
+
+def test_save_and_load_project_roundtrip(tmp_path, monkeypatch) -> None:
+    """存取往返走真实 storage（不是假的），并把存档根目录指到 tmp。"""
+    monkeypatch.setattr(store, "root", lambda: tmp_path)
+
+    service = MockAppService()
+    graph = service.create_from_text("判断奇偶", Domain.FLOWCHART)
+    project_id = service.save_project(graph, "奇偶判断")
+
+    assert project_id.startswith("p_")
+    assert project_id.isascii()
+
+    loaded = service.load_project(project_id)
+    assert loaded.name == "奇偶判断"
+    assert len(loaded.nodes) == len(graph.nodes)
+    assert [e.from_ for e in loaded.edges] == [e.from_ for e in graph.edges]

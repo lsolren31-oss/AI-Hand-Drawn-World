@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "domain": "flowchart",
+  "name": "求阶乘",
+  "nodes": [
+    { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 150 } },
+    {
+      "id": "in_n",
+      "kind": "INPUT",
+      "label": "输入 n",
+      "params": { "var": "n" },
+      "position": { "x": 170, "y": 150 }
+    },
+    {
+      "id": "init_acc",
+      "kind": "PROCESS",
+      "label": "acc = 1",
+      "params": { "assign": "acc = 1" },
+      "position": { "x": 350, "y": 150 }
+    },
+    {
+      "id": "init_i",
+      "kind": "PROCESS",
+      "label": "i = 1",
+      "params": { "assign": "i = 1" },
+      "position": { "x": 530, "y": 150 }
+    },
+    {
+      "id": "loop",
+      "kind": "WHILE",
+      "label": "i <= n ?",
+      "params": { "expr": "i <= n" },
+      "position": { "x": 710, "y": 130 }
+    },
+    {
+      "id": "mul",
+      "kind": "PROCESS",
+      "label": "acc = acc * i",
+      "params": { "assign": "acc = acc * i" },
+      "position": { "x": 900, "y": 60 }
+    },
+    {
+      "id": "inc_i",
+      "kind": "PROCESS",
+      "label": "i = i + 1",
+      "params": { "assign": "i = i + 1" },
+      "position": { "x": 1080, "y": 60 }
+    },
+    {
+      "id": "out",
+      "kind": "OUTPUT",
+      "label": "输出 acc",
+      "params": { "expr": "acc" },
+      "position": { "x": 900, "y": 250 }
+    },
+    { "id": "end", "kind": "END", "label": "结束", "position": { "x": 1080, "y": 250 } }
+  ],
+  "edges": [
+    { "from": "start", "to": "in_n" },
+    { "from": "in_n", "to": "init_acc" },
+    { "from": "init_acc", "to": "init_i" },
+    { "from": "init_i", "to": "loop" },
+    { "from": "loop", "to": "mul", "label": "True", "type": "conditional" },
+    { "from": "loop", "to": "out", "label": "False", "type": "conditional" },
+    { "from": "mul", "to": "inc_i" },
+    { "from": "inc_i", "to": "loop" },
+    { "from": "out", "to": "end" }
+  ],
+  "variables": {
+    "n": { "type": "int", "default": 5 }
+  },
+  "provenance": { "source": "text", "confidence": 0.88, "needs_review": false }
+}

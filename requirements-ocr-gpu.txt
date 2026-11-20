@@ -1,0 +1,19 @@
+# OCR GPU 加速档（可选）—— 让手绘文字识别从 40s/张 降到 0.2s/张
+# ---------------------------------------------------------------
+# 与 requirements-cv.txt 的区别：
+#   requirements-cv.txt  = paddle 2.x + CPU，算力最低要求，paddle 只支持 numpy<2
+#   本文件               = paddle 3.x + CUDA，Windows/Linux + NVIDIA 显卡
+#
+# 安装（注意必须用飞桨官方源装 GPU 版，PyPI 上的 paddlepaddle-gpu 可能没有对应 CUDA 轮子）：
+#   py -3.12 -m venv .venv-ocr
+#   .venv-ocr\Scripts\python.exe -m pip install -r requirements-ocr-gpu.txt ^
+#       --extra-index-url https://www.paddlepaddle.org.cn/packages/stable/cu126/
+#
+# 显存占用约 1.5GB，RTX 4050 Laptop(6GB) 实测 717x547 图 0.22s（CPU 同图 43.9s）。
+# 没有 NVIDIA 卡就继续用 requirements-cv.txt，代码两套都兼容（inputs/text_recognizer.py）。
+# ---------------------------------------------------------------
+
+numpy>=1.24              # paddle 3.x 已支持 numpy 2，无需再锁 <2
+opencv-python-headless>=4.9,<5   # 与 cv 链路同一约束：headless 版，不能和 opencv-python 共存
+paddlepaddle-gpu==3.3.1  # cu126 轮子，对应 driver >= 525；本机 610 实测可用
+paddleocr>=3.7,<4        # 3.x：predict() + OCRResult，默认模型 PP-OCRv6

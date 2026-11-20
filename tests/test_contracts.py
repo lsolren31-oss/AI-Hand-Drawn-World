@@ -57,10 +57,6 @@ def test_execute_inputs_is_optional() -> None:
 
 #: 尚未实现的方法 → 调用参数。B / C 落地后请删除对应行（这条契约就到期了）。
 PENDING: dict[str, tuple] = {
-    "create_from_text": ("把 n 累加到 total", Domain.FLOWCHART),
-    "create_from_image": (b"\x89PNG", Domain.FLOWCHART),
-    "generate_code": (None,),
-    "generate_tests": (None,),
     "save_project": (None, "t"),
     "load_project": ("p1",),
 }
@@ -75,6 +71,54 @@ def test_pending_methods_name_the_owner(method: str) -> None:
     message = str(excinfo.value)
     assert "任务" in message
     assert "负责人" in message
+
+
+def test_input_channels_are_actually_wired() -> None:
+    """B3/B4、B12 已交付：两条输入通道不能再抛 NotImplementedError。
+
+    这里只验"接线通不通"，不验模型质量 —— 夹具把 key 清空了，
+    所以走下去的是"缓存/模板"降级分支，离线、确定、毫秒级。
+    """
+    service = AppService()
+
+    graph = service.create_from_text("输入n，累加1到n求和并输出total", Domain.FLOWCHART)
+    assert graph.nodes and graph.domain is Domain.FLOWCHART
+
+    with pytest.raises(Exception) as excinfo:  # noqa: PT011 - 只要不是 NotImplementedError
+        service.create_from_image(b"\x89PNG", Domain.FLOWCHART)
+    assert not isinstance(excinfo.value, NotImplementedError)
+
+
+def test_generation_is_actually_wired() -> None:
+    """B5/B6、B7 已经交付：generate_code / generate_tests 不能再抛 NotImplementedError。"""
+    graph = FlowGraph.model_validate(
+        {
+            "domain": "flowchart",
+            "name": "面积",
+            "nodes": [
+                {"id": "s", "kind": "START"},
+                {"id": "i", "kind": "INPUT", "params": {"var": "r"}},
+                {"id": "c", "kind": "PROCESS", "params": {"assign": "面积 = 3.14*r*r"}},
+                {"id": "o", "kind": "OUTPUT", "params": {"expr": "面积"}},
+                {"id": "e", "kind": "END"},
+            ],
+            "edges": [
+                {"from": "s", "to": "i"},
+                {"from": "i", "to": "c"},
+                {"from": "c", "to": "o"},
+                {"from": "o", "to": "e"},
+            ],
+            "variables": {"r": {"type": "float", "default": 1.0}},
+            "provenance": {"source": "manual"},
+        }
+    )
+    service = AppService()
+
+    code = service.generate_code(graph)
+    assert "def solve(" in code and "面积 = 3.14*r*r" in code
+
+    report = service.generate_tests(graph)
+    assert report.total == report.passed + report.failed > 0
 
 
 def test_validate_and_execute_are_actually_wired() -> None:

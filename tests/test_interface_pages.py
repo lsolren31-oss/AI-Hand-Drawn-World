@@ -1,0 +1,446 @@
+"""页面级冒烟测试（C）—— 用 Streamlit 官方的 ``AppTest`` 真跑一遍脚本。
+
+为什么值得写：Streamlit 的错误全在运行期（widget 参数类型、session_state 键、
+重复 key…），静态检查一个都抓不到。``AppTest`` 不开浏览器就能跑到同样的代码路径，
+把"点一下就白屏"这类事故挡在提交之前。
+
+每个用例都从一个干净的会话开始（``AppTest`` 实例之间互不共享状态），
+所以不需要手工清理。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("streamlit.testing.v1")
+
+from streamlit.testing.v1 import AppTest  # noqa: E402
+
+#: 页面脚本的公共前缀：配置 + 注入服务 + 预置会话
+_PREAMBLE = """
+import streamlit as st
+st.set_page_config(layout="wide")
+from interface import state, theme
+from interface.mock_service import MockAppService
+from ir.flow_ir import load_graph, parse_graph, Domain
+
+st.session_state["service"] = MockAppService()
+# 只在初次进入时塞图：无条件赋值会把页面动作产生的图在 rerun 时冲掉
+_seed = {graph}
+if _seed is not None:
+    st.session_state["graph"] = _seed
+state.ensure()
+theme.inject("dark")
+"""
+
+_ODD_EVEN = 'load_graph("tests/fixtures/ir/odd_even.flow.json")'
+_SUM_TO_N = 'load_graph("tests/fixtures/ir/sum_to_n.flow.json")'
+
+#: 用户截图里那张图的形状：声明了 n / i / is_prime 三个变量，但只有 n 有 INPUT 节点。
+#: 不用现成模板拼，是因为不同模板声明的变量集合不一致，钉死这份 payload 才测得住。
+_PRIME_PAYLOAD: dict = {
+    "schema_version": "1.0",
+    "domain": "flowchart",
+    "name": "判断素数",
+    "nodes": [
+        {"id": "start", "kind": "START"},
+        {"id": "in_n", "kind": "INPUT", "params": {"var": "n"}},
+        {"id": "init", "kind": "PROCESS", "params": {"assign": "is_prime = n >= 2"}},
+        {"id": "init_i", "kind": "PROCESS", "params": {"assign": "i = 2"}},
+        {"id": "out", "kind": "OUTPUT", "params": {"expr": "is_prime"}},
+        {"id": "end", "kind": "END"},
+    ],
+    "edges": [
+        {"from": "start", "to": "in_n"},
+        {"from": "in_n", "to": "init"},
+        {"from": "init", "to": "init_i"},
+        {"from": "init_i", "to": "out"},
+        {"from": "out", "to": "end"},
+    ],
+    "variables": {
+        "n": {"type": "int", "default": 0},
+        "i": {"type": "int", "default": 0},
+        "is_prime": {"type": "bool", "default": True},
+    },
+    "provenance": {"source": "text", "confidence": 0.8, "needs_review": False},
+}
+_PRIME = f"parse_graph({_PRIME_PAYLOAD!r})"
+
+
+def _run(module: str, graph_expr: str = "None") -> AppTest:
+    script = _PREAMBLE.format(graph=graph_expr) + f"from interface.{module} import render\nrender()\n"
+    return AppTest.from_string(script, default_timeout=90).run()
+
+
+def _button(app: AppTest, label: str):
+    return next((b for b in app.button if b.label == label), None)
+
+
+def _no_exception(app: AppTest) -> None:
+    assert [e.value for e in app.exception] == []
+
+
+# ---------------------------------------------------------------- 入口
+
+
+def test_app_entry_renders_without_exception() -> None:
+    """``interface/app.py`` 是唯一的启动入口，它挂了整站就没了。"""
+    entry = Path(__file__).resolve().parent.parent / "interface" / "app.py"
+    app = AppTest.from_file(str(entry), default_timeout=90).run()
+    _no_exception(app)
+    assert app.markdown, "首页至少要有 hero 文案"
+    assert app.session_state.get("service") is not None
+
+
+# ---------------------------------------------------------------- 各页空状态
+
+
+@pytest.mark.parametrize(
+    ("module", "hint"),
+    [
+        ("board_page", "还没有生成"),
+        ("upload_page", "等待输入"),
+        ("editor_page", "还没有可校正的图"),
+        ("execution_page", "还没有可执行的图"),
+        ("report_page", "还没有图"),
+    ],
+)
+def test_pages_show_empty_state_without_graph(module: str, hint: str) -> None:
+    """没有图时给引导，而不是白屏或抛栈（验收第 5 条的精神）。"""
+    app = _run(module)
+    _no_exception(app)
+    assert any(hint in block.value for block in app.markdown)
+
+
+# ---------------------------------------------------------------- 画板页
+
+
+#: 画板交回来的 payload（和真实组件同构），用来验证"点生成 → 出图"这条链
+_BOARD_SCRIPT = """
+import streamlit as st
+st.set_page_config(layout="wide")
+from interface import board, state, theme
+from interface.mock_service import MockAppService
+import interface.board_page as bp
+
+st.session_state["service"] = MockAppService()
+state.ensure()
+theme.inject("dark")
+
+_PAYLOAD = {
+    "stamp": 1700000000,
+    "title": "圆的面积",
+    "shapes": [
+        {"id": "s1", "type": "start", "x": 60, "y": 240, "w": 132, "h": 52, "text": "开始"},
+        {"id": "s2", "type": "input", "x": 250, "y": 236, "w": 158, "h": 58, "text": "输入 r"},
+        {"id": "s3", "type": "process", "x": 460, "y": 236, "w": 176, "h": 58, "text": "面积 = 3.14*r*r"},
+        {"id": "s4", "type": "output", "x": 690, "y": 236, "w": 158, "h": 58, "text": "输出 面积"},
+        {"id": "s5", "type": "end", "x": 900, "y": 240, "w": 132, "h": 52, "text": "结束"},
+    ],
+    "links": [
+        {"id": "l1", "from": "s1", "to": "s2"},
+        {"id": "l2", "from": "s2", "to": "s3"},
+        {"id": "l3", "from": "s3", "to": "s4"},
+        {"id": "l4", "from": "s4", "to": "s5"},
+    ],
+}
+board.draw_board = lambda **kwargs: _PAYLOAD
+bp.render()
+"""
+
+
+def test_board_page_renders_empty_state() -> None:
+    """没画东西时给引导，且画板组件没加载成功时也不能白屏。"""
+    app = _run("board_page")
+    _no_exception(app)
+    assert any("还没有生成" in block.value for block in app.markdown)
+
+
+def test_board_payload_becomes_graph() -> None:
+    """画板点「生成流程图」→ payload 进 Python → 变成 FlowGraph，一条链跑到底。"""
+    app = AppTest.from_string(_BOARD_SCRIPT, default_timeout=90).run()
+    assert [e.value for e in app.exception] == []
+
+    graph = app.session_state.get("graph")
+    assert graph is not None
+    assert graph.name == "圆的面积"
+    assert graph.provenance.source == "canvas"
+    assert [node.kind.value for node in graph.nodes] == [
+        "START", "INPUT", "PROCESS", "OUTPUT", "END",
+    ]
+    # 生成结果区真的渲染了（不是只把图塞进 session_state 就算完）
+    assert any("个" == block.value or "节点" in block.value for block in app.markdown)
+
+
+# ---------------------------------------------------------------- 上传页
+
+
+def test_upload_page_manual_entry_creates_skeleton() -> None:
+    app = _run("upload_page")
+    _no_exception(app)
+
+    button = _button(app, "新建空白流程图")
+    assert button is not None
+    app = button.click().run()
+    _no_exception(app)
+
+    graph = app.session_state.get("graph")
+    assert graph is not None
+    assert len(graph.nodes) == 2  # START + END
+    assert graph.edges == []
+
+
+def test_upload_page_links_to_board() -> None:
+    """上传页要有一眼能看到的入口通向画板 —— 藏起来等于没做。"""
+    app = _run("upload_page")
+    _no_exception(app)
+    assert _button(app, "✏️ 手绘画板 →") is not None
+
+
+def test_upload_page_text_channel_builds_circle_area_graph() -> None:
+    """端到端回归：事故原话必须得到"圆的面积"，不是"判断奇偶数"。
+
+    这是用户当场踩到的那颗钉子 —— 旧的关键词匹配把"判断"两个字当成了意图，
+    整句话被劫持成一张无关的样例图。
+    """
+    app = _run("upload_page")
+    _no_exception(app)
+
+    area = "可以画出来圆，圆的面积，面积公式是：面积 = 3.14*r*r"
+    app.text_area[0].set_value(area).run()
+
+    button = _button(app, "生成流程")
+    assert button is not None
+    app = button.click().run()
+    _no_exception(app)
+
+    graph = app.session_state.get("graph")
+    assert graph is not None
+    labels = [node.label for node in graph.nodes]
+    assert any("3.14*r*r" in label for label in labels), labels
+    assert not any(node.kind.value == "CONDITION" for node in graph.nodes)
+    # 结果面板真的渲染了（不是只把图塞进 session_state）
+    assert any("流程图" in block.value for block in app.markdown)
+
+
+def test_upload_page_text_channel_rejects_blank_input() -> None:
+    """空描述点了按钮要给提示，不能静默什么都不发生。"""
+    app = _run("upload_page")
+    button = _button(app, "生成流程")
+    assert button is not None
+    app = button.click().run()
+    assert any("先写一句" in warning.value for warning in app.warning)
+
+
+# ---------------------------------------------------------------- 执行页
+
+
+def test_execution_page_runs_graph_and_steps_through_events() -> None:
+    """端到端：真实引擎跑图 → 拿到事件流 → 单步前进 / 后退。"""
+    app = _run("execution_page", _SUM_TO_N)
+
+    run_button = _button(app, "▶ 开始执行")
+    assert run_button is not None
+    app = run_button.click().run()
+    _no_exception(app)
+
+    result = app.session_state.get("result")
+    assert result is not None and result.events
+    assert app.session_state.get("cursor") == 0
+
+    next_button = _button(app, "下一步 →")
+    assert next_button is not None
+    app = next_button.click().run()
+    assert app.session_state.get("cursor") == 1
+
+    prev_button = _button(app, "← 上一步")
+    assert prev_button is not None
+    app = prev_button.click().run()
+    assert app.session_state.get("cursor") == 0
+
+
+def test_execution_page_reset_clears_cursor() -> None:
+    app = _run("execution_page", _ODD_EVEN)
+    app = _button(app, "▶ 开始执行").click().run()
+    app = _button(app, "下一步 →").click().run()
+    app = _button(app, "⟲ 重置").click().run()
+    assert app.session_state.get("cursor") == 0
+    assert app.session_state.get("playing") is False
+
+
+# ---------------------------------------------------------------- 校正页
+
+
+def test_editor_page_renders_tables_and_live_preview() -> None:
+    app = _run("editor_page", _ODD_EVEN)
+    _no_exception(app)
+    # 三张表：节点 / 边 / 变量
+    assert len(app.data_editor) == 3
+    # 合法图不该报结构错误
+    assert not any("结构错误（Sxxx）" in block.value for block in app.markdown)
+
+
+def test_editor_page_payload_reports_s009_for_single_branch_outlet() -> None:
+    """验收第 4 条：判断只连一条出口时，界面必须显示 S009 类错误。
+
+    直接测 ``_payload`` 走的是页面内部同一条代码路径（表格 → payload →
+    ``parse_graph_soft``），比在 AppTest 里改表格稳定得多。
+    """
+    import pandas as pd
+
+    from interface.editor_page import _payload
+    from ir import load_graph, parse_graph_soft
+
+    graph = load_graph("tests/fixtures/ir/odd_even.flow.json")
+    nodes = [
+        {
+            "id": node.id,
+            "kind": node.kind.value,
+            "label": node.label,
+            "params": __import__("json").dumps(node.params, ensure_ascii=False),
+        }
+        for node in graph.nodes
+    ]
+    edges = [
+        {"from": "start", "to": "in_n"},
+        {"from": "in_n", "to": "cond"},
+        {"from": "cond", "to": "out_even", "label": "True", "type": "data"},
+        {"from": "out_even", "to": "end"},
+        {"from": "out_odd", "to": "end"},
+    ]
+    payload, field_errors = _payload(
+        pd.DataFrame(nodes), pd.DataFrame(edges), pd.DataFrame([]), graph, "只连一条出口"
+    )
+    _, structure_errors = parse_graph_soft(payload)
+
+    assert field_errors == []
+    assert any("[S009]" in error for error in structure_errors)
+    # 顺带验证：label=True 但 type=data 会被机械纠正为 conditional，不让人为这种小事罚站
+    branch = next(e for e in payload["edges"] if e["from"] == "cond")
+    assert branch["type"] == "conditional"
+
+
+# ---------------------------------------------------------------- 搭建器
+
+
+def test_builder_adds_node_and_edge_from_form() -> None:
+    """搭建器最核心的交互：选类型 → 参数框跟着变 → 添加后节点和边都进来。"""
+    app = _run("workflow_builder")
+
+    app.selectbox(key="builder_kind").set_value("PROCESS · 处理")
+    app.run()
+    _no_exception(app)
+
+    # 关键回归：换类型后参数框必须出现（用 st.form 包起来时这里会是空的）
+    assert any("assign" in item.label for item in app.text_input)
+
+    app.text_input(key="p_PROCESS_assign").set_value("total = 1")
+    app.selectbox(key="builder_source").set_value("start · 开始")
+    app.run()
+
+    app = _button(app, "添加到图").click().run()
+    _no_exception(app)
+
+    nodes = app.session_state["builder_nodes"]
+    edges = app.session_state["builder_edges"]
+    assert [n["kind"] for n in nodes] == ["START", "PROCESS"]
+    assert edges == [{"from": "start", "to": "process_1"}]
+
+
+def test_builder_requires_join_key_for_join_edges() -> None:
+    """汇合边不填 join_key 必须当场拦下，不能等执行时才报。"""
+    app = _run("workflow_builder")
+    app.selectbox(key="builder_edge_type").set_value("join")
+    app.run()
+    app = _button(app, "添加到图").click().run()
+    assert any("join_key" in error.value for error in app.error)
+    assert len(app.session_state["builder_nodes"]) == 1  # 没被加进去
+
+
+# ---------------------------------------------------------------- 报告页
+
+
+def test_report_page_generates_tests_and_code() -> None:
+    app = _run("report_page", _ODD_EVEN)
+
+    app = _button(app, "生成测试报告").click().run()
+    _no_exception(app)
+    report = app.session_state.get("test_report")
+    assert report is not None
+    assert report.total == report.passed + report.failed
+
+    app = _button(app, "生成代码").click().run()
+    code = app.session_state.get("code")
+    assert code and "def solve" in code
+
+
+# ---------------------------------------------------------------- 执行页：输入分流
+
+
+def test_only_input_nodes_are_asked_as_parameters() -> None:
+    """回放页只该问 INPUT 节点要的东西。
+
+    事故：判断素数那张图摆出三个输入框 —— ``n``（该填）、``i``（试除计数器）、
+    ``is_prime``（中间结论）。用户看不出后两个是干嘛的，因为它们本来就不该问人。
+
+    注意 ``tests/fixtures/ir/prime.flow.json`` **只声明了 n**（i / is_prime 靠赋值
+    隐式产生），所以这里照真实生成产物的样子内联造一张：三个都声明，但只有 n 有 INPUT。
+    """
+    from interface.execution_page import split_variables
+    from ir.flow_ir import parse_graph
+
+    graph = parse_graph(_PRIME_PAYLOAD)
+    asked, internal = split_variables(graph)
+    assert asked == ["n"]
+    assert set(internal) == {"is_prime", "i"}
+
+
+def test_falls_back_to_all_variables_when_graph_has_no_input_node() -> None:
+    """纯计算图（没有 INPUT）如果也过滤，就一个可改的东西都不剩了。"""
+    from interface.execution_page import split_variables
+    from ir.flow_ir import parse_graph
+
+    graph = parse_graph(
+        {
+            "schema_version": "1.0",
+            "domain": "flowchart",
+            "name": "全靠默认值",
+            "nodes": [
+                {"id": "s", "kind": "START"},
+                {"id": "c", "kind": "PROCESS", "params": {"assign": "y = x * 2"}},
+                {"id": "o", "kind": "OUTPUT", "params": {"expr": "y"}},
+                {"id": "e", "kind": "END"},
+            ],
+            "edges": [
+                {"from": "s", "to": "c"},
+                {"from": "c", "to": "o"},
+                {"from": "o", "to": "e"},
+            ],
+            "variables": {"x": {"type": "int", "default": 3}, "y": {"type": "int", "default": 0}},
+            "provenance": {"source": "manual", "confidence": 1.0, "needs_review": False},
+        }
+    )
+    asked, internal = split_variables(graph)
+    assert asked == ["x", "y"]
+    assert internal == []
+
+
+
+def test_execution_page_shows_one_input_for_prime_graph() -> None:
+    """端到端：素数图的回放页只应该有一个输入框，标签是「n（整数）」。
+
+    这条是替用户问的 —— 他截图问"i 是啥"，说明界面上真的摆了个 i。
+    """
+    app = _run("execution_page", _PRIME)
+    _no_exception(app)
+
+    labels = [w.label for w in app.number_input]
+    assert labels == ["n（整数）"], f"输入框不该出现内部变量，实际：{labels}"
+    assert not [w for w in app.checkbox], "is_prime 不该做成勾选框"
+
+    # 内部变量不能凭空消失：收进折叠区的表格里，让人查得到"这个 i 从几开始"
+    frames = [df.value for df in app.dataframe]
+    assert frames, "内部变量要有个去处"
+    assert set(frames[0]["变量"]) == {"i", "is_prime"}

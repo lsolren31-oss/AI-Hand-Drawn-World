@@ -22,6 +22,20 @@ def _todo(task: str, owner: str) -> NotImplementedError:
     return NotImplementedError(f"尚未实现（任务 {task}，负责人：{owner}）")
 
 
+class _ServiceExecutor:
+    """把 ``AppService.execute`` 适配成 ``test_generator`` 期望的 ``.run(graph, inputs)``。
+
+    只做签名适配，不含任何业务逻辑 —— 测试用例执行必须走和真实执行完全相同的路径，
+    否则"测试过了但跑不起来"这类事故就会从这里长出来。
+    """
+
+    def __init__(self, service: AppService) -> None:
+        self._service = service
+
+    def run(self, graph: FlowGraph, inputs: dict | None = None):
+        return self._service.execute(graph, inputs or {})
+
+
 class AppService:
     """界面层唯一入口。
 
@@ -31,12 +45,26 @@ class AppService:
 
     # ---------- 输入 → IR ----------
     def create_from_text(self, text: str, domain: Domain) -> FlowGraph:
-        """文字描述 → FlowGraph。"""
-        raise _todo("B3 / B4", "成员 B")
+        """文字描述 → FlowGraph。
+
+        实现于 B3/B4：走 LLM 结构化输出（``inputs/text_adapter.py``），
+        无 key 时自动回落缓存 / 兜底模板，断网也能演示。
+
+        异常语义：``TextAdapterError`` 表示"这句话既没被模型读懂、也没命中模板"，
+        调用方（界面）应把它当成"需要人补"的提示，而不是崩溃。
+        """
+        from inputs.text_adapter import to_graph  # 延迟 import：门面保持轻量
+
+        return to_graph(text, domain)
 
     def create_from_image(self, image_bytes: bytes, domain: Domain) -> FlowGraph:
-        """手绘图片 → FlowGraph（``provenance.needs_review`` 通常为 True）。"""
-        raise _todo("B12", "成员 B")
+        """手绘图片 → FlowGraph（``provenance.needs_review`` 通常为 True）。
+
+        实现于 B12：先走 CV（离线），CV 明确失败且配了 VLM 时才走视觉模型。
+        """
+        from inputs.sketch_adapter import to_graph  # 延迟 import：门面保持轻量
+
+        return to_graph(image_bytes, domain)
 
     # ---------- 校验 / 执行 ----------
     def validate(self, graph: FlowGraph) -> list[Issue]:
@@ -73,12 +101,20 @@ class AppService:
 
     # ---------- 生成 ----------
     def generate_code(self, graph: FlowGraph) -> str:
-        """生成可运行的 Python 代码文本。"""
-        raise _todo("B5 / B6", "成员 B")
+        """生成可运行的 Python 代码文本。
+
+        实现于 B5/B6：flowchart 走结构化代码生成（顺序 / if-else / while / for），
+        workflow 生成编排脚本（并行、汇合、重试交给受控执行器）。
+        """
+        from engines.code_generator import generate  # 延迟 import：门面保持轻量
+
+        return generate(graph)
 
     def generate_tests(self, graph: FlowGraph) -> TestReport:
-        """自动生成测试用例并跑完，返回测试报告。"""
-        raise _todo("B7", "成员 B")
+        """自动生成测试用例并跑完，返回测试报告（实现于 B7）。"""
+        from engines.test_generator import run_and_verify  # 延迟 import：门面保持轻量
+
+        return run_and_verify(graph, _ServiceExecutor(self))
 
     # ---------- 存储 ----------
     def save_project(self, graph: FlowGraph, name: str) -> str:

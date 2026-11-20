@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0",
+  "domain": "flowchart",
+  "name": "判断素数",
+  "nodes": [
+    { "id": "start", "kind": "START", "label": "开始", "position": { "x": 0, "y": 150 } },
+    {
+      "id": "in_n",
+      "kind": "INPUT",
+      "label": "输入 n",
+      "params": { "var": "n" },
+      "position": { "x": 170, "y": 150 }
+    },
+    {
+      "id": "init_flag",
+      "kind": "PROCESS",
+      "label": "is_prime = n >= 2",
+      "params": { "assign": "is_prime = n >= 2" },
+      "position": { "x": 340, "y": 150 }
+    },
+    {
+      "id": "init_i",
+      "kind": "PROCESS",
+      "label": "i = 2",
+      "params": { "assign": "i = 2" },
+      "position": { "x": 520, "y": 150 }
+    },
+    {
+      "id": "loop",
+      "kind": "WHILE",
+      "label": "i * i <= n and is_prime ?",
+      "params": { "expr": "i * i <= n and is_prime" },
+      "position": { "x": 700, "y": 130 }
+    },
+    {
+      "id": "cond_div",
+      "kind": "CONDITION",
+      "label": "n % i == 0 ?",
+      "params": { "expr": "n % i == 0" },
+      "position": { "x": 890, "y": 40 }
+    },
+    {
+      "id": "set_false",
+      "kind": "PROCESS",
+      "label": "is_prime = False",
+      "params": { "assign": "is_prime = False" },
+      "position": { "x": 1070, "y": 40 }
+    },
+    {
+      "id": "inc_i",
+      "kind": "PROCESS",
+      "label": "i = i + 1",
+      "params": { "assign": "i = i + 1" },
+      "position": { "x": 890, "y": 280 }
+    },
+    {
+      "id": "out",
+      "kind": "OUTPUT",
+      "label": "输出 is_prime",
+      "params": { "expr": "is_prime" },
+      "position": { "x": 1070, "y": 160 }
+    },
+    { "id": "end", "kind": "END", "label": "结束", "position": { "x": 1240, "y": 160 } }
+  ],
+  "edges": [
+    { "from": "start", "to": "in_n" },
+    { "from": "in_n", "to": "init_flag" },
+    { "from": "init_flag", "to": "init_i" },
+    { "from": "init_i", "to": "loop" },
+    { "from": "loop", "to": "cond_div", "label": "True", "type": "conditional" },
+    { "from": "loop", "to": "out", "label": "False", "type": "conditional" },
+    { "from": "cond_div", "to": "set_false", "label": "True", "type": "conditional" },
+    { "from": "cond_div", "to": "inc_i", "label": "False", "type": "conditional" },
+    { "from": "set_false", "to": "loop" },
+    { "from": "inc_i", "to": "loop" },
+    { "from": "out", "to": "end" }
+  ],
+  "variables": {
+    "n": { "type": "int", "default": 7 }
+  },
+  "provenance": { "source": "text", "confidence": 0.88, "needs_review": false }
+}

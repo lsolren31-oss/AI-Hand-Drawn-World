@@ -82,6 +82,14 @@ class Settings:
     llm_max_retries: int = 1          # B3 要求：失败自动重试 1 次
     llm_temperature: float = 0.0
 
+    # ---------- VLM（手绘读图，可选通道） ----------
+    # 不配 key 时整条 VLM 通道静默关闭，手绘链路仍走原有 CV 路径，CI 不受影响。
+    vlm_api_key: str = ""
+    vlm_base_url: str = ""            # 空 = 按 model 前缀猜服务商默认地址
+    vlm_model: str = ""               # 例如 deepseek-flash / qwen-vl-plus
+    vlm_timeout: int = 180            # 多模态单次调用较慢，比文本 LLM 放宽
+    vlm_max_side: int = 1400          # 送图前把长边压到这个尺寸，省 token
+
     # ---------- 其它 ----------
     log_level: str = "INFO"
     debug: bool = False
@@ -91,6 +99,11 @@ class Settings:
     def llm_ready(self) -> bool:
         """是否具备调用 LLM 的最低条件（有 key）。"""
         return bool(self.llm_api_key)
+
+    @property
+    def vlm_ready(self) -> bool:
+        """是否具备调用 VLM 的最低条件（key 与模型名都填了）。"""
+        return bool(self.vlm_api_key and self.vlm_model)
 
     def ensure_dirs(self) -> None:
         """按需创建运行期目录；仅在显式调用时执行，不在 import 阶段跑。"""
@@ -122,6 +135,11 @@ def _build_settings() -> Settings:
         llm_model=_env_str("LLM_MODEL", "gpt-4o-mini"),
         llm_timeout=_env_int("LLM_TIMEOUT", 60),
         llm_max_retries=_env_int("LLM_MAX_RETRIES", 1),
+        vlm_api_key=_env_str("VLM_API_KEY") or _env_str("DASHSCOPE_API_KEY"),
+        vlm_base_url=_env_str("VLM_BASE_URL"),
+        vlm_model=_env_str("VLM_MODEL"),
+        vlm_timeout=_env_int("VLM_TIMEOUT", 180),
+        vlm_max_side=_env_int("VLM_MAX_SIDE", 1400),
         log_level=_env_str("LOG_LEVEL", "INFO").upper(),
         debug=_env_bool("DEBUG", False),
     )
