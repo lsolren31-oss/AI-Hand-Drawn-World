@@ -405,20 +405,18 @@ def test_execution_page_reset_clears_cursor() -> None:
 # ---------------------------------------------------------------- 校正页
 
 
-def test_editor_page_renders_tables_and_live_preview() -> None:
-    """高级模式：三张表（节点 / 边 / 变量）+ 实时预览。
+def test_editor_page_has_no_advanced_mode() -> None:
+    """「高级（改表）」已按用户要求删除：不再有三张 IR 表、也没有模式切换。
 
-    D14 起校正页默认进简单模式，所以这条要先切过去 —— 直接断言三张表等于
-    默认值绑死在某个模式上，下次改默认就又红一遍。
+    用户原话是"把高级删除"。这条挡的是有人哪天顺手把表格又加回来 ——
+    三张表就是当初"太麻烦"的起点。
     """
     app = _run("editor_page", _ODD_EVEN)
     _no_exception(app)
 
-    app.radio(key="editor_mode").set_value("高级（改表）").run()
-    _no_exception(app)
-
-    # 三张表：节点 / 边 / 变量
-    assert len(app.data_editor) == 3
+    assert len(app.radio) == 0, "不该有「简单 / 高级」切换"
+    assert len(app.data_editor) == 1  # 只剩折叠起来的变量表
+    assert app.data_editor[0].key.startswith("simple_vars_"), app.data_editor[0].key
     # 合法图不该报结构错误
     assert not any("结构错误（Sxxx）" in block.value for block in app.markdown)
 

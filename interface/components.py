@@ -692,9 +692,16 @@ def graph_svg(
         if clickable:
             parts.append(f'<g class="s2w-node" data-node="{esc(node.id)}">')
         if hot:
+            # 选中的框：贴着形状包一圈软光 + 一圈描边。不用大椭圆——宽节点
+            # （如 `going_down(S-1)`）配椭圆会在文字后面变成一团模糊虚影。
+            pad = max(4.0, 4.0 * shrink)
             parts.append(
-                f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{w * 0.62:.1f}" '
-                f'ry="{h * 0.78:.1f}" fill="{pal["accent"]}" opacity="0.14"/>'
+                f'<rect x="{cx - w / 2 - pad:.1f}" y="{cy - h / 2 - pad:.1f}" '
+                f'width="{w + 2 * pad:.1f}" height="{h + 2 * pad:.1f}" rx="{9 + pad:.1f}" '
+                f'fill="{pal["accent"]}" opacity="0.08"/>'
+                f'<rect x="{cx - w / 2 - pad:.1f}" y="{cy - h / 2 - pad:.1f}" '
+                f'width="{w + 2 * pad:.1f}" height="{h + 2 * pad:.1f}" rx="{9 + pad:.1f}" '
+                f'fill="none" stroke="{pal["accent"]}" stroke-width="1.5" opacity="0.65"/>'
             )
         parts.append(_shape(node.kind.value, cx, cy, sizes[node.id], pal, hot=hot))
 

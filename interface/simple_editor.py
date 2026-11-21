@@ -268,9 +268,10 @@ def _outgoing_edges(node_id: str, options: dict[str, str], epoch: int) -> None:
     mine = [i for i, edge in enumerate(edges) if str(edge.get("from")) == node_id]
     ids = list(options)
 
-    head = st.columns([0.55, 1.0], vertical_alignment="center")
-    head[0].markdown("下一步")
-    if head[1].button("＋ 连线", key=f"insp_add_edge_{epoch}", help="给这一步再加一个出口"):
+    # 表头与边行用同一套列宽，"＋" 跟每行的 ✕ 对齐，不再孤零零浮在中间
+    head = st.columns([2.2, 0.9, 0.3], vertical_alignment="center")
+    head[0].markdown("**下一步去哪**")
+    if head[2].button("＋", key=f"insp_add_edge_{epoch}", help="加一个出口"):
         options_other = [x for x in ids if x != node_id] or ids
         edges.append(
             {
@@ -351,8 +352,15 @@ def inspector(
     index = nodes.index(row) + 1
 
     with st.container(border=True):
-        st.caption(f"第 {index} 步 / 共 {total} 步")
-        cols = st.columns([1.15, 1.45, 2.0, 0.55], vertical_alignment="center")
+        # 头部一行：第几步 + 删除，和下面控件同一张卡里，别让"删除"单独飘在外面
+        head = st.columns([3, 1], vertical_alignment="center")
+        head[0].markdown(f"**第 {index} 步 · 共 {total} 步**")
+        if head[1].button("删除", key=f"insp_del_node_{epoch}", help="删掉这一步和它两头的连线"):
+            _drop_node(node_id)
+            st.rerun()
+
+        # 类型窄、实现宽；中间"图上写的字"给足一点，别和类型一样窄
+        cols = st.columns([0.85, 1.5, 2.4], vertical_alignment="center")
 
         chosen = cols[0].selectbox(
             "类型",
@@ -381,11 +389,7 @@ def inspector(
         if kind in _HINTS:
             _impl_field(row, kind, epoch, f"insp_{node_id}", cols[2])
         elif kind not in _NO_PARAM_KINDS:
-            cols[2].caption("（这类参数到「高级」里填）")
-
-        if cols[3].button("删除", key=f"insp_del_node_{epoch}", help="删掉这一步和它两头的连线"):
-            _drop_node(node_id)
-            st.rerun()
+            cols[2].caption("（这类节点的参数在「工作流搭建」里配）")
 
         _outgoing_edges(node_id, node_options(nodes), epoch)
 

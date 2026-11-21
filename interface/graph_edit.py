@@ -28,10 +28,15 @@ _HTML = '<div id="root"></div>'
 
 #: 悬停给一点光，让人知道"这个是能点的"。点在服务端重建高亮环，见 ``selected_node``。
 _CSS = """
-#root { width: 100%; overflow-x: auto; overflow-y: hidden; }
+#root { width: 100%; overflow-x: auto; overflow-y: hidden; padding: 6px 16px 4px 4px; }
 #root svg { display: block; }
 .s2w-node { cursor: pointer; }
-.s2w-node:hover { filter: brightness(1.16) drop-shadow(0 0 5px rgba(110, 168, 255, 0.85)); }
+.s2w-node:hover { filter: brightness(1.14) drop-shadow(0 0 5px rgba(110, 168, 255, 0.7)); }
+/* 横向滚动条做细做淡：默认那条又粗又灰，压在节点边上很扎眼 */
+#root::-webkit-scrollbar { height: 8px; }
+#root::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.4); border-radius: 4px; }
+#root::-webkit-scrollbar-thumb:hover { background: rgba(128, 128, 128, 0.6); }
+#root::-webkit-scrollbar-track { background: transparent; }
 """
 
 #: 只做两件事：把 SVG 塞进去、给每个节点绑 click。用事件委托也一样，

@@ -106,8 +106,8 @@ def test_graph_svg_highlight_adds_glow_but_only_for_target() -> None:
     graph = _fixture("odd_even")
     plain = graph_svg(graph, mode="dark")
     hot = graph_svg(graph, highlight="cond", mode="dark")
-    assert "<ellipse" not in plain
-    assert hot.count("<ellipse") == 1
+    assert 'opacity="0.08"' not in plain
+    assert hot.count('opacity="0.08"') == 1
 
 
 def test_graph_svg_draws_inferred_edges_dashed() -> None:

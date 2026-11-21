@@ -62,7 +62,9 @@ def test_canvas_svg_hides_internal_ids() -> None:
 def test_canvas_svg_glows_on_the_selected_node() -> None:
     plain = graph_edit.svg_for_canvas(ODD_EVEN, None)
     hot = graph_edit.svg_for_canvas(ODD_EVEN, "cond")
-    assert hot.count("<ellipse") > plain.count("<ellipse")
+    # 选中项多出一圈软光（软光矩形 + 描边矩形）
+    assert 'opacity="0.08"' not in plain
+    assert hot.count('opacity="0.08"') == 1
 
 
 def test_canvas_svg_is_empty_for_an_empty_graph() -> None:

@@ -1,30 +1,19 @@
 """人工校正页（C4，工作量最大的一页）。
 
-**两种编辑方式，同一份数据**：
+**在图上直接改**：左边是画布，点哪个框，下面那一条就变成那一步的设置
+（它是什么 / 图上的字 / 具体做什么 / 下一步去哪）。没有一长串表格，没有 JSON，
+一次只出现一个节点的控件。
 
-| 方式 | 给谁用 | 长什么样 |
-|---|---|---|
-| 简单（默认） | 画了图、想让图变对的人 | 左图右面板：点图上哪个框，右边就改哪个框 |
-| 高级 | 写程序的人 | 节点表 / 边表 / 变量表，直接改 `params` JSON 与 `from`/`to` |
-
-简单模式是"把 IR 藏起来"，不是另一套模型：两边读写 `session_state` 里同一批行，
-也走同一个 `_payload` → `parse_graph_soft` → 实时校验。否则"简单模式改出来的图"
-和"高级模式改出来的图"迟早不一致。
-
-流程图的 IR 里节点、边、变量各是一张表：
-
-| 表 | 作用 |
-|---|---|
-| 节点表 | id / kind / label / params（JSON 文本） |
-| 边表 | from / to / label / type / join_key / 是否为推断 |
-| 变量表 | name / type / default —— 执行页据此生成输入控件 |
+"把 IR 藏起来"不是另一套模型：面板读写 `session_state` 里同一批行
+（``editor_nodes`` / ``editor_edges`` / ``editor_vars``），也走同一个
+``_payload`` → ``parse_graph_soft`` → 实时校验。
 
 **两个刻意的设计选择**：
 
 1. **改表不立刻写回会话里的图**。编辑只影响"草稿 payload"，点「应用修改」才写回。
    否则每敲一个字就重建图、重置执行结果，用户会觉得页面在抽搐。
    但校验是**实时**的 —— 每次都拿草稿跑一遍 ``parse_graph_soft``，
-   错了立刻在右栏标出来。
+   错了立刻标出来。
 2. **草稿永远存得下**。结构不合法时 ``FlowGraph`` 构造不出来，
    这时走 ``project_store.save_payload`` 存原始 JSON，不让用户丢工作。
 """
@@ -34,20 +23,17 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import pandas as pd
 import streamlit as st
 
 from interface import components as c
 from interface import graph_edit, simple_editor, state
 from ir import parse_graph_soft
-from ir.flow_ir import Domain, EdgeType
+from ir.flow_ir import Domain
 from ir.registry import kinds_for
 from storage import project_store as store
 
 __all__ = ["render"]
 
-#: 边表的可选类型
-_EDGE_TYPES = [t.value for t in EdgeType]
 #: 分支 label 的合法取值（IR 只认这两个）
 _BRANCH_LABELS = {"True", "False"}
 
@@ -77,36 +63,16 @@ def render() -> None:
     allowed = [k.value for k in kinds_for(domain)]
     epoch = st.session_state.get("_editor_epoch", 0)
 
-    # 项目名和编辑方式挤一行：这一页的主线是"点图 → 改"，别的都该让位给画布
-    head_l, head_r = st.columns([1.3, 1], gap="medium", vertical_alignment="center")
-    with head_l:
-        how = st.radio(
-            "编辑方式",
-            ["简单（推荐）", "高级（改表）"],
-            horizontal=True,
-            label_visibility="collapsed",
-            help="简单：在图上点着改；高级：直接改 IR 表格与 JSON",
-            key="editor_mode",
-        )
-    with head_r:
-        name = st.text_input(
-            "项目名",
-            value=st.session_state.get("project_name") or graph.name,
-            label_visibility="collapsed",
-            placeholder="项目名",
-        )
-    simple = how.startswith("简单")
+    name = st.text_input(
+        "项目名",
+        value=st.session_state.get("project_name") or graph.name,
+        label_visibility="collapsed",
+        placeholder="项目名",
+    )
 
-    if simple:
-        # 画布要占满整行：图本来就宽，挤进"左 2/3"里会横向截断，看着像画坏了。
-        # 面板放到画布**下面**一整条 —— 一屏之内：上面看图，下面改。
-        canvas_slot = st.container()
-        node_df, edge_df, var_df = simple_editor.frames()
-    else:
-        canvas_slot = None
-        left, right = st.columns([1.45, 1], gap="large")
-        with left:
-            node_df, edge_df, var_df = _editors(graph)
+    # 画布占满整行：图本来就宽，挤进左 2/3 里会横向截断，看着像画坏了。
+    canvas_slot = st.container()
+    node_df, edge_df, var_df = simple_editor.frames()
 
     payload, field_errors = _payload(node_df, edge_df, var_df, graph, name)
 
@@ -115,30 +81,19 @@ def render() -> None:
     errors = field_errors + struct_errors
     issues = svc.validate(draft) if draft is not None else []
 
-    if simple:
-        with canvas_slot:
-            _clickable_canvas(draft or graph)
-        st.session_state["editor_selected"] = simple_editor.inspector(
-            selected=st.session_state.get("editor_selected"),
-            allowed_kinds=allowed,
-            epoch=epoch,
-            total=len(node_df) if node_df is not None else 0,
-        )
-        _metrics(draft or graph, errors, issues)
-        _issues(errors, issues)
-        _actions(payload, draft, errors, name)
-        with st.expander(f"变量（{len(st.session_state['editor_vars'])} 个，一般不用动）"):
-            simple_editor.variables(epoch)
-        return
-
-    with right:
-        _metrics(draft or graph, errors, issues)
-        _issues(errors, issues)
-
-    with left:
-        _actions(payload, draft, errors, name)
-
-    _preview_canvas(draft or graph, node_df)
+    with canvas_slot:
+        _clickable_canvas(draft or graph)
+    st.session_state["editor_selected"] = simple_editor.inspector(
+        selected=st.session_state.get("editor_selected"),
+        allowed_kinds=allowed,
+        epoch=epoch,
+        total=len(node_df) if node_df is not None else 0,
+    )
+    _metrics(draft or graph, errors, issues)
+    _issues(errors, issues)
+    _actions(payload, draft, errors, name)
+    with st.expander(f"变量（{len(st.session_state['editor_vars'])} 个，一般不用动）"):
+        simple_editor.variables(epoch)
 
 
 # ---------------------------------------------------------------- 表格
@@ -185,73 +140,6 @@ def _ensure_rows(graph) -> None:
     ]
     st.session_state["_editor_signature"] = signature
     st.session_state["_editor_epoch"] = st.session_state.get("_editor_epoch", 0) + 1
-
-
-def _editors(graph) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """渲染三张表并返回编辑结果。"""
-    epoch = st.session_state.get("_editor_epoch", 0)
-    domain = graph.domain if isinstance(graph.domain, Domain) else Domain(graph.domain)
-
-    tab_nodes, tab_edges, tab_vars = st.tabs(["节点表", "边表", "变量表"])
-
-    with tab_nodes:
-        st.caption("id 不能含空格；params 是 JSON；判断 / 循环节点必须连两条带 True / False 的出边")
-        node_df = st.data_editor(
-            pd.DataFrame(st.session_state["editor_nodes"]),
-            num_rows="dynamic",
-            width="stretch",
-            height=316,
-            key=f"nodes_editor_{epoch}",
-            column_config={
-                "id": st.column_config.TextColumn("id", required=True, width="small"),
-                "kind": st.column_config.SelectboxColumn(
-                    "类型", options=[k.value for k in kinds_for(domain)], required=True
-                ),
-                "label": st.column_config.TextColumn("显示文字", width="medium"),
-                "params": st.column_config.TextColumn(
-                    "params (JSON)", width="large", help='例如 {"expr": "n % 2 == 0"}'
-                ),
-            },
-        )
-
-    with tab_edges:
-        st.caption("分支边：label 填 True / False，type 自动纠正为 conditional；汇合边必须填 join_key")
-        edge_df = st.data_editor(
-            pd.DataFrame(st.session_state["editor_edges"]),
-            num_rows="dynamic",
-            width="stretch",
-            height=316,
-            key=f"edges_editor_{epoch}",
-            column_config={
-                "from": st.column_config.TextColumn("from", width="small"),
-                "to": st.column_config.TextColumn("to", width="small"),
-                "label": st.column_config.TextColumn("label", width="small", help="True / False"),
-                "type": st.column_config.SelectboxColumn("type", options=_EDGE_TYPES),
-                "join_key": st.column_config.TextColumn("join_key", width="small"),
-                "inferred": st.column_config.CheckboxColumn(
-                    "推断", help="算法猜出来的边，勾上会在图上用虚线显示"
-                ),
-            },
-        )
-
-    with tab_vars:
-        st.caption("声明式变量：执行页会按 type 自动生成输入控件（int → 数字框，str → 文本框）")
-        var_df = st.data_editor(
-            pd.DataFrame(st.session_state["editor_vars"]),
-            num_rows="dynamic",
-            width="stretch",
-            height=200,
-            key=f"vars_editor_{epoch}",
-            column_config={
-                "name": st.column_config.TextColumn("变量名", width="small"),
-                "type": st.column_config.SelectboxColumn(
-                    "类型", options=["int", "float", "str", "bool"]
-                ),
-                "default": st.column_config.TextColumn("默认值", width="small"),
-            },
-        )
-
-    return node_df, edge_df, var_df
 
 
 # ---------------------------------------------------------------- 草稿 → payload
@@ -375,21 +263,8 @@ def _parse_scalar(raw: Any) -> Any:
 # ---------------------------------------------------------------- 右栏
 
 
-def _focus_id(node_df) -> str | None:
-    """右栏的"聚焦节点"下拉，返回要高亮的节点 id。
-
-    下拉里显示节点上写的字，不显示 id —— 简单模式已经把所有 id 藏起来了，
-    这里露一个 ``n3`` 等于前功尽弃。
-    """
-    rows_clean = c.clean_records(node_df)
-    options = simple_editor.node_options(rows_clean)
-    text_to_id = {text: node_id for node_id, text in options.items()}
-    focus = st.selectbox("聚焦节点", ["（不聚焦）", *text_to_id], key="editor_focus")
-    return None if focus.startswith("（") else text_to_id[focus]
-
-
 def _metrics(graph, errors: list[str], issues) -> None:
-    """右栏最上面那排数字：改一处就重算，扫一眼就知道还剩几处不通。"""
+    """那排数字：改一处就重算，扫一眼就知道还剩几处不通。"""
     c.section("体检", "指标实时算")
 
     error_count = len(errors)
@@ -457,16 +332,6 @@ def _clickable_canvas(graph) -> None:
     if chosen != selected:
         st.session_state["editor_selected"] = chosen
         st.rerun()
-
-
-def _preview_canvas(graph, node_df) -> None:
-    """整行宽的流程图预览 + 聚焦节点下拉（选中的节点会在图上发光）。"""
-    head, pick = st.columns([2.4, 1], gap="large")
-    with head:
-        c.section("实时预览", "表格每改一处，这张图立刻重画")
-    with pick:
-        focus = _focus_id(node_df)
-    c.graph_canvas(graph, highlight=focus)
 
 
 def _issue_block(title: str, rows: list[str], tone: str) -> None:
