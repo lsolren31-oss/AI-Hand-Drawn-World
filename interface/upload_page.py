@@ -1,11 +1,14 @@
-"""上传 / 拍摄页（C3）。
+"""上传页（C3）。
 
-四条入口都通向同一个出口 —— 拿到一张 ``FlowGraph`` 放进会话：
+三条入口都通向同一个出口 —— 拿到一张 ``FlowGraph`` 放进会话：
 
 1. **上传图片**（``st.file_uploader``）
-2. **拍照**（``st.camera_input``，真调摄像头，不是占位）
-3. **文字描述**（走文本通道）
-4. **手动建图**（识别不稳时的兜底，答辩现场救命用）
+2. **文字描述**（走文本通道）
+3. **手动建图**（识别不稳时的兜底，答辩现场救命用）
+
+> 原先还有一路 ``st.camera_input`` 实时拍照，已按需求移除：内网 http 下浏览器
+> 一律禁摄像头（安全策略，不是应用问题），留着只能让人看到一个"点不动的按钮"。
+> 手机上拍好再走「上传图片」结果完全一样。
 
 识别结果一律看 ``graph.provenance.needs_review``：为 ``True`` 就把用户往校正页推，
 并且明确告诉他"置信度多少、有几条边是猜的"。不提示清楚，用户会把错图当结果用。
@@ -33,13 +36,13 @@ def render() -> None:
 
     c.hero(
         "把一张手绘草图，变成能跑的流程",
-        "拍照或上传流程图，自动识别成统一 IR；识别不准也没关系，"
+        "上传流程图或直接用文字描述，自动识别成统一 IR；识别不准也没关系，"
         "下一步可以逐节点人工校正，草稿永远不会丢。",
         eyebrow="Step 01 · 输入",
         grad="能跑的流程",
         badges=[
             ("已降级 · 兜底数据" if degraded else "真实引擎", "warn" if degraded else "ok"),
-            ("支持 图片 / 拍照 / 文字 / 手动", "mute"),
+            ("支持 图片 / 文字 / 手动", "mute"),
         ],
     )
 
@@ -49,7 +52,7 @@ def render() -> None:
         col_cta, col_hint = st.columns([1, 1.7])
         if col_cta.button("✏️ 手绘画板 →", width="stretch", key="go_board"):
             state.goto("board")
-        col_hint.caption("自己画比拍照更准：画布上画什么，就生成什么，不靠猜。")
+        col_hint.caption("自己画比识别更准：画布上画什么，就生成什么，不靠猜。")
 
         domain_label = st.radio(
             "输出类型",
@@ -59,29 +62,20 @@ def render() -> None:
         )
         domain = _DOMAIN_LABEL[domain_label]
 
-        tab_img, tab_cam, tab_text, tab_manual = st.tabs(
-            ["上传图片", "拍照", "文字描述", "手动建图"]
-        )
+        tab_img, tab_text, tab_manual = st.tabs(["上传图片", "文字描述", "手动建图"])
 
         with tab_img:
             uploaded = st.file_uploader(
                 "拖入流程图照片或扫描件",
                 type=["png", "jpg", "jpeg", "webp", "bmp"],
-                help="支持 PNG / JPG / WEBP / BMP；手绘、白板拍照、截图都行",
+                help="支持 PNG / JPG / WEBP / BMP；手绘、白板照片、截图都行",
             )
             if uploaded is not None:
                 st.image(uploaded, width="stretch")
                 if st.button("开始识别", type="primary", width="stretch", key="go_img"):
                     _from_image(svc, uploaded.getvalue(), domain)
             else:
-                c.empty_state("还没有图片", "把手机拍的照片拖进来，或切到「拍照」直接拍")
-
-        with tab_cam:
-            shot = st.camera_input("对着纸面拍一张", help="需要浏览器授权摄像头")
-            if shot is not None and st.button(
-                "识别这张照片", type="primary", width="stretch", key="go_cam"
-            ):
-                _from_image(svc, shot.getvalue(), domain)
+                c.empty_state("还没有图片", "把手机拍好的照片拖进来，或切到「文字描述」直接写流程")
 
         with tab_text:
             text = st.text_area(

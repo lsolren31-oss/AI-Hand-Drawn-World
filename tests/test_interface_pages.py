@@ -224,6 +224,21 @@ def test_upload_page_links_to_board() -> None:
     assert _button(app, "✏️ 手绘画板 →") is not None
 
 
+def test_upload_page_has_three_tabs_and_no_camera_input() -> None:
+    """上传页只留 图片 / 文字 / 手动 三个入口，且不得出现摄像头控件。
+
+    实时拍照（``st.camera_input``）已按要求移除：内网 http 下浏览器一律禁摄像头
+    （Chrome 安全策略），页面上只会剩一个点不动的按钮，比没有更糟。
+    这条同时锁住反方向——别哪天顺手把「文字描述」「手动建图」也一起删了。
+    """
+    app = _run("upload_page")
+    _no_exception(app)
+
+    assert [tab.label for tab in app.get("tab")] == ["上传图片", "文字描述", "手动建图"]
+    assert len(app.get("camera_input")) == 0
+    assert len(app.get("file_uploader")) == 1
+
+
 def test_upload_page_text_channel_builds_circle_area_graph() -> None:
     """端到端回归：事故原话必须得到"圆的面积"，不是"判断奇偶数"。
 

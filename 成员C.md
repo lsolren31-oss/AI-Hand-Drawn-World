@@ -171,7 +171,7 @@ TestReport: total: int, passed: int, failed: int,
 | 要素 | 要求 |
 |---|---|
 | 上传 | `st.file_uploader` 接收 png/jpg；显示缩略图 |
-| 摄像头 | `st.camera_input`（真支持，不用"占位"） |
+| 摄像头 | ~~`st.camera_input`（真支持，不用"占位"）~~ **已移除**：内网 http 下浏览器禁摄像头，页面上只会留一个点不动的按钮。手机拍好走「上传」即可 |
 | 生成 | 调 `SERVICE.create_from_image(bytes, domain)`，用 `st.spinner` 显示"识别中" |
 | 分流 | 返回 `graph.provenance.needs_review == True` → 提示"识别置信度 X，请人工校正"并跳校正页 |
 | 备选 | 提供"跳过识别，直接手动建图"入口（演示时手绘识别不稳的兜底） |

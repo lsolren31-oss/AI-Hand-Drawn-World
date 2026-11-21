@@ -71,7 +71,7 @@
 ## 成员 C · 界面与交付
 
 - [x] D1 · C1 页面骨架与路由 + C2 Mock 服务（`interface/app.py` 六页路由；`mock_service.py` 已是"真实门面 + 兜底"）
-- [x] D2 · C3 上传 / 拍摄页（`upload_page.py`：图片 / 拍照 / 文字 / 手动建图四条入口）
+- [x] D2 · C3 上传页（`upload_page.py`：图片 / 文字 / 手动建图三条入口；实时拍照入口已按需求移除）
 - [x] D3 · C4 人工校正页（`editor_page.py`：节点 / 边 / 变量三表 + 实时预览 + 结构体检）
 - [x] D4 · C6 执行可视化页（`execution_page.py`：单步 / 自动播放 / 失败事件定位）
 - [x] D5 · C5 表单式工作流搭建器（`workflow_builder.py`：加节点 + 连边 + 预览）
