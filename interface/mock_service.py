@@ -288,6 +288,19 @@ class MockAppService:
             self._record("代码生成", exc)
             return _skeleton_code(graph)
 
+    def implement(self, graph: FlowGraph):
+        """补全实现：**不降级**。
+
+        这一步要么真补（规则 + 模型），要么如实告诉用户"模型没配/超时了"——
+        返回一张假的"已补全"图，会让界面显示"补全成功"而代码里全是占位，
+        比失败更误导。所以只兜住意外异常并把它记进降级计数，交回原图。
+        """
+        try:
+            return self._backend.implement(graph)
+        except Exception as exc:  # noqa: BLE001
+            self._record("补全实现", exc)
+            raise
+
     def generate_tests(self, graph: FlowGraph) -> TestReport:
         """优先真实测试生成；未就绪时给脚本报告。
 

@@ -95,9 +95,13 @@ def split_variables(graph: FlowGraph) -> tuple[list[str], list[str]]:
     ``i`` 从 2 开始由循环自己加，``is_prime`` 由第一个节点赋值，执行时引擎会用
     ``variables`` 里的 default 初始化它们。
 
-    例外：图里一个 INPUT 都没有时（纯计算图，变量全靠默认值），
-    退回"全部当输入"，否则用户一个可改的东西都没有。
+    例外：图里一个 INPUT 都没有时（纯计算图，变量全靠默认值），退回
+    ``code_generator.entry_inputs`` —— 也就是"在任一赋值之前就被读取"的那些。
+    手绘图正是这种：判断框写着 `S=0?`，但图上根本没画输入框。
+    退回"全部当输入"会连中间结果一起问，和生成的脚本收的参数也对不上。
     """
+    from engines.code_generator import entry_inputs
+
     declared = list(graph.variables)
     asked: list[str] = []
     for node in graph.nodes:
@@ -107,7 +111,9 @@ def split_variables(graph: FlowGraph) -> tuple[list[str], list[str]]:
         if isinstance(var, str) and var in graph.variables and var not in asked:
             asked.append(var)
     if not asked:
-        return declared, []
+        asked = [name for name in entry_inputs(graph) if name in graph.variables]
+        if not asked:
+            return declared, []  # 一个都判不出来时宁可全给，也别让用户没得改
     return asked, [name for name in declared if name not in asked]
 
 

@@ -246,6 +246,41 @@ def test_upload_page_links_to_board() -> None:
     assert _button(app, "✏️ 手绘画板 →") is not None
 
 
+def test_upload_page_offers_implement_and_runs_it_in_place(monkeypatch) -> None:
+    """出图之后能就地「补全实现」，并把补全后的图换进会话。
+
+    补全是"图 → 真程序"的关键一步：框里写着「得到一个方案」，不补全的话生成的
+    `step2 = '得到一个方案'` 一步真计算都没有。这里用假实现验证**接线**——
+    真实补全要联网、要 1~3 分钟，不能进 CI。
+    """
+    from engines.implementer import ImplementReport, NodeEdit
+
+    def fake_implement(self, graph):
+        new = graph.model_copy(deep=True)
+        new.variables["方案"] = {"type": "int", "default": 0}
+        report = ImplementReport(edits=[
+            NodeEdit("init", "判断奇偶", "model", "step1 = '判断奇偶'", "方案 = 1", "")
+        ])
+        return new, report
+
+    monkeypatch.setattr("services.AppService.implement", fake_implement, raising=True)
+
+    app = _run("upload_page", _ODD_EVEN, service="AppService()")
+    _no_exception(app)
+    button = _button(app, "补全实现")
+    assert button is not None, "补全实现必须和「生成代码」并排出现"
+
+    app = button.click().run()
+    _no_exception(app)
+
+    report = app.session_state.get("impl_report")
+    assert report is not None and report.changed == 1
+    assert "补全" in report.summary()
+    # 换图时清掉的旧代码不该残留：新图配旧代码比不给代码更误导
+    assert (app.session_state.get("code") or "") == ""
+    assert "方案" in app.session_state.get("graph").variables
+
+
 def test_upload_page_generates_code_in_place() -> None:
     """出图之后**就地**能生成代码，不用再绕到报告页。
 
@@ -580,8 +615,13 @@ def test_only_input_nodes_are_asked_as_parameters() -> None:
     assert set(internal) == {"is_prime", "i"}
 
 
-def test_falls_back_to_all_variables_when_graph_has_no_input_node() -> None:
-    """纯计算图（没有 INPUT）如果也过滤，就一个可改的东西都不剩了。"""
+def test_falls_back_to_entry_variables_when_graph_has_no_input_node() -> None:
+    """纯计算图（没有 INPUT）退回"入口处就被读取的变量"，而不是全部变量。
+
+    ``y`` 在第一个处理节点就被赋值，问它没有意义 —— 而且和生成的脚本收的参数
+    对不上（脚本只把 ``x`` 当入参）。问多了用户照样能跑，但两处口径不一致
+    迟早会变成"页面上填了 y=9，下载的脚本根本不认这个参数"。
+    """
     from interface.execution_page import split_variables
     from ir.flow_ir import parse_graph
 
@@ -606,8 +646,8 @@ def test_falls_back_to_all_variables_when_graph_has_no_input_node() -> None:
         }
     )
     asked, internal = split_variables(graph)
-    assert asked == ["x", "y"]
-    assert internal == []
+    assert asked == ["x"]
+    assert internal == ["y"]
 
 
 

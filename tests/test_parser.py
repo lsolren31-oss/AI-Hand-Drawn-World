@@ -134,7 +134,7 @@ def test_client_chat_exhausts_retries(monkeypatch):
 def test_client_chat_json_repairs_bad_output(monkeypatch):
     client = LLMClient(settings=_fake_settings())
     outputs = iter(["这不是 JSON", '{"a": 1}'])
-    monkeypatch.setattr(client, "chat", lambda msgs, json_mode=False: next(outputs))
+    monkeypatch.setattr(client, "chat", lambda msgs, json_mode=False, timeout=None: next(outputs))
     assert client.chat_json([{"role": "user", "content": "hi"}]) == {"a": 1}
 
 

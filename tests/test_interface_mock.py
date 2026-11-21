@@ -25,6 +25,7 @@ PUBLIC_METHODS = (
     "create_from_image",
     "validate",
     "execute",
+    "implement",
     "generate_code",
     "generate_tests",
     "save_project",

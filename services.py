@@ -25,9 +25,14 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from engines.errors import GenerationError
 from engines.types import ExecutionResult, Issue, TestReport
 from ir.flow_ir import Domain, FlowGraph
+
+if TYPE_CHECKING:  # 只为类型注解；运行时保持门面轻量（不在模块级拉起 engines 全家）
+    from engines.implementer import ImplementReport
 
 __all__ = ["AppService", "GenerationError"]
 
@@ -137,6 +142,20 @@ class AppService:
         from engines.test_generator import run_and_verify  # 延迟 import：门面保持轻量
 
         return run_and_verify(graph, _ServiceExecutor(self))
+
+    def implement(self, graph: FlowGraph) -> tuple[FlowGraph, ImplementReport]:
+        """把图上的文字补成可执行语句，返回（新图, 补全报告）。
+
+        实现于 B13（``engines/implementer.py``）：**规则优先**（`S = S - 1`、`i++`、
+        `面积 <- 3.14*r*r` 这类直接认，不联网），规则认不出的才批量问模型。
+
+        异常语义：**永不抛**。模型没配 key、调用超时、输出不合规，都只会让对应节点
+        保留占位，原因写在报告的 ``error`` 里 —— 补全是增强步骤，不该让"出图"这条
+        主链路陪着一起失败。调用方据此决定是"提示可人工改"还是"直接展示"。
+        """
+        from engines.implementer import implement as run  # 延迟 import：门面保持轻量
+
+        return run(graph)
 
     # ---------- 存储 ----------
     def save_project(self, graph: FlowGraph, name: str) -> str:

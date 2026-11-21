@@ -13,9 +13,11 @@
 from __future__ import annotations
 
 import pprint
+import re
 from collections import deque
 from typing import Any
 
+from engines.statement_parser import iter_names
 from ir import Domain, FlowGraph, Node, NodeKind
 
 _INDENT = "    "
@@ -265,6 +267,146 @@ def _var_declaration(graph: FlowGraph, name: str) -> tuple[str, Any]:
     return annotation, decl.get("default")
 
 
+#: 声明类型 → 生成代码里用来转命令行的类型名（`object` 一律按文本收）
+_CASTERS = {"int": "int", "float": "float", "str": "str", "bool": "bool", "object": "str"}
+
+
+def _assign_target(node: Node) -> str | None:
+    """取赋值语句的左值名（没有就返回 None）。"""
+    for key in ("assign", "code"):
+        text = node.params.get(key)
+        if not isinstance(text, str):
+            continue
+        match = re.match(r"^\s*([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)", text)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _node_reads(node: Node) -> set[str]:
+    """节点读取的名字。
+
+    **赋值语句的左值不算读取**（`S = S - 1` 左边那个 S 是写），否则"先写后读"会被
+    误判成"有人在入口处读它"。增量赋值 `i += 1` 例外：它本来就先读再加。
+    """
+    names: set[str] = set()
+    target = _assign_target(node)
+    for key, value in node.params.items():
+        if not isinstance(value, str):
+            continue
+        found = set(iter_names(value))
+        if key in ("assign", "code") and target and not re.search(r"\+=", value):
+            found.discard(target)
+        names |= found
+    return names
+
+
+def entry_inputs(graph: FlowGraph) -> list[str]:
+    """**在任一赋值之前就被读取**的变量 —— 它们的值只有外部能给。
+
+    为什么不能用"只读不写"当判据：`S = S - 1` 这种一步既读又写，按"只读"筛就漏了，
+    于是 S 被当成内部变量初始化成 0，程序永远从 0 开始、永远走同一条分支
+    （实测就是这个症状：补全把 `going_down(S-1)` 翻成 `S = S - 1` 之后，
+    S 反而从参数里消失了）。
+
+    做法是从 START 做一次"到达定值"传播：每个节点带着"到这里为止已经定过值的名字"
+    往下走，某节点读到不在集合里的名字 → 那是入口输入。环上靠集合单调增长收敛。
+    """
+    start = graph.start_node
+    if start is None:
+        return []
+
+    reads = {node.id: _node_reads(node) for node in graph.nodes}
+    writes = {node.id: {t} if (t := _assign_target(node)) else set() for node in graph.nodes}
+
+    external: list[str] = []
+    seen: dict[str, frozenset[str]] = {}
+    queue: list[tuple[str, frozenset[str]]] = [(start.id, frozenset())]
+    while queue:
+        node_id, defined = queue.pop()
+        if node_id in seen and seen[node_id] >= defined:
+            continue
+        seen[node_id] = seen.get(node_id, defined) | defined
+        for name in reads.get(node_id, set()) - defined:
+            if name not in external:
+                external.append(name)
+        nxt = defined | writes.get(node_id, set()) | frozenset(external)
+        for edge in graph.out_edges(node_id):
+            queue.append((edge.to, frozenset(nxt)))
+    return external
+
+
+def _input_vars(graph: FlowGraph) -> list[str]:
+    """函数的入参：INPUT 节点要的变量 + 入口处就被读取的变量。
+
+    第二条是手绘图的关键：`S=0?` 里的 S 从外部进来，图上没有任何 INPUT 框。
+    只按"声明了什么"或"没被写过"来判都会漏 —— 见 `entry_inputs` 的说明。
+    """
+    ordered: list[str] = []
+    for node in graph.nodes:
+        if node.kind != NodeKind.INPUT:
+            continue
+        var = str(_param(node, "var", "name"))
+        if var not in ordered:
+            ordered.append(var)
+    for name in entry_inputs(graph):
+        if name not in ordered:
+            ordered.append(name)
+    return ordered
+
+
+def _snapshot_lines(graph: FlowGraph, indent: int) -> list[str]:
+    """图里没有 OUTPUT 框时，结束前把变量终值打出来。
+
+    否则程序跑完一声不响，用户只能认为它坏了。手绘流程图常常只画到"结束"，
+    没有专门的输出框——那就把终态当输出，这是最不容易误解的默认行为。
+    """
+    lines = []
+    for name in graph.variables:
+        lines.append(f"{_INDENT * indent}print(f\"{name} = {{{name}!r}}\")")
+    return lines
+
+
+def _main_block(input_vars: list[str], graph: FlowGraph) -> list[str]:
+    """生成命令行入口：按 solve() 的参数顺序收参数，缺省用声明默认值。"""
+    if not input_vars:
+        return ['if __name__ == "__main__":', f"{_INDENT}solve()", ""]
+    specs = ", ".join(
+        f'("{name}", {_CASTERS.get(_var_declaration(graph, name)[0], "str")})' for name in input_vars
+    )
+    usage = " ".join(input_vars)
+    return [
+        f"_INPUT_SPECS: list[tuple[str, type]] = [{specs}]",
+        "",
+        "",
+        "def _cast(raw: str, kind: type) -> object:",
+        '    """把命令行字符串转成声明类型。bool 不能直接 ``bool("False")``（会得到 True）。"""',
+        "    if kind is bool:",
+        '        return raw.strip().lower() in ("1", "true", "yes", "y", "是")',
+        "    return kind(raw)",
+        "",
+        "",
+        "def _main(argv: list[str] | None = None) -> object:",
+        f'    """命令行入口：按顺序传参，缺省用默认值。例：python 本文件 {usage}"""',
+        "    args = list(sys.argv[1:] if argv is None else argv)",
+        '    if args and args[0] in ("-h", "--help"):',
+        f'        print("用法：python " + __file__ + " {usage}")',
+        "        return None",
+        "    kwargs: dict[str, object] = {}",
+        "    for (name, kind), raw in zip(_INPUT_SPECS, args, strict=False):",
+        "        try:",
+        "            kwargs[name] = _cast(raw, kind)",
+        "        except ValueError:",
+        '            raise SystemExit(f"参数 {name} 需要 {kind.__name__}，收到 {raw!r}") from None',
+        "    return solve(**kwargs)",
+        "",
+        "",
+        'if __name__ == "__main__":',
+        f"{_INDENT}_main()",
+        "",
+    ]
+
+
 def _generate_flowchart(graph: FlowGraph) -> str:
     cycle = _cycle_path(graph)
     if cycle:
@@ -272,12 +414,7 @@ def _generate_flowchart(graph: FlowGraph) -> str:
             "图存在非法环路 " + " → ".join(cycle)
             + "（除 WHILE/FOR 回边外不允许成环），无法生成结构化代码"
         )
-    input_vars: list[str] = []
-    for node in graph.nodes:
-        if node.kind == NodeKind.INPUT:
-            var = str(_param(node, "var", "name"))
-            if var not in input_vars:
-                input_vars.append(var)
+    input_vars = _input_vars(graph)
 
     params = []
     for var in input_vars:
@@ -288,13 +425,20 @@ def _generate_flowchart(graph: FlowGraph) -> str:
     emitter = _FlowchartEmitter(graph)
     emitter.emit_body(1)
 
+    has_output = any(node.kind == NodeKind.OUTPUT for node in graph.nodes)
+    usage = " ".join(input_vars)
     header = [
-        f'"""{graph.name} —— 由 Sketch2World 代码生成器（B5）从 FlowGraph IR 自动生成。"""',
+        f'"""{graph.name} —— 由 Sketch2World 代码生成器（B5）从 FlowGraph IR 自动生成。',
+        "",
+        f"用法：python 本文件 {usage}" if usage else "用法：python 本文件",
+        '"""',
         "from __future__ import annotations",
+        "",
+        "import sys",
         "",
         "",
         f"def solve({signature}) -> object:",
-        f'    """{graph.name}：INPUT 节点作为参数，OUTPUT 节点打印并返回最后一个输出值。"""',
+        f'    """{graph.name}：入参来自 INPUT 框与只读变量，OUTPUT 节点打印并返回最后一个输出值。"""',
     ]
     init_lines = []
     for name in graph.variables:
@@ -303,15 +447,13 @@ def _generate_flowchart(graph: FlowGraph) -> str:
         annotation, default = _var_declaration(graph, name)
         init_lines.append(f"{_INDENT}{name}: {annotation} = {default!r}")
     init_lines.append(f"{_INDENT}_result: object = None")
-    tail = [
-        f"{_INDENT}return _result",
-        "",
-        "",
-        'if __name__ == "__main__":',
-        f"{_INDENT}solve()",
-        "",
-    ]
+    tail = []
+    if not has_output:
+        tail.extend(_snapshot_lines(graph, 1))
+    tail.extend([f"{_INDENT}return _result", "", ""])
+    tail.extend(_main_block(input_vars, graph))
     return "\n".join(header + init_lines + emitter.lines + tail)
+
 
 
 def _generate_workflow(graph: FlowGraph) -> str:
@@ -399,4 +541,4 @@ def generate(graph: FlowGraph) -> str:
     return code
 
 
-__all__ = ["generate", "CodeGenError"]
+__all__ = ["generate", "entry_inputs", "CodeGenError"]

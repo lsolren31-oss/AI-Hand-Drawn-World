@@ -5,10 +5,10 @@
 > 本仓当前状态：**门面整合（A9）与真实服务切换（D9）已完成**。
 > 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
 > 默认服务是「真实门面 + 失败降级」，降级会在侧边栏计数显示。
-> 全量测试 663 passed / 17 skipped，覆盖率 81%。演示彩排：`python main.py demo --check`。
+> 全量测试 790 passed / 2 skipped，覆盖率 81%。演示彩排：`python main.py demo --check`。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 > **这套系统现在做不到什么、为什么刻意不做**：见 [`docs/已知边界.md`](docs/已知边界.md)
-> （34 条：14 条已修留档 + 19 条刻意不做 + 1 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
+> （41 条：17 条已修留档 + 22 条刻意不做 + 2 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
 
 ## 快速开始
 
@@ -176,6 +176,8 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── subflow.py              # ★ 子流程递归执行（深度上限 10）
 │   ├── logic_validator.py      # ★ 逻辑诊断 A8：Exxx 编码，只返回 Issue 不抛异常
 │   ├── code_generator.py       # ★ 代码生成 B5：flowchart 结构化 / workflow 编排脚本
+│   ├── statement_parser.py     # ★ 框里的字 → 语句 B13：伪代码直认，散文不猜
+│   ├── implementer.py          # ★ 补全实现 B13：规则先吃 + 模型兜底 + 白名单卡口
 │   ├── test_generator.py       # ★ 测试生成 B7：边界值用例 + 与解释器交叉验证
 │   ├── handlers/               # ★ 内置节点 handler（15 种全部已实现）
 │   │   ├── control.py          # 控制流：输入/输出/处理/判断/循环
@@ -202,7 +204,8 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── board_graph.py          # ★ 画板 payload → IR（缺开始/结束/分支自动补齐并标 inferred）
 │   ├── text_plan.py            # ★ 文字 → IR：抽 `变量 = 表达式` 拼「输入→计算→输出」
 │   ├── upload_page.py          # 上传 / 文字 / 手动建图（C3）
-│   ├── code_panel.py           # ★ 共用「生成代码」面板：看图 → 看代码 → 下载 .py
+│   ├── code_panel.py           # ★ 共用面板：补全实现 → 生成代码 → 下载 .py → 跑一次
+│   ├── run_panel.py            # ★ 就地试跑：填输入 → 执行 → 看输出（与回放页同一 svc.execute）
 │   ├── editor_page.py          # 人工校正：节点 / 边 / 变量三表 + 实时校验（C4）
 │   ├── workflow_builder.py     # 表单式工作流搭建 + 预览（C5）
 │   ├── execution_page.py       # 执行回放：单步 / 自动播放 / 图上高亮（C6）
@@ -228,6 +231,10 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── test_interface_board_graph.py # ★ 画板 → IR：自动补齐必须标 inferred
 │   ├── test_interface_codegen.py     # ★ 画板图 → 生成代码并 exec 跑一遍
 │   ├── test_service_matrix.py        # ★ A9 联调矩阵：五张图 × 四关 + 代码/解释器对撞
+│   ├── test_statement_parser.py      # ★ 框里文字 → 语句：伪代码直认、散文不猜
+│   ├── test_implementer.py           # ★ 补全实现：规则先吃 / 模型兜底 / 白名单卡口
+│   ├── test_codegen_cli.py           # ★ 生成的脚本能命令行跑：传参 / -h / bool / 终值打印
+│   ├── test_sketch_refine.py         # ★ 识别后处理：三处「结束」不再互相接边
 │   ├── test_execution_limits.py      # ★ D10 配额与事件流截断
 │   ├── test_demo_cases.py            # ★ D11 演示案例：清单契约 + 四关全过 + CLI 门禁
 │   ├── conftest.py             # ★ 全局夹具：默认断网（清 key + 换缓存目录）

@@ -74,10 +74,22 @@ class LLMClient:
                 "未配置 LLM_API_KEY：请复制 .env.example 为 .env 并填入 key 后重试"
             )
 
-    def chat(self, messages: list[dict[str, str]], *, json_mode: bool = False) -> str:
-        """调用 chat completions 返回文本；失败按 llm_max_retries 重试。"""
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        json_mode: bool = False,
+        timeout: float | None = None,
+    ) -> str:
+        """调用 chat completions 返回文本；失败按 llm_max_retries 重试。
+
+        ``timeout`` 缺省用配置里的 ``llm_timeout``。需要长推理的任务（例如把流程图
+        补全成代码，实测 kimi-k3 单次 160 秒）要在调用处显式放大，否则会被默认
+        60 秒砍掉、还白白重试一次。
+        """
         self._check_ready()
         s = self._settings
+        wait = timeout if timeout is not None else s.llm_timeout
         base = (s.llm_base_url or _DEFAULT_BASE_URL).rstrip("/")
         url = f"{base}/chat/completions"
         payload: dict[str, Any] = {
@@ -97,7 +109,8 @@ class LLMClient:
         for attempt in range(1, attempts + 1):
             started = time.monotonic()
             try:
-                resp = requests.post(url, json=payload, headers=headers, timeout=s.llm_timeout)
+                resp = requests.post(url, json=payload, headers=headers, timeout=wait)
+
                 elapsed = time.monotonic() - started
                 if resp.status_code != 200:
                     last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
@@ -125,7 +138,11 @@ class LLMClient:
         raise LLMError(f"LLM 调用失败（已重试 {attempts - 1} 次）：{last_error}")
 
     def chat_json(
-        self, messages: list[dict[str, str]], schema: dict[str, Any] | None = None
+        self,
+        messages: list[dict[str, str]],
+        schema: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         """要求模型输出 JSON 并解析为 dict；schema 仅作为提示约束注入。"""
         msgs = list(messages)
@@ -139,7 +156,7 @@ class LLMClient:
             )
         last_error = ""
         for _ in range(self._settings.llm_max_retries + 1):
-            content = self.chat(msgs, json_mode=True)
+            content = self.chat(msgs, json_mode=True, timeout=timeout)
             try:
                 return extract_json(content)
             except LLMError as exc:

@@ -49,6 +49,7 @@ DEFAULTS: dict[str, Any] = {
     "play_speed": "中",         # 回放速度：慢 / 中 / 快
     "test_report": None,        # TestReport（报告页生成后缓存）
     "code": "",                 # 生成的 Python 代码
+    "impl_report": None,        # 补全实现的报告（engines.implementer.ImplementReport）
     "flash": "",                # 一次性提示（页面切换后展示）
     "board_stamp": 0,           # 画板最近一次「生成」的时间戳（用于去重）
     "board_warnings": [],       # 画板转 IR 时的自动补齐说明
@@ -99,6 +100,7 @@ def set_graph(graph_obj: FlowGraph | None, *, origin: str = "manual") -> None:
     # 生成的代码 / 测试报告同样绑在"这张图"上：换图不清理，报告页会拿旧图的结果冒充新图
     st.session_state["code"] = ""
     st.session_state["test_report"] = None
+    st.session_state["impl_report"] = None
     if graph_obj is None:
         st.session_state["project_id"] = ""
         st.session_state["project_name"] = ""
