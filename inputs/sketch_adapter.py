@@ -752,6 +752,24 @@ def _to_graph_from_reading(
     return graph
 
 
+
+def _relayout(graph: FlowGraph) -> FlowGraph:
+    """把识别出的坐标换成"按拓扑排好的"坐标。
+
+    识别给的 ``position`` 是笔迹位置：节点会重叠、会歪、会挤成一团，而用户要的是
+    **一张规整的流程图**，不是复刻草稿纸。统一重排同时抹掉了 VLM 的坐标误差与
+    各种来源的哨兵值（曾出现 ``y=1e6``）。
+    """
+    from ir.layout import layered_layout
+
+    positions = layered_layout(graph)
+    for node in graph.nodes:
+        point = positions.get(node.id)
+        if point is not None:
+            node.position["x"] = float(point[0])
+            node.position["y"] = float(point[1])
+    return graph
+
 def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
     """整幅手绘图 → FlowGraph（needs_review=True，走人工校正页）。
 
@@ -761,7 +779,7 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
     processed = preprocess(image_bytes)
     recognizer = _safe_recognizer()
     try:
-        return _to_graph_cv(processed, domain, recognizer)
+        graph = _to_graph_cv(processed, domain, recognizer)
     except SketchAdapterError as cv_error:
         reading, why = _try_vlm(processed.corrected)
         if reading is None:
@@ -771,9 +789,10 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
             str(cv_error).splitlines()[0], len(reading.nodes), len(reading.edges),
         )
         try:
-            return _to_graph_from_reading(reading, processed, recognizer, domain)
+            graph = _to_graph_from_reading(reading, processed, recognizer, domain)
         except SketchAdapterError as vlm_error:
             raise SketchAdapterError(
                 "图像处理与 VLM 读图都没能还原这张流程图",
                 [f"CV：{cv_error}", f"VLM：{vlm_error}"],
             ) from vlm_error
+    return _relayout(graph)
