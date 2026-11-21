@@ -308,3 +308,27 @@ def test_nodes_without_edges_report_loudly() -> None:
     cv2.rectangle(img, (560, 110), (800, 210), (0, 0, 0), 3)
     with pytest.raises(SketchAdapterError, match="连线"):
         sketch_to_graph(_encode(img), Domain.FLOWCHART)
+
+
+def test_text_hint_boxes_cluster_one_region_per_label() -> None:
+    """框里手写的字要被聚类成"一个节点一块"，供没有 OCR 时定位。
+
+    手绘框大量不闭合（断笔、字压线），内孔通道认不出节点；字本身是稳定的小连通块，
+    聚类后就能当位置证据。簇尺寸上限是必须的——不加会链式传播，把多个节点黏成一块。
+    """
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    from inputs.image_processor import preprocess
+    from inputs.sketch_adapter import _text_hint_boxes
+
+    img = np.full((300, 900, 3), 255, np.uint8)
+    for cx in (110, 330, 550, 770):
+        cv2.rectangle(img, (cx - 70, 110), (cx + 70, 190), (0, 0, 0), 3)  # 框
+        for k in range(3):  # 框里三个"字"
+            cv2.rectangle(img, (cx - 30 + k * 20, 140), (cx - 18 + k * 20, 162), (0, 0, 0), 2)
+
+    boxes = _text_hint_boxes(preprocess(_encode(img)).binary)
+
+    assert len(boxes) == 4, f"应认出 4 个节点文字区域，实际 {len(boxes)}：{boxes}"
+    xs = [box[0] + box[2] / 2 for box in boxes]
+    assert xs == sorted(xs), "必须按阅读顺序（从左到右）返回"

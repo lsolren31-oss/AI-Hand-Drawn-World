@@ -19,7 +19,7 @@ from itertools import combinations
 from typing import Any
 
 from inputs.edge_detector import _LABEL_MAP, detect_edges
-from inputs.image_processor import _cv2, preprocess
+from inputs.image_processor import ImageProcessError, _cv2, preprocess
 from inputs.shape_detector import (
     DetectedShape,
     detect_filled_shapes,
@@ -413,6 +413,85 @@ def _augment_with_text(
     return binary, reading_order(merged), True
 
 
+#: 文字连通块的判据：超过这个尺寸的墨迹块是框线 / 连线，不是字。
+_TEXT_MAX_AREA = 900
+_TEXT_MAX_SIDE = 52
+
+
+def _merge_by_gap(
+    blocks: list[list[int]], gap_x: float, gap_y: float, max_w: float, max_h: float
+) -> list[list[int]]:
+    """把横向/纵向间隙都不超过阈值的块合并成一个 bbox。
+
+    ``max_w`` / ``max_h`` 是**合并上限**：不加约束会链式传播——A 挨着 B、B 挨着 C，
+    最后半张图黏成一个簇（实测把上方 5 个节点圈进同一个框）。
+    一个节点框的尺寸有上限，超过就不该再合并。
+    """
+    clusters = [list(b) for b in blocks]
+    changed = True
+    while changed:
+        changed = False
+        merged: list[list[int]] = []
+        for box in clusters:
+            for host in merged:
+                dx = max(0, max(box[0], host[0]) - min(box[0] + box[2], host[0] + host[2]))
+                dy = max(0, max(box[1], host[1]) - min(box[1] + box[3], host[1] + host[3]))
+                if dx > gap_x or dy > gap_y:
+                    continue
+                x0, y0 = min(box[0], host[0]), min(box[1], host[1])
+                x1 = max(box[0] + box[2], host[0] + host[2])
+                y1 = max(box[1] + box[3], host[1] + host[3])
+                if (x1 - x0) > max_w or (y1 - y0) > max_h:
+                    continue
+                host[:] = [x0, y0, x1 - x0, y1 - y0]
+                changed = True
+                break
+            else:
+                merged.append(box)
+        clusters = merged
+    return clusters
+
+
+def _text_hint_boxes(binary: Any) -> list[tuple[int, int, int, int]]:
+    """从墨迹里找"文字区域"当位置证据 —— **不需要 OCR**。
+
+    为什么需要这一步：手绘框大量**不闭合**（断笔、字压在框线上），内孔通道在上面
+    直接失效——实测一张 12 节点的真实手绘只认出 1 个节点。而 VLM 不出坐标，
+    位置只能靠算法排，画出来跟原图完全不像（位置对齐 0/12）。
+
+    字本身是稳定的小连通块，且天然落在各自框里。把小块按"一个节点框的尺寸上限"
+    聚类，就得到节点文字所在的区域：实测 12 个节点的真实手绘 → 17 个簇，
+    其中 11 个与节点一一对应。
+
+    Returns:
+        按阅读顺序（先上后下、先左后右）排好的 bbox 列表；块太少时返回空。
+    """
+    if binary is None or getattr(binary, "ndim", 0) != 2:
+        return []
+    try:
+        cv2 = _cv2()  # 主 venv 没有 cv2：这一步只是位置加分项，缺了就退化成空列表
+    except ImageProcessError:
+        return []
+    count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    height, width = binary.shape
+    blocks: list[list[int]] = []
+    for index in range(1, count):
+        x, y, w, h, area = (int(v) for v in stats[index][:5])
+        if x <= 1 or y <= 1 or x + w >= width - 1 or y + h >= height - 1:
+            continue  # 贴边的块是页面边框 / 阴影，不是字
+        if area <= _TEXT_MAX_AREA and max(w, h) <= _TEXT_MAX_SIDE:
+            blocks.append([x, y, w, h])
+    if len(blocks) < 4:
+        return []
+
+    median_h = sorted(b[3] for b in blocks)[len(blocks) // 2]
+    gap_x = max(16.0, 2.2 * median_h)
+    gap_y = max(10.0, 1.2 * median_h)
+    clusters = _merge_by_gap(blocks, gap_x, gap_y, max(140.0, width * 0.32), max(80.0, height * 0.22))
+    boxes = [(c[0], c[1], c[2], c[3]) for c in clusters if c[2] >= 30 and c[3] >= 16]
+    return sorted(boxes, key=lambda b: (b[1] + b[3] / 2.0, b[0] + b[2] / 2.0))
+
+
 def _select_binary(processed: Any) -> tuple[Any, list[DetectedShape]]:
     """挑一个能认出更多节点的二值图，返回 (binary, shapes)。
 
@@ -631,7 +710,13 @@ def _to_graph_from_reading(
             logger.warning("OCR 位置参照不可用：%s", exc)
     _binary, shapes = _select_binary(processed)
 
-    positions, aligned = align_positions(reading, regions, shapes, processed.corrected.shape)
+    positions, aligned = align_positions(
+        reading,
+        regions,
+        shapes,
+        processed.corrected.shape,
+        hints=_text_hint_boxes(getattr(processed, "binary", None)),
+    )
     payload = _reading_to_payload(reading, positions, domain)
 
     # 不做 _repair_orientation：VLM 的边方向来自看图，比墨迹密度可靠，翻它反而会错。

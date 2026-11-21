@@ -238,3 +238,41 @@ def test_read_sketch_retries_without_temperature_when_model_rejects_it(monkeypat
     assert [node.label for node in reading.nodes] == ["开始"]
 
 
+
+
+def test_align_positions_uses_hint_boxes_when_no_ocr():
+    """没有 OCR 时，文字簇（hints）也要能落位，否则只能退回网格。
+
+    这是手绘链路的实际处境：paddleocr 未装 → regions 空、shapes 只认出 1 个框，
+    位置对齐长期是 0/N，画出来跟原图完全不像。hints 让位置在无 OCR 时也能落地。
+    """
+    from inputs.vlm_reader import align_positions
+
+    reading = _reading(
+        [("首页", "PROCESS", 0.8), ("拍照", "PROCESS", 0.8), ("结束", "END", 0.8)], []
+    )
+    hints = [(100, 40, 60, 20), (100, 120, 60, 20), (100, 200, 60, 20)]
+
+    positions, aligned = align_positions(reading, [], [], (400, 300), hints=hints)
+
+    assert aligned == [True, True, True], "有 hints 就不该退回网格"
+    assert positions == hints, "保序配对：节点顺序应与文字区域顺序一致"
+
+
+def test_align_positions_prefers_text_evidence_over_hints():
+    """有 OCR 文字证据时优先按文字匹配，不能让空间线索抢走。"""
+    from inputs.vlm_reader import align_positions
+
+    class _Region:
+        def __init__(self, text: str, bbox: tuple[int, int, int, int]) -> None:
+            self.text = text
+            self.bbox = bbox
+
+    reading = _reading([("判断素数", "CONDITION", 0.9), ("输出", "OUTPUT", 0.9)], [])
+    ocr = [_Region("判断素数", (300, 200, 90, 24))]
+    hints = [(20, 20, 60, 20), (20, 60, 60, 20), (20, 100, 60, 20)]
+
+    positions, aligned = align_positions(reading, ocr, [], (400, 300), hints=hints)
+
+    assert positions[0] == (300, 200, 90, 24), "文字对得上的节点必须用 OCR 框"
+    assert all(aligned), "剩下的节点由 hints 补位"

@@ -277,6 +277,22 @@ def _similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
 
+def _monotonic_pairs(nodes: list[int], boxes: list[tuple[int, int, int, int]]) -> dict[int, tuple[int, int, int, int]]:
+    """两个都按阅读顺序排好的序列做**保序**配对；证据多于节点时等距取样。
+
+    为什么保序：VLM 输出的节点顺序与文字簇的顺序都来自同一张图的阅读顺序，
+    这是唯一可靠的共有信息（VLM 没有坐标）。不保序地按最近距离贪心，
+    会在节点密集处反复抢同一个框。
+    """
+    if not nodes or not boxes:
+        return {}
+    if len(boxes) <= len(nodes):
+        step = len(nodes) / len(boxes)
+        return {nodes[min(len(nodes) - 1, int(i * step))]: box for i, box in enumerate(boxes)}
+    step = len(boxes) / len(nodes)
+    return {node: boxes[min(len(boxes) - 1, int(i * step))] for i, node in enumerate(nodes)}
+
+
 def align_positions(
     reading: SketchReading,
     regions: list[Any],
@@ -284,6 +300,7 @@ def align_positions(
     image_shape: tuple[int, int],
     *,
     min_score: float = 0.45,
+    hints: list[tuple[int, int, int, int]] | None = None,
 ) -> tuple[list[tuple[int, int, int, int]], list[bool]]:
     """给 VLM 的节点找"像素证据"来确定位置。
 
@@ -291,52 +308,73 @@ def align_positions(
     OCR 的文字有错但**位置很准**。于是用"文字相似度 + 距离"给每个节点找最佳证据：
     对得上就用 OCR/CV 的框，对不上就退回按图片比例估的位置，并标记未对齐。
 
+    两阶段匹配（顺序很重要）：
+
+    1. **文字证据**：按相似度降序一对一贪心分配（先保证"说得准"的配上）；
+    2. **无文字证据**（CV 形状 + ``hints`` 文字簇）：剩下的节点按阅读顺序保序配对。
+       ``hints`` 是"没有识别出文字、但确定有字"的区域（如未装 OCR 时的文字块聚类），
+       它让位置在完全没有 OCR 时也能落地——否则只能退回网格，图会与原图完全不像。
+
     Args:
         reading: VLM 读数。
         regions: OCR 文字区域（TextRegion，可空）。
         shapes: CV 检测到的形状（有真实轮廓的优先，可空）。
         image_shape: (height, width)。
-        min_score: 匹配阈值；低于此值视为没对上。
+        min_score: 文字匹配阈值；低于此值视为没对上。
+        hints: 无文字的位置候选（bbox 列表，按阅读顺序）。
 
     Returns:
         (每个节点的 bbox 列表, 每个节点是否对齐到真实证据)
     """
     height, width = image_shape[:2]
-    diagonal = max(1.0, (width * width + height * height) ** 0.5)
+    text_evidence: list[tuple[str, tuple[int, int, int, int]]] = [
+        (str(getattr(region, "text", "")), tuple(region.bbox)) for region in regions or []
+    ]
+    free_evidence: list[tuple[int, int, int, int]] = [
+        tuple(shape.bbox) for shape in shapes or [] if getattr(shape, "contour", None) is not None
+    ]
+    free_evidence.extend(tuple(box) for box in hints or [])
 
-    evidence: list[tuple[str, tuple[int, int, int, int]]] = []
-    for region in regions or []:
-        evidence.append((str(getattr(region, "text", "")), tuple(region.bbox)))
-    for shape in shapes or []:
-        if getattr(shape, "contour", None) is None:
-            continue  # 没有真实轮廓的形状（例如之前补出来的）位置同样不可信
-        evidence.append(("", tuple(shape.bbox)))
+    total = len(reading.nodes)
+    positions: list[tuple[int, int, int, int] | None] = [None] * total
+    aligned: list[bool] = [False] * total
 
-    positions: list[tuple[int, int, int, int]] = []
-    aligned: list[bool] = []
+    # 阶段 1：文字证据，按分数降序一对一分配
+    scored: list[tuple[float, int, int]] = []
     for index, node in enumerate(reading.nodes):
-        best_score, best_box = 0.0, None
-        for text, box in evidence:
-            text_score = _similarity(node.label, text) if text else 0.0
-            # VLM 无坐标，用序号排在等分网格上的位置做距离先验（只做粗筛，不参与排名主导）
-            prior_y = height * (index + 0.5) / max(1, len(reading.nodes))
-            px, py = box[0] + box[2] / 2.0, box[1] + box[3] / 2.0
-            distance = ((px - width / 2) ** 2 + (py - prior_y) ** 2) ** 0.5
-            proximity = 1.0 - min(1.0, distance / (diagonal * 0.5))
-            score = 0.75 * text_score + 0.25 * proximity
-            if score > best_score:
-                best_score, best_box = score, box
-        if best_box is not None and best_score >= min_score:
-            positions.append(best_box)
-            aligned.append(True)
-        else:
-            # 没对上证据：按网格估一个位置（UI 上会被人工校正）
-            slot_x = width * (0.5 + 0.3 * ((index % 2) - 0.5))
-            slot_y = height * (index + 0.5) / max(1, len(reading.nodes))
-            positions.append((int(slot_x - 40), int(slot_y - 12), 80, 24))
-            aligned.append(False)
+        for ev_index, (text, _box) in enumerate(text_evidence):
+            if not text:
+                continue
+            similarity = _similarity(node.label, text)
+            if similarity >= min_score:
+                scored.append((similarity, index, ev_index))
+    scored.sort(reverse=True)
+    used_evidence: set[int] = set()
+    for _similarity_score, index, ev_index in scored:
+        if positions[index] is not None or ev_index in used_evidence:
+            continue
+        positions[index] = text_evidence[ev_index][1]
+        aligned[index] = True
+        used_evidence.add(ev_index)
 
-    return positions, aligned
+    # 阶段 2：无文字证据按阅读顺序保序配对
+    pending = [index for index in range(total) if positions[index] is None]
+    boxes = sorted(
+        free_evidence,
+        key=lambda box: (box[1] + box[3] / 2.0, box[0] + box[2] / 2.0),
+    )
+    for index, box in _monotonic_pairs(pending, boxes).items():
+        positions[index] = box
+        aligned[index] = True
+
+    # 阶段 3：仍然没对上证据的，按网格估一个位置（界面上会被人工校正）
+    for index in range(total):
+        if positions[index] is None:
+            slot_x = width * (0.5 + 0.3 * ((index % 2) - 0.5))
+            slot_y = height * (index + 0.5) / max(1, total)
+            positions[index] = (int(slot_x - 40), int(slot_y - 12), 80, 24)
+
+    return positions, aligned  # type: ignore[return-value]
 
 
 __all__ = [
