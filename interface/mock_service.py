@@ -604,12 +604,22 @@ def _scripted_report(graph: FlowGraph) -> TestReport:
 
 
 def _skeleton_code(graph: FlowGraph) -> str:
-    """未就绪时的代码骨架：按节点顺序输出带真实 params 的注释 + 占位语句。"""
+    """代码生成**失败**时的兜底骨架：按节点顺序输出带真实 params 的注释 + 占位语句。
+
+    这不是"第二套代码生成器"，而是失败时的证据：保留每个节点的原始 params，
+    让人能对照看出图里写了什么、哪一步没能转成代码。
+
+    为什么文案要写得这么直白：正常路径永远走 ``engines/code_generator``
+    （5 张样例图实测全成功），走到这里说明**真出事了**。此时如果导出的文件
+    看起来"像是成品"，用户会拿着它去调试业务逻辑，而真正的原因在报告页的报错里。
+    """
     lines = [
-        f'"""由 Sketch2World 导出的骨架代码（{graph.name}）。',
+        f'"""Sketch2World 骨架（{graph.name}）——**生成失败时的兜底，不是可执行结果**。',
         "",
-        "注意：后端代码生成器尚未就绪，这里是按图结构逐节点生成的骨架，",
-        "每个节点保留了原始 params，方便手工补全。",
+        "为什么会有这个文件：这张图在结构化代码生成阶段报错了，",
+        "这里只按节点顺序保留了原始 params，方便对照排查，",
+        "并没有做分支分派与循环展开，所以它跑不出正确结果。",
+        "请先看报告页的报错信息，修复后重新生成。",
         '"""',
         "",
         "from __future__ import annotations",
@@ -627,7 +637,11 @@ def _skeleton_code(graph: FlowGraph) -> str:
         elif node.kind.value == "PROCESS" and node.params.get("assign"):
             lines.append(f"    {node.params['assign']}")
         elif node.kind.value == "CONDITION" and node.params.get("expr"):
-            lines.append(f"    _ = bool({node.params['expr']})  # TODO: 按结果分派两条分支")
+            # 明确写成"未展开"，不要留 TODO：用户下载的文件里出现 TODO 像是没做完
+            lines.append(
+                f"    _ = bool({node.params['expr']})  # 骨架未展开分支：条件成立与否该走哪条边，"
+                "见报告页的报错"
+            )
         elif node.kind.value == "OUTPUT" and node.params.get("expr"):
             lines.append(f"    print({node.params['expr']})")
         else:

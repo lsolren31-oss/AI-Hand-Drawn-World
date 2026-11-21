@@ -5,8 +5,10 @@
 > 本仓当前状态：**门面整合（A9）与真实服务切换（D9）已完成**。
 > 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
 > 默认服务是「真实门面 + 失败降级」，降级会在侧边栏计数显示。
-> 全量测试 662 passed / 17 skipped，覆盖率 81%。演示彩排：`python main.py demo --check`。
+> 全量测试 663 passed / 17 skipped，覆盖率 81%。演示彩排：`python main.py demo --check`。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
+> **这套系统现在做不到什么、为什么刻意不做**：见 [`docs/已知边界.md`](docs/已知边界.md)
+> （29 条：11 条已修留档 + 17 条刻意不做 + 1 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
 
 ## 快速开始
 
@@ -194,7 +196,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── test_tool_adapters.py   # ★ 适配器：echo / delay / http 三道闸门（不碰网络）
 │   ├── test_contracts.py       # ★ 门面签名冻结 + ir 惰性重导出
 │   ├── test_config.py          # 环境变量解析与非法值兜底
-│   ├── test_interface_mock.py  # ★ Mock 与 AppService 签名逐方法一致（反射比对）
+│   ├── test_interface_mock.py  # ★ 门面签名逐方法一致 + 降级记账 + 骨架代码诚实性
 │   ├── test_interface_components.py # ★ SVG 布局 / NaN 清洗 / 文件名 ASCII 化
 │   ├── test_interface_pages.py # ★ 页面冒烟：AppTest 真跑六页 + 关键交互
 │   ├── test_interface_text_plan.py  # ★ 文字通道：公式解析 / 不被单个关键词劫持
@@ -222,6 +224,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   └── run_matrix.py / stress_sketch.py # 手绘畸变压测（B）
 ├── docs/
 │   ├── 界面说明.md             # 六页使用说明 + 设计取舍（C）
+│   ├── 已知边界.md             # ★ 系统做不到什么 / 为什么不做 / 怎么验证（D13，权威口径）
 │   └── 演示手册.md             # ★ 12 分钟脚本 / 三种故障应急 / PPT 提纲（D11）
 └── logs/
 ```
@@ -682,7 +685,7 @@ python main.py validate logs/broken.flow.json --json                  # 给界�
 
 ## 测试与覆盖率（A10）
 
-**当前**：收集 679 条（662 passed / 17 skipped），覆盖率 **81%**（阈值 70%，写在 `pyproject.toml`）。
+**当前**：收集 680 条（663 passed / 17 skipped），覆盖率 **81%**（阈值 70%，写在 `pyproject.toml`）。
 
 > A10 交付时是"369 条 / 93%"——那时只统计引擎与 IR。后来界面层、AI 通道、
 > 存档都进了同一个分母，数字下降是**统计范围变大**，不是质量变差：

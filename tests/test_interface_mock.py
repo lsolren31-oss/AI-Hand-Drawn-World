@@ -221,3 +221,24 @@ def test_save_and_load_project_roundtrip(tmp_path, monkeypatch) -> None:
     assert loaded.name == "奇偶判断"
     assert len(loaded.nodes) == len(graph.nodes)
     assert [e.from_ for e in loaded.edges] == [e.from_ for e in graph.edges]
+
+
+def test_skeleton_code_is_honest_and_compiles() -> None:
+    """代码生成失败时的兜底骨架：可编译、不留 TODO、明说"这不是成品"。
+
+    走到这条路说明真生成炸了。如果导出的文件看起来像成品，用户会拿它去调业务逻辑；
+    而真正的原因在报告页的报错里。文件里出现 "TODO" 还会让人以为项目没做完。
+    """
+
+    class Broken(AppService):
+        def generate_code(self, graph):  # noqa: ANN001, ANN201
+            raise RuntimeError("模拟生成失败")
+
+    graph = load_graph("tests/fixtures/ir/odd_even.flow.json")
+    code = MockAppService(backend=Broken()).generate_code(graph)
+
+    compile(code, "<skeleton>", "exec")
+    assert "TODO" not in code
+    assert "骨架" in code
+    assert "不是可执行结果" in code
+    assert "请先看报告页的报错" in code
