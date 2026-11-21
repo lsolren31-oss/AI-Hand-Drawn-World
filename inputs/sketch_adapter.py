@@ -630,21 +630,36 @@ __all__ = ["to_graph", "SketchAdapterError"]
 _VLM_MAX_FABRICATED = 6
 
 
+def _fabricate_budget(node_count: int) -> int:
+    """按图规模给"允许补齐多少条边"。
+
+    固定 6 太紧：12 节点的真实手绘约 14 条边，实测常补齐 4~5 条，模型少读两条就
+    整图拒绝——用户看到的是"识别失败"。但也不能放开：补齐超过七成说明拓扑基本是编的。
+    """
+    return max(_VLM_MAX_FABRICATED, round(0.7 * node_count))
+
+
 def _try_vlm(image: Any) -> tuple[Any | None, str]:
     """尝试 VLM 读图，返回 (reading 或 None, 失败原因)。
 
     不抛异常：VLM 是兜底通道，它失败不该盖掉 CV 通道给出的原始错误。
+    网络抖动只重试一次——用户要的是"一定认得出来"，但不能无限等。
     """
     from inputs.vlm_reader import VLMError, VLMNotConfiguredError, read_sketch
 
-    try:
-        return read_sketch(image), ""
-    except VLMNotConfiguredError as exc:
-        logger.info("VLM 通道未启用：%s", exc)
-        return None, str(exc)
-    except VLMError as exc:
-        logger.warning("VLM 读图失败：%s", exc)
-        return None, str(exc)
+    for attempt in range(2):
+        try:
+            return read_sketch(image), ""
+        except VLMNotConfiguredError as exc:
+            logger.info("VLM 通道未启用：%s", exc)
+            return None, str(exc)
+        except VLMError as exc:
+            if attempt == 0:
+                logger.warning("VLM 读图失败（%s），重试一次", exc)
+                continue
+            logger.warning("VLM 读图失败：%s", exc)
+            return None, str(exc)
+    return None, "VLM 未返回结果"
 
 
 def _reading_to_payload(reading: Any, positions: list[tuple[int, int, int, int]],
@@ -722,9 +737,10 @@ def _to_graph_from_reading(
     # 不做 _repair_orientation：VLM 的边方向来自看图，比墨迹密度可靠，翻它反而会错。
     before = {(e["from"], e["to"]) for e in payload["edges"]}
     fabricated = _repair_structure(payload)
-    if fabricated > _VLM_MAX_FABRICATED:
+    budget = _fabricate_budget(len(payload["nodes"]))
+    if fabricated > budget:
         raise SketchAdapterError(
-            f"VLM 读出的结构缺 {fabricated} 条连线（超过可容忍的 {_VLM_MAX_FABRICATED} 条），"
+            f"VLM 读出的结构缺 {fabricated} 条连线（超过可容忍的 {budget} 条），"
             "补齐就成了编造拓扑，已拒绝生成。建议提高拍摄质量后重试，或在人工校正页手工连线"
         )
     labels = {n["id"]: n["label"] for n in payload["nodes"]}
