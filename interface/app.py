@@ -39,6 +39,7 @@ from interface.board_page import render as render_board  # noqa: E402
 from interface.editor_page import render as render_editor  # noqa: E402
 from interface.execution_page import render as render_execution  # noqa: E402
 from interface.mock_service import MockAppService  # noqa: E402
+from interface.project_io import OpenProjectError, open_project  # noqa: E402
 from interface.report_page import render as render_report  # noqa: E402
 from interface.upload_page import render as render_upload  # noqa: E402
 from interface.workflow_builder import render as render_builder  # noqa: E402
@@ -135,6 +136,27 @@ def _sidebar_samples() -> None:
             st.rerun()
 
 
+def _open_project(project_id: str) -> None:
+    """打开存档并接进会话；打不开就把原因摆在侧边栏，不让它变成一屏栈。
+
+    真正"先严格、再草稿"的判定在 ``project_io.open_project`` 里 —— 那边被测到了，
+    页面这层只负责展示。
+    """
+    try:
+        graph, origin, note = open_project(state.service(), project_id)
+    except OpenProjectError as exc:
+        st.error(str(exc))
+        return
+
+    state.set_graph(graph, origin=origin)
+    st.session_state["project_id"] = project_id
+    st.session_state["project_name"] = graph.name
+    if note:
+        st.warning(note, icon="📝")
+    st.toast(f"已打开「{graph.name}」", icon="📂")
+    st.rerun()
+
+
 def _sidebar_history() -> None:
     projects = store.list_projects()
     with st.expander(f"历史项目（{len(projects)}）", expanded=False):
@@ -147,16 +169,7 @@ def _sidebar_history() -> None:
         picked = st.selectbox("选择项目", list(labels))
         col_open, col_del = st.columns(2)
         if col_open.button("打开", width="stretch"):
-            try:
-                graph = state.service().load_project(labels[picked])
-            except Exception as exc:  # noqa: BLE001 - 坏存档不该让侧边栏崩
-                st.error(f"打不开：{exc}")
-            else:
-                state.set_graph(graph, origin="project")
-                st.session_state["project_id"] = labels[picked]
-                st.session_state["project_name"] = graph.name
-                st.toast(f"已打开「{graph.name}」", icon="📂")
-                st.rerun()
+            _open_project(labels[picked])
         if col_del.button("删除", width="stretch"):
             store.delete(labels[picked])
             st.toast("已删除", icon="🗑️")

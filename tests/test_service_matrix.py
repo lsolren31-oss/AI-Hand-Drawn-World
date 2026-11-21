@@ -19,14 +19,12 @@
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from config import get_settings
 from engines import (
     test_generator as test_gen,  # 模块导入：直接 import TestGenError 会被 pytest 当测试类收集
 )
@@ -66,20 +64,6 @@ def _run_generated(code: str, inputs: dict[str, Any]) -> Any:
     exec(compile(code, "<generated>", "exec"), namespace)  # noqa: S102 - 代码由本项目生成器产出
     solve = namespace["solve"]
     return solve(**inputs)
-
-
-@pytest.fixture
-def sandbox_store(tmp_path, monkeypatch) -> Path:
-    """把 ``storage.project_store`` 指到临时目录。
-
-    门面的 ``save_project`` / ``load_project`` **不暴露 base 参数**（签名冻结），
-    所以只能从 settings 入手 —— 否则跑一次测试就往仓库的 ``data/projects/`` 里
-    塞一个真存档，几次之后历史列表里全是测试垃圾。
-    """
-    root = tmp_path / "projects"
-    settings = dataclasses.replace(get_settings(), storage_dir=root)
-    monkeypatch.setattr(project_store, "get_settings", lambda: settings)
-    return root
 
 
 # ==================== 四关全通（矩阵主测试） ====================
