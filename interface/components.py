@@ -583,6 +583,17 @@ def natural_width(graph: Any) -> float:
     return _frame(graph).vb_w
 
 
+def natural_height(graph: Any) -> float:
+    """这张图按自然尺寸画出来有多高（px）。
+
+    校正页用它决定画布给多高：小图不该留一大块空白，大图要能内部滚动，
+    否则一条长流程会把下面的编辑面板整个推到屏幕外面。
+    """
+    if graph is None or not graph.nodes:
+        return 0.0
+    return _frame(graph).vb_h
+
+
 def graph_svg(
     graph: Any,
     *,
@@ -590,6 +601,8 @@ def graph_svg(
     mode: str | None = None,
     max_width: int = 1180,
     min_render_width: int | None = None,
+    clickable: bool = False,
+    show_ids: bool = True,
 ) -> str:
     """把 ``FlowGraph`` 画成内联 SVG。
 
@@ -598,6 +611,9 @@ def graph_svg(
       缩放到 300px 宽的栏里时字号只剩 6~7px，等于没画。宁可让用户滑一下。
     - 推断边（``edge.inferred``）用琥珀色虚线，和实线区分开 ——
       这是"算法猜的，请人工确认"，不能当事实展示。
+    - ``clickable``：每个节点包一层 ``<g data-node="id">``，配合
+      ``interface.graph_edit`` 的组件，点框即选中（校正页在图上直接改）。
+    - ``show_ids``：框下面那行 ``n3``。给人看的图关掉，对照事件流时留着。
     """
     pal = theme.palette(mode or theme.current_mode())
     if graph is None or not graph.nodes:
@@ -673,6 +689,8 @@ def graph_svg(
         cx, cy = pos[node.id]
         w, h = sizes[node.id]
         hot = node.id == highlight
+        if clickable:
+            parts.append(f'<g class="s2w-node" data-node="{esc(node.id)}">')
         if hot:
             parts.append(
                 f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{w * 0.62:.1f}" '
@@ -695,11 +713,14 @@ def graph_svg(
                 f'font-weight="{600 if hot else 500}" fill="{text_fill}">{esc(line)}</text>'
             )
         # 节点 id 作为"技术标识"压在框下方，方便对照事件流 / 校正表
-        parts.append(
-            f'<text x="{cx:.1f}" y="{cy + h / 2 + 15:.1f}" text-anchor="middle" '
-            f'font-size="{max(8.5, 10 * shrink):.1f}" font-family="monospace" '
-            f'fill="{pal["text_faint"]}" opacity="0.85">{esc(node.id)}</text>'
-        )
+        if show_ids:
+            parts.append(
+                f'<text x="{cx:.1f}" y="{cy + h / 2 + 15:.1f}" text-anchor="middle" '
+                f'font-size="{max(8.5, 10 * shrink):.1f}" font-family="monospace" '
+                f'fill="{pal["text_faint"]}" opacity="0.85">{esc(node.id)}</text>'
+            )
+        if clickable:
+            parts.append("</g>")
 
     parts.append("</svg>")
     return "".join(parts)

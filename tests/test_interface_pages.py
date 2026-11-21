@@ -74,9 +74,23 @@ _PRIME_PAYLOAD: dict = {
 _PRIME = f"parse_graph({_PRIME_PAYLOAD!r})"
 
 
-def _run(module: str, graph_expr: str = "None", *, service: str = "MockAppService()") -> AppTest:
+def _run(
+    module: str,
+    graph_expr: str = "None",
+    *,
+    service: str = "MockAppService()",
+    extra: str = "",
+) -> AppTest:
+    """跑一个页面。
+
+    ``extra`` 插在预置会话之后、``render()`` 之前 —— 用来预置"用户点了哪一个框"
+    这类组件才产出的状态（``session_state["editor_selected"]``）。点击本身在
+    AppTest 里点不动（自定义组件渲染成 ``UnknownElement``），但点击**之后**那条
+    路径必须测得着，否则整页的编辑逻辑等于没有测试。
+    """
     script = (
         _PREAMBLE.format(graph=graph_expr, service=service)
+        + extra
         + f"from interface.{module} import render\nrender()\n"
     )
     return AppTest.from_string(script, default_timeout=90).run()
@@ -409,52 +423,47 @@ def test_editor_page_renders_tables_and_live_preview() -> None:
     assert not any("结构错误（Sxxx）" in block.value for block in app.markdown)
 
 
-def test_editor_page_simple_mode_hides_ir_from_the_user() -> None:
-    """简单模式：不出现 id / JSON / True-False，只问"这一步做什么"。
+def test_editor_page_simple_mode_shows_nothing_until_a_step_is_picked() -> None:
+    """没选中任何一步时，面板里不该有一堆控件，只该有一句"点左边图上的框"。
 
-    用户原话是"要让不会的人也能纠正" —— 一个不知道 ``{"expr": "n % 2 == 0"}``
-    是什么的人，看到那格 JSON 也只能原样留着。所以这条测的是**不出现什么**：
-    没有 `params (JSON)` 那张表，类型下拉用的是人话。
+    用户连着说了两次"太多了"。第一版是三张表，第二版是一行一个步骤的列表；
+    这一版把整张列表删掉了 —— 一次只画**一个**节点的控件，没选就是空的。
     """
     app = _run("editor_page", _ODD_EVEN)
     _no_exception(app)
 
-    # 只有一张表（变量），而且它被收进折叠区
+    assert any("点图上的框" in b.value for b in app.markdown)
+    assert [s.key for s in app.selectbox if s.key.startswith("insp_")] == []
+    assert [w.key for w in app.text_input if (w.key or "").startswith("insp_")] == []
+
+    # 只剩折叠起来的变量表
     assert len(app.data_editor) == 1
     assert app.data_editor[0].key.startswith("simple_vars_"), app.data_editor[0].key
 
-    # 每个节点一行：类型下拉 + 「图上写的字」
-    kinds = [s for s in app.selectbox if s.key.endswith("_kind")]
-    assert len(kinds) == 6, [s.key for s in app.selectbox]
-    assert "开始" in kinds[0].options
-    assert "PROCESS" not in kinds[0].options, "枚举名不该直接摆给人看"
-    # 类型名要短：这栏只有一百多像素，长了会被截成"开始（流程从…"
-    assert max(len(text) for text in kinds[0].options) <= 6
 
-    assert [w.label for w in app.text_input].count("图上写的字") == 6
+def test_editor_page_simple_mode_paints_only_the_picked_step() -> None:
+    """选中的那一步才有控件：两个输入框（图上的字 / 具体做什么）+ 一个类型下拉。"""
+    app = _run("editor_page", _ODD_EVEN, extra='st.session_state["editor_selected"] = "cond"\n')
+    _no_exception(app)
 
-    # 判断那一步问的是"能不能回答是/否"，不是 expr
-    assert any("判断什么" in w.label for w in app.text_input)
+    picked = [w.label for w in app.text_input if (w.key or "").startswith("insp_")]
+    assert picked == ["图上写的字", "判断什么（能回答是/否的式子）"], picked
 
-    # 连线的分支用人话，不出现 True / False
-    branches = [s for s in app.selectbox if s.key.startswith("se_label_")]
-    assert branches and branches[0].options == ["（普通连线）", "是", "否"]
+    kind = next(s for s in app.selectbox if s.key.startswith("insp_kind_"))
+    # value 是 IR 里的枚举，options 才是给人看的字（format_func 只改后者）
+    assert kind.value == "CONDITION"
+    assert kind.options[kind.index] == "判断"
+    assert "PROCESS" not in kind.options, "枚举名不该直接摆给人看"
+    # 类型名要短：面板只有三百来像素，长了会被截成"开始（流程从…"
+    assert max(len(text) for text in kind.options) <= 6
 
-    # 连线选的是"从哪一步到哪一步"，下拉里只该有节点上写的字，不该有 id
-    ends = [s for s in app.selectbox if s.key.startswith(("se_from_", "se_to_"))]
-    assert ends and ends[0].options[:2] == ["开始", "输入整数 n"], ends[0].options
-    # 「聚焦节点」同理：它和简单模式共用同一份下拉文字
-    assert app.selectbox(key="editor_focus").options[:2] == ["（不聚焦）", "开始"]
+    # 判断的两条出边：目标用人话，分支用是/否
+    branches = [s for s in app.selectbox if s.key.startswith("insp_label_")]
+    assert branches and branches[0].options == ["（不分支）", "是", "否"]
 
-    # 卡片上不该再出现"内部编号 xxx"这种没用的行
-    assert "内部编号" not in "".join(b.value for b in app.caption)
-
-    # 一步只占一行：没有毛病的图，步骤旁边不长任何提示文字
-    # （用户原话："太多了，很多人都不愿意去看了"——所以这条也当回归测试用）
-    noise = [b.value for b in app.caption if ("示例" in b.value or "不用填" in b.value)]
-    assert noise == [], noise
-    # 字段名只在表头出现一次
-    assert [b.value for b in app.caption][:3] == ["类型", "图上写的字", "具体做什么"]
+    targets = [s for s in app.selectbox if s.key.startswith("insp_to_")]
+    assert [t.options[t.index] for t in targets] == ["输出 偶数", "输出 奇数"]
+    assert all("out_" not in t.options[t.index] for t in targets), "下拉里不该出现 id"
 
 
 def test_editor_page_simple_mode_flags_a_placeholder_and_lets_a_novice_fix_it() -> None:
@@ -462,7 +471,7 @@ def test_editor_page_simple_mode_flags_a_placeholder_and_lets_a_novice_fix_it() 
 
     这张图是补全失败的典型产物：框里写着「得到一个方案」，参数存的是
     ``step2 = '得到一个方案'`` —— 能编译、能跑，但一步真计算都没有。
-    不懂编程的人看不出这跟 ``方案 = 1`` 有什么区别，所以卡片上得直说。
+    不懂编程的人看不出这跟 ``方案 = 1`` 有什么区别，所以面板上得直说。
     """
     payload = {
         "schema_version": "1.0",
@@ -489,13 +498,19 @@ def test_editor_page_simple_mode_flags_a_placeholder_and_lets_a_novice_fix_it() 
         "variables": {"S": {"type": "int", "default": 0}},
         "provenance": {"source": "sketch", "confidence": 0.6, "needs_review": True},
     }
-    app = _run("editor_page", f"parse_graph({payload!r})")
+    app = _run(
+        "editor_page",
+        f"parse_graph({payload!r})",
+        extra='st.session_state["editor_selected"] = "n2"\n',
+    )
     _no_exception(app)
 
     captions = "".join(b.value for b in app.caption)
-    assert "还是原文" in captions, "占位必须在卡片上标出来"
+    assert "还是原文" in captions, "占位必须在面板上标出来"
 
     box = next(w for w in app.text_input if "这一步做什么" in w.label)
+    assert box.value == "step2 = '得到一个方案'", "要显示现在的实现，不能空白"
+
     box.set_value("方案 = 1").run()
     _no_exception(app)
 
@@ -505,19 +520,18 @@ def test_editor_page_simple_mode_flags_a_placeholder_and_lets_a_novice_fix_it() 
 
 
 def test_editor_page_simple_mode_writes_back_to_the_shared_rows() -> None:
-    """在卡片里改一句实现 → 落到 ``editor_nodes`` 的 params → 体检不说结构错。
+    """在面板里改一句实现 → 落到 ``editor_nodes`` 的 params → 体检不说结构错。
 
     简单模式不是另一套模型：它写的是高级模式同一批行。如果哪次重构让它自己
     存一份草稿，"切到高级就看不见刚改的东西"这种事故没人测得出来。
     """
-    app = _run("editor_page", _ODD_EVEN)
+    app = _run("editor_page", _ODD_EVEN, extra='st.session_state["editor_selected"] = "out_even"\n')
     _no_exception(app)
 
     rows = {row["id"]: row for row in app.session_state["editor_nodes"]}
     assert rows["out_even"]["params"] == '{"expr": "\'偶数\'"}'
 
     box = next(w for w in app.text_input if "给出什么" in w.label)
-    # 「输出 偶数」是第一个 OUTPUT 卡片，对应 out_even
     box.set_value("'偶'").run()
     _no_exception(app)
 
@@ -533,7 +547,7 @@ def test_editor_page_simple_mode_explains_a_wrong_line_on_the_spot() -> None:
     用心里想"等于"、手上写了个 `=` 的典型错误：不懂编程的人几乎必犯一次，
     而报错原文是 ``语法错误（invalid syntax）``，看了也不知道该数等号。
     """
-    app = _run("editor_page", _ODD_EVEN)
+    app = _run("editor_page", _ODD_EVEN, extra='st.session_state["editor_selected"] = "cond"\n')
     _no_exception(app)
 
     box = next(w for w in app.text_input if "判断什么" in w.label)

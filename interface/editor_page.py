@@ -4,7 +4,7 @@
 
 | 方式 | 给谁用 | 长什么样 |
 |---|---|---|
-| 简单（默认） | 画了图、想让图变对的人 | 每个节点一张卡片：选类型、填"这一步做什么"、连线下拉选"从哪到哪" |
+| 简单（默认） | 画了图、想让图变对的人 | 左图右面板：点图上哪个框，右边就改哪个框 |
 | 高级 | 写程序的人 | 节点表 / 边表 / 变量表，直接改 `params` JSON 与 `from`/`to` |
 
 简单模式是"把 IR 藏起来"，不是另一套模型：两边读写 `session_state` 里同一批行，
@@ -38,7 +38,7 @@ import pandas as pd
 import streamlit as st
 
 from interface import components as c
-from interface import simple_editor, state
+from interface import graph_edit, simple_editor, state
 from ir import parse_graph_soft
 from ir.flow_ir import Domain, EdgeType
 from ir.registry import kinds_for
@@ -57,13 +57,12 @@ def render() -> None:
     svc = state.service()
     graph = state.graph()
 
+    # 这一页不放徽章：编辑面板要能挤进首屏，比多两枚标签值钱
     c.hero(
         "人工校正",
-        "图里的每一步都能改：选类型、写它做什么、选它下一步去哪。右边的体检会实时告诉你"
-        "哪里还没通 —— 不懂代码也能改，懂了可以切到高级直接改表。",
+        "点图上哪个框，下面就改那一步 —— 它是什么、图上的字、它下一步去哪。",
         eyebrow="Step 02 · 校正",
-        grad="哪里还没通",
-        badges=[("实时校验", "info"), ("草稿可存", "mute")],
+        grad="哪个框",
     )
 
     if graph is None:
@@ -74,44 +73,72 @@ def render() -> None:
 
     _ensure_rows(graph)
 
-    name = st.text_input("项目名", value=st.session_state.get("project_name") or graph.name)
-
-    # 预览图要放在表格**上方**（改表时眼睛不用来回滚），但它依赖下面表格算出的
-    # draft。st.container() 的位置在创建时确定、内容可以最后再写，正好解这个死结。
-    preview_slot = st.container()
-
-    left, right = st.columns([1.45, 1], gap="large")
-
     domain = graph.domain if isinstance(graph.domain, Domain) else Domain(graph.domain)
-    with left:
+    allowed = [k.value for k in kinds_for(domain)]
+    epoch = st.session_state.get("_editor_epoch", 0)
+
+    # 项目名和编辑方式挤一行：这一页的主线是"点图 → 改"，别的都该让位给画布
+    head_l, head_r = st.columns([1.3, 1], gap="medium", vertical_alignment="center")
+    with head_l:
         how = st.radio(
             "编辑方式",
             ["简单（推荐）", "高级（改表）"],
             horizontal=True,
             label_visibility="collapsed",
-            help="简单：卡片式，只问「这一步做什么」；高级：直接改 IR 表格与 JSON",
+            help="简单：在图上点着改；高级：直接改 IR 表格与 JSON",
             key="editor_mode",
         )
-        if how.startswith("简单"):
-            simple_editor.render(graph, allowed_kinds=[k.value for k in kinds_for(domain)])
-            node_df, edge_df, var_df = simple_editor.frames()
-        else:
+    with head_r:
+        name = st.text_input(
+            "项目名",
+            value=st.session_state.get("project_name") or graph.name,
+            label_visibility="collapsed",
+            placeholder="项目名",
+        )
+    simple = how.startswith("简单")
+
+    if simple:
+        # 画布要占满整行：图本来就宽，挤进"左 2/3"里会横向截断，看着像画坏了。
+        # 面板放到画布**下面**一整条 —— 一屏之内：上面看图，下面改。
+        canvas_slot = st.container()
+        node_df, edge_df, var_df = simple_editor.frames()
+    else:
+        canvas_slot = None
+        left, right = st.columns([1.45, 1], gap="large")
+        with left:
             node_df, edge_df, var_df = _editors(graph)
-        payload, field_errors = _payload(node_df, edge_df, var_df, graph, name)
+
+    payload, field_errors = _payload(node_df, edge_df, var_df, graph, name)
 
     # ---- 校验（纯计算，不碰会话里的图）----
     draft, struct_errors = parse_graph_soft(payload)
     errors = field_errors + struct_errors
     issues = svc.validate(draft) if draft is not None else []
 
+    if simple:
+        with canvas_slot:
+            _clickable_canvas(draft or graph)
+        st.session_state["editor_selected"] = simple_editor.inspector(
+            selected=st.session_state.get("editor_selected"),
+            allowed_kinds=allowed,
+            epoch=epoch,
+            total=len(node_df) if node_df is not None else 0,
+        )
+        _metrics(draft or graph, errors, issues)
+        _issues(errors, issues)
+        _actions(payload, draft, errors, name)
+        with st.expander(f"变量（{len(st.session_state['editor_vars'])} 个，一般不用动）"):
+            simple_editor.variables(epoch)
+        return
+
     with right:
-        _preview_side(draft or graph, node_df, errors, issues)
+        _metrics(draft or graph, errors, issues)
+        _issues(errors, issues)
 
     with left:
         _actions(payload, draft, errors, name)
 
-    with preview_slot:
-        _preview_canvas(draft or graph, node_df)
+    _preview_canvas(draft or graph, node_df)
 
 
 # ---------------------------------------------------------------- 表格
@@ -361,9 +388,9 @@ def _focus_id(node_df) -> str | None:
     return None if focus.startswith("（") else text_to_id[focus]
 
 
-def _preview_side(graph, node_df, errors: list[str], issues) -> None:
-    """右栏：指标 + 问题清单（不含图，图在下面整行）。"""
-    c.section("体检", "指标实时算，问题清单一条都不折叠")
+def _metrics(graph, errors: list[str], issues) -> None:
+    """右栏最上面那排数字：改一处就重算，扫一眼就知道还剩几处不通。"""
+    c.section("体检", "指标实时算")
 
     error_count = len(errors)
     warn_count = sum(1 for i in issues if i.severity == "warning")
@@ -388,6 +415,9 @@ def _preview_side(graph, node_df, errors: list[str], issues) -> None:
         ]
     )
 
+
+def _issues(errors: list[str], issues) -> None:
+    """问题清单：一条都不折叠（折叠起来等于没报）。"""
     if errors:
         _issue_block("结构错误（Sxxx）", errors, "err")
     if issues:
@@ -399,6 +429,34 @@ def _preview_side(graph, node_df, errors: list[str], issues) -> None:
         _issue_block("逻辑诊断（Exxx）", rows, "warn")
     if not errors and not issues:
         st.success("结构合法、逻辑没问题，可以保存或去执行了。", icon="✅")
+
+
+def _clickable_canvas(graph) -> None:
+    """简单模式的画布：点一下选中那一步，选中的框发光。
+
+    点击回传的是节点 id，存在 ``session_state["editor_selected"]``。选中项变了就
+    ``st.rerun()`` 一次 —— 图是用"上一轮的选中项"画的，不重跑一次高亮环跟不上手指。
+    """
+    node_ids = {node.id for node in graph.nodes}
+    selected = st.session_state.get("editor_selected")
+    if selected not in node_ids:
+        selected = None
+        st.session_state["editor_selected"] = None
+
+    # 图比容器宽时明说一句：右半截被切掉的样子像"画坏了"，其实是能拖的
+    wide = c.natural_width(graph) > 900
+    if wide:
+        st.caption("↔ 图比较宽，可以左右拖动看完整")
+
+    # 画布最多 300px 高：再高就把下面的编辑面板顶出屏幕，点完还得滚一下才看得见
+    height = min(300, max(120, round(c.natural_height(graph))) + (34 if wide else 0))
+    picked = graph_edit.canvas(
+        graph_edit.svg_for_canvas(graph, selected), key="editor_canvas", height=height
+    )
+    chosen = graph_edit.selected_node(picked, selected, node_ids)
+    if chosen != selected:
+        st.session_state["editor_selected"] = chosen
+        st.rerun()
 
 
 def _preview_canvas(graph, node_df) -> None:

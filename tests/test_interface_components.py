@@ -135,6 +135,25 @@ def test_graph_svg_empty_graph_returns_empty_string() -> None:
     assert graph_svg(None, mode="dark") == ""
 
 
+def test_graph_svg_clickable_wraps_each_node_in_a_group() -> None:
+    """``clickable=True`` 时每个节点包一层 ``<g data-node="id">``。
+
+    校正页靠这个属性把"点了哪个框"回传给 Python；包错一层点不动，
+    包多一层就会一个框命中两次。
+    """
+    graph = _fixture("odd_even")
+    svg = graph_svg(graph, mode="dark", clickable=True)
+    assert svg.count('data-node="') == len(graph.nodes)
+    assert svg.count("<g ") == len(graph.nodes)
+
+
+def test_graph_svg_can_hide_internal_ids() -> None:
+    """``n3`` 那行技术标识要能关掉：校正页上它只是噪音。"""
+    graph = _fixture("odd_even")
+    assert 'font-family="monospace"' in graph_svg(graph, mode="dark")
+    assert 'font-family="monospace"' not in graph_svg(graph, mode="dark", show_ids=False)
+
+
 def test_layout_scale_expands_tight_spacing() -> None:
     """sum_to_n 的坐标间距只有 160，配 156 宽的框 —— 必须拉开或缩框。"""
     graph = _fixture("sum_to_n")
