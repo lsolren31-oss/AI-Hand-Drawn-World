@@ -265,23 +265,54 @@ def _size_of(kind: str, scale: float = 1.0) -> tuple[float, float]:
     return w * scale, h * scale
 
 
+#: 坐标离群判据：任一坐标超过 ``_OUTLIER_ABS``，或偏离中位数 ``_OUTLIER_MAD_K`` 倍 MAD，
+#: 就认为这张图混入了"哨兵坐标"（占位值而不是真实像素），整图改用层次布局。
+#: 踩过的坑：sketch 通道补出来的 END 曾用 ``y=1e6`` 当"排最后"的标记，画布被拉成
+#: 112 万像素高，整张图缩成一条缝 —— 看起来像"识别彻底失败"。
+_OUTLIER_ABS = 50_000.0
+_OUTLIER_MAD_K = 20.0
+
+
+def _has_sentinel_coord(values: list[float]) -> bool:
+    """坐标里是否混进了哨兵值（1e6 这类占位，而不是像素坐标）。"""
+    if any(abs(v) > _OUTLIER_ABS for v in values):
+        return True
+    if len(values) < 4:  # 点太少时 MAD 不可靠，只信上面的绝对阈值
+        return False
+    ordered = sorted(values)
+    mid = ordered[len(ordered) // 2]
+    devs = sorted(abs(v - mid) for v in values)
+    mad = devs[len(devs) // 2]
+    if mad <= 0:  # 一半以上的点重合：不是离群，是"挤在一起"，另有判据处理
+        return False
+    limit = _OUTLIER_MAD_K * 1.4826 * mad
+    return any(abs(v - mid) > limit for v in values)
+
+
 def _positions(graph: Any) -> dict[str, tuple[float, float]]:
-    """取坐标；退化（全 0 / 全同一点）时按拓扑层次重排。
+    """取坐标；退化（全 0 / 全同一点 / 混入哨兵值）时按拓扑层次重排。
 
     手绘识别出的图 ``position`` 常常全是 0 —— 直接画会叠成一坨，
     所以这里必须有兜底，而不是"让用户自己发现图糊了"。
+
+    三种情况都重排：
+    - 全部挤在 30px 以内（等于没坐标）；
+    - 混入哨兵值（某个轴跨度大到不可能是像素坐标）；
+    - 单点离群（一个坐标偏离中位数几十倍 MAD）—— 单个假坐标就够毁掉整张图。
     """
     raw = {
         n.id: (float(n.position.get("x", 0.0)), float(n.position.get("y", 0.0)))
         for n in graph.nodes
     }
-    xs = {p[0] for p in raw.values()}
-    ys = {p[1] for p in raw.values()}
+    xs = [p[0] for p in raw.values()]
+    ys = [p[1] for p in raw.values()]
     spread_x = (max(xs) - min(xs)) if xs else 0.0
     spread_y = (max(ys) - min(ys)) if ys else 0.0
-    if len(raw) >= 2 and (spread_x > 30 or spread_y > 30):
-        return raw
-    return _layered(graph)
+    if len(raw) < 2 or (spread_x <= 30 and spread_y <= 30):
+        return _layered(graph)
+    if _has_sentinel_coord(xs) or _has_sentinel_coord(ys):
+        return _layered(graph)
+    return raw
 
 
 def _layered(graph: Any) -> dict[str, tuple[float, float]]:

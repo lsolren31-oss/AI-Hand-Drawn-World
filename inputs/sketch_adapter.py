@@ -167,8 +167,15 @@ def _repair_structure(payload: dict[str, Any]) -> int:
         ids.insert(0, "start_auto")
         kinds["start_auto"] = "START"
     if "END" not in kinds.values():
+        # 坐标要落在真实范围里：这里曾经写死 y=1e6 当"排到最后"的哨兵，
+        # 结果这个假坐标一路流进 IR，界面的画布被拉成 112 万像素高——
+        # 整张图缩成一条缝，看起来像"识别彻底失败"。
+        ys = sorted(n["position"]["y"] for n in nodes if n.get("position"))
+        xs = sorted(n["position"]["x"] for n in nodes if n.get("position"))
+        bottom = (ys[-1] + 120.0) if ys else 0.0
         nodes.append({"id": "end_auto", "kind": "END", "label": "结束",
-                      "params": {}, "position": {"x": 0.0, "y": 1e6}})
+                      "params": {}, "position": {"x": xs[len(xs) // 2] if xs else 0.0,
+                                                 "y": bottom}})
         ids.append("end_auto")
         kinds["end_auto"] = "END"
 

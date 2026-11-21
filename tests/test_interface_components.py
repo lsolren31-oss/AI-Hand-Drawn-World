@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 import pandas as pd
 import pytest
@@ -81,6 +82,24 @@ def test_graph_svg_survives_zero_positions() -> None:
 
     svg = graph_svg(graph, mode="dark")
     assert svg.count(">开始<") >= 1
+
+
+def test_graph_svg_survives_sentinel_position() -> None:
+    """单个哨兵坐标不能撑爆画布。
+
+    回归自真实手绘识别：``_repair_structure`` 补 END 节点时曾写死 ``y=1e6``
+    当"排到最后"的标记，这个假坐标流进 IR 后 viewBox 高度变成 112 万像素，
+    整张图在界面上缩成一条缝 —— 用户看到的就是"识别彻底失败"。
+    """
+    graph = _fixture(FIXTURES[0])
+    graph.nodes[-1].position["y"] = 1_000_000.0
+
+    positions = _positions(graph)
+    assert max(y for _, y in positions.values()) < 10_000, "哨兵坐标必须被识别并重排"
+
+    svg = graph_svg(graph, mode="dark")
+    height = float(re.search(r'viewBox="[-0-9.]+ [-0-9.]+ [-0-9.]+ ([-0-9.]+)"', svg).group(1))
+    assert height < 2000, f"画布高度被撑到 {height}，说明哨兵坐标没被拦下"
 
 
 def test_graph_svg_highlight_adds_glow_but_only_for_target() -> None:
