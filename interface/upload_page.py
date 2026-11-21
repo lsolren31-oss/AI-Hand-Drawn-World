@@ -186,7 +186,7 @@ def _result_preview() -> None:
 
 def _from_image(svc, data: bytes, domain: Domain) -> None:
     started = time.monotonic()
-    with st.spinner("识别中…（手绘通道要跑 CV，通常 5–20 秒）"):
+    with st.spinner("识别中…（先跑图像处理，认不全再由视觉模型读图，通常 10–25 秒）"):
         try:
             graph = svc.create_from_image(data, domain)
         except Exception as exc:  # noqa: BLE001 - 识别失败要给用户看得懂的原因

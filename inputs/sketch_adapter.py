@@ -207,16 +207,61 @@ def _repair_structure(payload: dict[str, Any]) -> int:
             edge.pop("type", None)
             edge.pop("label", None)
 
-    # 悬空节点按阅读顺序串起来
-    for pos, nid in enumerate(order):
-        if not outs(nid):
-            nxt = order[pos + 1] if pos + 1 < len(order) else end_id
-            add(nid, nxt)
-        if not ins(nid):
-            prev = order[pos - 1] if pos > 0 else start_id
-            add(prev, nid)
+    # 入口先接好：阅读顺序的第一个节点由 START 引进来，它就不算孤岛了。
+    # 否则配对阶段会把它当成"可被别人领走的孤岛"，实测把 n1 连到了 n0 上——
+    # 一条反向边直接让整张图成环。
     if not outs(start_id):
         add(start_id, order[0] if order else end_id)
+
+    # ① 孤岛 ↔ 缺出口：先让"需要一根线"的两头互相满足。
+    #    CONDITION 缺第二条出边、普通节点一条出边都没有——都是需求方；没入边的节点是供给方。
+    #    这比"孤岛接阅读顺序的前一个"准得多，实测踩过：`个人界面` 是孤岛，它前面恰好是
+    #    另一个分支的末梢 `登录界面`，照老规则就连出一条根本不存在的 "登录界面 → 个人界面"，
+    #    而它真正的上游是一个缺 False 出口的判断。按"就近配对"就能接对。
+    orphans = [nid for nid in order if not ins(nid)]
+
+    def _demand(nid: str) -> int:
+        """这个节点还缺几条出边。"""
+        return max(0, (2 if kinds[nid] == "CONDITION" else 1) - len(outs(nid)))
+
+    # 判断节点先拿：它缺的是"另一条分支"，孤岛几乎总是它漏读的那一支；
+    # 普通节点可能只是分支末梢，本来就该收尾到 END。实测顺序反了会把
+    # `创意编辑`（末梢）连到 `个人界面`（另一个判断的下游），又造一条跨支线的假边。
+    for nid in [nid for nid in order if kinds[nid] == "CONDITION"] + [
+        nid for nid in order if kinds[nid] != "CONDITION"
+    ]:
+        for _ in range(_demand(nid)):
+            if not orphans:
+                break
+            here = order.index(nid)
+            candidates = [o for o in orphans if o != nid]
+            if not candidates:
+                break
+            target = min(candidates, key=lambda o: (abs(order.index(o) - here), order.index(o)))
+            orphans.remove(target)
+            add(nid, target)
+
+    # ② 剩下的孤岛：接阅读顺序的前一个；前一个已有出口就接 START——
+    #    否则等于给前一个节点凭空加一条出边，又造一个分支。
+    for pos, nid in enumerate(order):
+        if ins(nid):
+            continue
+        prev = order[pos - 1] if pos > 0 else start_id
+        if prev != start_id and outs(prev):
+            prev = start_id
+        add(prev, nid)
+
+    # ③ 剩下的悬空节点：接下一个，下一个已被别人占了就先收尾到 END。
+    #    下家有上游说明它属于另一条支线，接过去就是凭空造一条跨支线的连线。
+    for pos, nid in enumerate(order):
+        if outs(nid):
+            continue
+        nxt = order[pos + 1] if pos + 1 < len(order) else end_id
+        # 实测：三段并列流程的末端被这样硬串成了一条链，语义全错。
+        # 判不准时宁可错在收尾，也不要篡改主干走向。
+        if nxt != end_id and ins(nxt):
+            nxt = end_id
+        add(nid, nxt)
 
     # 分支节点：恰好两条 True/False conditional 出边
     for nid in ids:
@@ -247,6 +292,108 @@ def _repair_structure(payload: dict[str, Any]) -> int:
         e for e in edges if e["from"] in id_set and e["to"] in id_set and e["from"] != e["to"]
     ]
     return added_count
+
+
+def _all_reachable(payload: dict[str, Any], start_id: str) -> bool:
+    """从 START 出发，是否每个节点都走得到（用来判断"删掉这条边会不会丢东西"）。"""
+    adjacency: dict[str, list[str]] = {}
+    for edge in payload["edges"]:
+        adjacency.setdefault(edge["from"], []).append(edge["to"])
+    seen = {start_id}
+    stack = [start_id]
+    while stack:
+        for nxt in adjacency.get(stack.pop(), ()):
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append(nxt)
+    return all(node["id"] in seen for node in payload["nodes"])
+
+
+def _converge_fanout(payload: dict[str, Any]) -> tuple[int, int]:
+    """把非分支节点的"多出口"改成二叉判断链，返回 (新增节点数, 新增边数)。
+
+    流程图 IR 只让 ``CONDITION`` 有两条出边，而真实手绘里很常见的画法是**一个框
+    引出三条线**（产品首页并列三个入口）。VLM 会把这种画法如实读成 3 条出边，
+    于是一张读得完全正确的图最后卡在 E003 上——这是"理解对了但表达不了"。
+
+    处理分两步，优先做**不撒谎**的那一步：
+
+    1. **能无损删的先删**：某条多余出边删掉之后所有节点仍从 START 可达，说明它
+       是被多读出来的冗余边，直接删；
+    2. 剩下的删了就丢内容（删了目标分支整段变成不可达），此时在原节点后面插一个
+       合成分叉点，把 k 路分叉铺成 k-1 个二叉判断的链：
+
+       ::
+
+           原： A --→ b1, A --→ b2, A --→ b3
+           后： A → S1 -True→ b1
+                     -False→ S2 -True→ b2
+                                -False→ b3
+
+    合成分叉点标 ``label="分叉点"``、``expr="flag == True"``（与"菱形里没写字"
+    走的是同一套占位约定），并且**只标记为推断**：日志逐条打、置信度按个数降档、
+    整张图本来就走 needs_review 的人工校正页——用户能看见、能删掉。
+    """
+    nodes: list[dict[str, Any]] = payload["nodes"]
+    edges: list[dict[str, Any]] = payload["edges"]
+    kinds = {node["id"]: node["kind"] for node in nodes}
+    start_id = next((n["id"] for n in nodes if n["kind"] == "START"), None)
+    if start_id is None:
+        return 0, 0
+
+    added_nodes = added_edges = 0
+    for nid in [node["id"] for node in nodes]:
+        if kinds[nid] in ("CONDITION", "FOR", "WHILE", "END"):
+            continue
+        outs = [e for e in edges if e["from"] == nid]
+        if len(outs) <= 1:
+            continue
+
+        # ① 无损删：删完还都走得到，就是多读的边
+        kept = list(outs)
+        for edge in reversed(outs[1:]):
+            edges.remove(edge)
+            if _all_reachable(payload, start_id):
+                kept.remove(edge)
+                logger.warning("多余出边已删除（删后仍全部可达，判为多读）：%s -> %s",
+                               nid, edge["to"])
+            else:
+                edges.append(edge)  # 删了就丢内容，放回去走 ②
+        if len(kept) <= 1:
+            continue
+
+        # ② 铺二叉判断链：原节点只留一条出边通到第一个合成分叉点
+        for edge in kept:
+            edges.remove(edge)
+        splits = [f"split_{nid}_{i}" for i in range(len(kept) - 1)]
+        for split_id in splits:
+            nodes.append({
+                "id": split_id,
+                "kind": "CONDITION",
+                "label": "分叉点",
+                "params": {"expr": "flag == True"},
+                "position": {"x": 0.0, "y": 0.0},
+            })
+            payload.setdefault("variables", {}).setdefault(
+                "flag", {"type": "bool", "default": True}
+            )
+            added_nodes += 1
+        logger.warning(
+            "节点 %s 有 %d 条出边，流程图只支持二叉判断：已插入 %d 个推断分叉点"
+            "（%s；原图此处是多路分支，请人工确认）",
+            nid, len(kept), len(splits), "、".join(splits),
+        )
+        edges.append({"from": nid, "to": splits[0], "inferred": True})
+        added_edges += 1
+        for index, split_id in enumerate(splits):
+            edges.append({"from": split_id, "to": kept[index]["to"],
+                          "type": "conditional", "label": "True", "inferred": True})
+            tail = splits[index + 1] if index + 1 < len(splits) else kept[-1]["to"]
+            edges.append({"from": split_id, "to": tail,
+                          "type": "conditional", "label": "False", "inferred": True})
+            added_edges += 2
+
+    return added_nodes, added_edges
 
 
 def _topology_violations(payload: dict[str, Any]) -> int:
@@ -611,6 +758,7 @@ def _to_graph_cv(
             "建议提高输入质量（长边 ≥1200px、中性笔、正面拍摄、框线闭合），"
             "或改用视觉大模型直接读图出结构"
         )
+    _converge_fanout(payload)  # 多路分叉 → 二叉判断链（流程图 IR 表达不了 N 叉）
     errors = diagnose_payload(payload)
     if errors:
         raise SketchAdapterError("手绘识别结果无法补齐为合法 IR", errors)
@@ -752,18 +900,37 @@ def _to_graph_from_reading(
             edge["from"], labels.get(edge["from"], "?"), edge["to"], labels.get(edge["to"], "?"),
         )
 
+    # 多路分叉 → 二叉判断链（流程图 IR 表达不了 N 叉）。放在补齐告警之后，
+    # 两者的日志措辞不同：一个是"图里没这条线"，一个是"这里是个分叉点"。
+    split_nodes, split_edges = _converge_fanout(payload)
+
     errors = diagnose_payload(payload)
     if errors:
         raise SketchAdapterError("VLM 读数无法构成合法 IR", errors)
 
     graph = parse_graph(payload)
-    confidence = 0.6 - 0.05 * fabricated - (0.05 if not all(aligned) else 0.0)
+    # 补齐的边按风险分档计权：接到 END 的是"这个框确实没画去向，按分支末端收尾"，
+    # 比"在两个中间节点之间凭空连一条"稳得多，不该按同一价码扣分。
+    end_ids = {n["id"] for n in payload["nodes"] if n["kind"] == "END"}
+    tails = sum(
+        1
+        for e in payload["edges"]
+        if (e["from"], e["to"]) not in before and e["to"] in end_ids
+    )
+    confidence = (
+        0.6
+        - 0.05 * (fabricated - tails)
+        - 0.025 * tails
+        - 0.04 * split_nodes
+        - (0.05 if not all(aligned) else 0.0)
+    )
     graph.provenance = Provenance(
         source="sketch", confidence=max(0.2, round(confidence, 2)), needs_review=True
     )
     logger.info(
-        "VLM 通道成图：节点=%d 边=%d 补齐=%d 位置对齐=%d/%d",
-        len(graph.nodes), len(graph.edges), fabricated, sum(aligned), len(aligned),
+        "VLM 通道成图：节点=%d 边=%d 补齐=%d（其中收尾 %d）推断分叉点=%d/%d 位置对齐=%d/%d",
+        len(graph.nodes), len(graph.edges), fabricated, tails,
+        split_nodes, split_edges, sum(aligned), len(aligned),
     )
     return graph
 
