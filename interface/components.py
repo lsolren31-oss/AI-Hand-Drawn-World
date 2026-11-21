@@ -21,7 +21,8 @@ import html
 import math
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any, NamedTuple
 
 import streamlit as st
@@ -41,6 +42,8 @@ __all__ = [
     "metrics",
     "section",
     "timeline",
+    "working",
+    "working_markup",
 ]
 
 # ---------------------------------------------------------------- 基础
@@ -96,6 +99,53 @@ def section(title: str, desc: str = "") -> None:
     """区块标题（比 ``st.subheader`` 更紧凑，右侧可带一句灰字说明）。"""
     extra = f'<span class="s2w-section-desc">{esc(desc)}</span>' if desc else ""
     _render(f'<div class="s2w-section"><span class="s2w-section-title">{esc(title)}</span>{extra}</div>')
+
+
+@contextmanager
+def working(title: str, hint: str = "", *, steps: Iterable[str] = ()) -> Iterator[None]:
+    """等一个**阻塞调用**时显示的等待卡（替代 ``st.spinner`` 的细圈）。
+
+    为什么自己画：``st.spinner`` 在深底上只剩一根 12px 灰线、字号也压不住版面，
+    十几秒下来像页面死了。这里给一张卡：标题、耗时预期、会流动的进度条，
+    外加一行"它在干什么"。
+
+    ``steps`` 是**环节说明**，不是进度：调用是阻塞的，中间没法更新 UI，
+    所以绝不能标"当前在第 2 步"——那是在编进度。只把必经环节列出来，
+    让用户知道这段时间花在哪、值得等。
+
+    用法::
+
+        with c.working("正在识别这张图", "通常 10–25 秒", steps=["读框线", "认文字", "连拓扑"]):
+            graph = svc.create_from_image(data, domain)
+    """
+    slot = st.empty()
+    with slot.container():
+        _render(working_markup(title, hint, steps))
+    try:
+        yield
+    finally:
+        slot.empty()
+
+
+def working_markup(title: str, hint: str = "", steps: Iterable[str] = ()) -> str:
+    """等待卡的 HTML（纯函数，便于单测；配色全走 CSS 变量，深/浅两套自适应）。"""
+    chips = "".join(f"<b>{esc(step)}</b>{arrow}" for step, arrow in _with_arrows(list(steps)))
+    return (
+        '<div class="s2w-work">'
+        '<div class="s2w-work-head">'
+        '<span class="s2w-work-dots"><i></i><i></i><i></i></span>'
+        f'<span class="s2w-work-title">{esc(title)}</span>'
+        + (f'<span class="s2w-work-hint">{esc(hint)}</span>' if hint else "")
+        + "</div>"
+        '<div class="s2w-work-bar"><span></span></div>'
+        + (f'<div class="s2w-work-steps">{chips}</div>' if chips else "")
+        + "</div>"
+    )
+
+
+def _with_arrows(steps: list[str]) -> list[tuple[str, str]]:
+    """给阶段名配上箭头（末项不带），返回 (名字, 箭头 HTML)。"""
+    return [(step, "" if i == len(steps) - 1 else "<em>→</em>") for i, step in enumerate(steps)]
 
 
 def badge(text: str, tone: str = "info", *, dot: bool = False) -> str:

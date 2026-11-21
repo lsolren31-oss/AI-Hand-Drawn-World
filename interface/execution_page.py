@@ -201,7 +201,7 @@ def _execute(svc, graph: FlowGraph, values: dict[str, Any]) -> None:
         issues = []
     hard = [i for i in issues if getattr(i, "severity", "") == "error"]
 
-    with st.spinner("执行中…"):
+    with c.working("正在跑这张图", "步数多时要几秒", steps=["填参数", "逐节点执行", "收事件流"]):
         try:
             result = svc.execute(graph, values)
         except Exception as exc:  # noqa: BLE001 - 结构性错误也要给可读提示

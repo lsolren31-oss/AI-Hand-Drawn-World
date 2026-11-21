@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from interface import run_panel, state
+from interface import components, run_panel, state
 from interface.components import ascii_slug
 
 __all__ = ["render"]
@@ -26,7 +26,11 @@ __all__ = ["render"]
 
 def _implement(svc, graph, key: str) -> object:
     """执行补全并把新图写回会话；返回补全后的图。"""
-    with st.spinner("补全实现中…（规则优先；需要问模型时约 1–3 分钟）"):
+    with components.working(
+        "正在把框里的字变成真语句",
+        "问了模型就要 1–3 分钟",
+        steps=["规则先认", "剩下的问模型", "白名单自检"],
+    ):
         try:
             new_graph, report = svc.implement(graph)
         except Exception as exc:  # noqa: BLE001 - 失败要给原因，不是一屏栈
@@ -71,7 +75,7 @@ def render(svc, graph, *, key: str = "go_code") -> None:
     if col_impl.button("补全实现", type="primary", width="stretch", key=f"{key}_impl"):
         graph = _implement(svc, graph, key)
     if col_code.button("生成代码", width="stretch", key=key):
-        with st.spinner("生成中…"):
+        with components.working("正在按图生成脚本", "几秒", steps=["展开分支", "接上参数", "编译自检"]):
             try:
                 st.session_state["code"] = svc.generate_code(graph)
             except Exception as exc:  # noqa: BLE001 - 失败要给原因，不是一屏栈

@@ -308,3 +308,29 @@ def test_timeline_window_never_exceeds_the_cap() -> None:
         start, end = c.timeline_window(20_000, cursor)
         assert 0 <= start <= cursor < end <= 20_000
         assert end - start <= cap
+
+
+# ---------------------------------------------------------------- 等待卡
+
+
+def test_working_markup_has_title_hint_and_steps() -> None:
+    """识别 / 补全时的等待卡：标题、耗时预期、阶段说明一个都不能少。
+
+    这三个是替代 ``st.spinner`` 的全部理由——细圈只说明"在转"，说不出
+    "在等什么、大概多久、卡在哪一步"，用户等 20 秒就开始怀疑死机。
+    """
+    html = c.working_markup("正在读这张手绘图", "通常 10–25 秒", ["读框线", "认文字", "连拓扑"])
+    assert "正在读这张手绘图" in html
+    assert "通常 10–25 秒" in html
+    assert html.count("<b>") == 3
+    assert html.count("<em>→</em>") == 2       # 箭头数 = 阶段数 - 1
+    assert "s2w-work-bar" in html              # 流动条必须在，否则又变回一行字
+
+
+def test_working_markup_escapes_and_omits_empty_parts() -> None:
+    """标题来自用户输入（项目名 / 节点文字），必须转义；空的可选部分不留空壳。"""
+    html = c.working_markup("<img src=x onerror=alert(1)>")
+    assert "<img" not in html
+    assert "&lt;img" in html
+    assert "s2w-work-hint" not in html
+    assert "s2w-work-steps" not in html

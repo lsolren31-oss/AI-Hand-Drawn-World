@@ -122,7 +122,7 @@ def _tests(svc, graph) -> None:
     c.section("自动生成并运行测试", "覆盖正常路径、边界值和异常输入")
 
     if st.button("生成测试报告", type="primary"):
-        with st.spinner("正在生成并执行用例…"):
+        with c.working("正在生成测试用例并逐个跑", "图复杂时要十几秒", steps=["造边界用例", "跑解释器", "与生成代码对撞"]):
             try:
                 report = svc.generate_tests(graph)
             except Exception as exc:  # noqa: BLE001
@@ -198,7 +198,7 @@ def _code(svc, graph) -> None:
     c.section("Python 代码", "按图结构生成，可直接下载")
 
     if st.button("生成代码", type="primary"):
-        with st.spinner("生成中…"):
+        with c.working("正在生成脚本", "几秒", steps=["展开分支", "接上参数", "编译自检"]):
             try:
                 st.session_state["code"] = svc.generate_code(graph)
             except Exception as exc:  # noqa: BLE001

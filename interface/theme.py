@@ -617,6 +617,61 @@ _CSS = Template(
   border-radius: 999px;
 }
 
+/* ============ 等待卡（识别 / 补全 / 执行时替代自带的细圈 spinner） ============ */
+/* 为什么不用 st.spinner：在深底上只剩一根 12px 的灰线，字还挤成一行，
+   看着像"页面死了"。这里给一张卡：标题 + 语气、耗时预期、会流动的进度条、
+   以及"它在干什么"的阶段说明。阶段说明不是假进度——只是告诉用户
+   这一步要经过哪些环节，让他知道值得等。 */
+.s2w-work {
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background:
+    linear-gradient(180deg, rgba(255,255,255,0.035), transparent 65%),
+    var(--panel);
+  padding: 14px 16px 13px;
+  box-shadow: var(--shadow);
+  margin: 4px 0 10px;
+}
+.s2w-work-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.s2w-work-dots { display: inline-flex; gap: 4px; align-items: center; }
+.s2w-work-dots i {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent); display: block; opacity: 0.35;
+  animation: s2w-pulse 1.2s ease-in-out infinite;
+}
+.s2w-work-dots i:nth-child(2) { animation-delay: 0.16s; }
+.s2w-work-dots i:nth-child(3) { animation-delay: 0.32s; }
+.s2w-work-title { font-size: 13.5px; font-weight: 640; color: var(--text); letter-spacing: 0.2px; }
+.s2w-work-hint { font-size: 12px; color: var(--text-dim); margin-left: auto; font-variant-numeric: tabular-nums; }
+.s2w-work-bar {
+  position: relative; height: 5px; border-radius: 999px; overflow: hidden;
+  background: var(--border); margin: 12px 0 10px;
+}
+.s2w-work-bar span {
+  position: absolute; top: 0; left: 0; height: 100%; width: 42%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent) 28%, var(--accent3) 66%, transparent);
+  animation: s2w-sweep 1.5s ease-in-out infinite;
+}
+.s2w-work-steps {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  font-size: 11.5px; color: var(--text-dim);
+}
+.s2w-work-steps b { font-weight: 600; color: var(--text-dim); }
+.s2w-work-steps em { font-style: normal; color: var(--border-strong); }
+@keyframes s2w-sweep {
+  0%   { transform: translateX(-105%); }
+  100% { transform: translateX(295%); }
+}
+@keyframes s2w-pulse {
+  0%, 100% { opacity: 0.25; transform: translateY(0); }
+  50%      { opacity: 1;    transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .s2w-work-bar span, .s2w-work-dots i { animation: none; }
+  .s2w-work-bar span { width: 100%; opacity: 0.55; }
+}
+
 /* 图标字体兜底：任何通配规则都不许把它改掉，否则箭头会变成一行英文单词 */
 [data-testid="stIconMaterial"],
 span[data-testid="stIconMaterial"],

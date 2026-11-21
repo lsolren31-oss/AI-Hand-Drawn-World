@@ -194,7 +194,7 @@ def _result_code(svc, graph) -> None:
 
 def _from_image(svc, data: bytes, domain: Domain) -> None:
     started = time.monotonic()
-    with st.spinner("识别中…（通常 10–25 秒）"):
+    with c.working("正在读这张手绘图", "通常 10–25 秒", steps=["读框线", "认文字", "连拓扑", "自检"]):
         try:
             graph = svc.create_from_image(data, domain)
         except Exception as exc:  # noqa: BLE001 - 识别失败要给用户看得懂的原因
@@ -208,7 +208,7 @@ def _from_text(svc, text: str, domain: Domain) -> None:
         st.warning("先写一句流程描述，例如「输入 n，判断奇偶后输出」")
         return
     started = time.monotonic()
-    with st.spinner("生成中…（通常 10–30 秒）"):
+    with c.working("正在把你的描述变成流程图", "通常 10–30 秒", steps=["理解意图", "挑模板", "搭节点", "校验结构"]):
         try:
             graph = svc.create_from_text(text, domain)
         except Exception as exc:  # noqa: BLE001 - 生成失败要给人话，不是栈

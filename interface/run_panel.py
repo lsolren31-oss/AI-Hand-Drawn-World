@@ -13,6 +13,7 @@ from typing import Any
 
 import streamlit as st
 
+from interface import components
 from interface.execution_page import _one_input, split_variables
 
 __all__ = ["render"]
@@ -40,7 +41,7 @@ def render(svc, graph, *, key: str) -> None:
     if not clicked:
         return
 
-    with st.spinner("执行中…"):
+    with components.working("正在跑一遍", "通常不到 1 秒", steps=["填参数", "逐节点执行", "收结果"]):
         try:
             result = svc.execute(graph, values)
         except Exception as exc:  # noqa: BLE001 - 调用方用错也要给一句人话
