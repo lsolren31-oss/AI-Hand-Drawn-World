@@ -276,3 +276,77 @@ def test_align_positions_prefers_text_evidence_over_hints():
 
     assert positions[0] == (300, 200, 90, 24), "文字对得上的节点必须用 OCR 框"
     assert all(aligned), "剩下的节点由 hints 补位"
+
+
+def test_read_sketch_disables_thinking_by_default(monkeypatch):
+    """读图默认关掉"思考链"：开着实测 90~130 秒，关掉 12~17 秒。
+
+    读图任务是"看一眼说结构"，不需要长链条推理；慢到两分钟用户只会以为程序卡死。
+    """
+    import requests
+
+    from config import Settings
+    from inputs import vlm_reader
+
+    ok = {"choices": [{"message": {"content": '{"nodes": [{"label": "首页"}], "edges": []}'}}]}
+
+    class _Resp:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return ok
+
+    sent: list[dict] = []
+    monkeypatch.setattr(vlm_reader, "encode_image", lambda img, side: "data:image/png;base64,AAA")
+    monkeypatch.setattr(
+        requests, "post", lambda url, json=None, headers=None, timeout=None: (
+            sent.append(dict(json)) or _Resp()
+        )
+    )
+
+    vlm_reader.read_sketch(
+        None, settings=Settings(vlm_api_key="k", vlm_model="kimi-k3", vlm_base_url="http://x")
+    )
+
+    assert sent[0].get("enable_thinking") is False, "默认必须关掉思考"
+
+
+def test_read_sketch_retries_without_thinking_when_model_rejects_it(monkeypatch):
+    """模型不认 enable_thinking 时要去掉它重试，而不是整条通道失败。"""
+    import requests
+
+    from config import Settings
+    from inputs import vlm_reader
+
+    refused = '{"error": {"message": "unknown field enable_thinking"}}'
+    ok = {"choices": [{"message": {"content": '{"nodes": [{"label": "首页"}], "edges": []}'}}]}
+
+    class _Resp:
+        def __init__(self, code, body, text=""):
+            self.status_code = code
+            self._body = body
+            self.text = text
+
+        def json(self):
+            return self._body
+
+    queue = [_Resp(400, {}, refused), _Resp(200, ok)]
+    sent: list[dict] = []
+    monkeypatch.setattr(vlm_reader, "encode_image", lambda img, side: "data:image/png;base64,AAA")
+    monkeypatch.setattr(
+        requests, "post", lambda url, json=None, headers=None, timeout=None: (
+            sent.append(dict(json)) or queue[len(sent) - 1]
+        )
+    )
+
+    reading = vlm_reader.read_sketch(
+        None, settings=Settings(vlm_api_key="k", vlm_model="kimi-k3", vlm_base_url="http://x")
+    )
+
+    assert len(sent) == 2
+    assert "enable_thinking" in sent[0]
+    assert "enable_thinking" not in sent[1]
+    assert [node.label for node in reading.nodes] == ["首页"]
+
+

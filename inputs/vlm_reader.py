@@ -184,6 +184,20 @@ def parse_reading(data: dict[str, Any]) -> SketchReading:
     return SketchReading(nodes=nodes, edges=edges, notes=str(data.get("notes") or ""))
 
 
+
+#: 模型可能不认的可选请求参数：报错里提到哪个就从请求里去掉哪个重试。
+_OPTIONAL_PARAMS = ("temperature", "enable_thinking")
+
+
+def _drop_rejected_param(payload: dict[str, Any], error_text: str) -> str | None:
+    """从错误响应里认出"被拒的参数"，把它从 payload 里删掉，返回参数名。"""
+    lowered = error_text.lower()
+    for key in _OPTIONAL_PARAMS:
+        if key in lowered and key in payload:
+            payload.pop(key)
+            return key
+    return None
+
 def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
     """调用 VLM 读图，返回结构化读数。
 
@@ -217,6 +231,10 @@ def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
         ],
         "temperature": 0.1,
     }
+    if getattr(conf, "vlm_disable_thinking", True):
+        # 读图是"看一眼说结构"，不需要长链条推理。开着思考时实测 90~130 秒，
+        # 关掉后 1~2 秒——这直接决定用户是在等结果还是在怀疑程序卡死。
+        payload["enable_thinking"] = False
     headers = {
         "Authorization": f"Bearer {conf.vlm_api_key}",
         "Content-Type": "application/json",
@@ -237,12 +255,17 @@ def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
             raise VLMError(f"VLM 请求失败：{type(exc).__name__}: {exc}") from exc
 
     response = _post(payload)
-    if response.status_code == 400 and "temperature" in response.text.lower():
-        # 新模型会直接拒绝这个参数（如 kimi-k3：HTTP 400 invalid_parameter_error，
-        # "Parameter 'temperature'=0.1 is not supported"）。去掉再试一次——
-        # 否则整条 VLM 通道对这类模型是 100% 失败，而它恰恰是断笔手绘的唯一救兵。
-        payload.pop("temperature", None)
-        logger.warning("VLM 模型 %s 不接受 temperature，去掉该参数后重试", model)
+    # 兼容性兜底：新模型会直接拒收某些可选参数（如 kimi-k3 报
+    # "Parameter 'temperature'=0.1 is not supported" / 不认 enable_thinking）。
+    # 报错提到哪个就去掉哪个重试——否则整条 VLM 通道对这类模型是 100% 失败，
+    # 而它恰恰是断笔手绘的唯一救兵。
+    for _ in range(len(_OPTIONAL_PARAMS)):
+        if response.status_code != 400:
+            break
+        dropped = _drop_rejected_param(payload, response.text)
+        if dropped is None:
+            break
+        logger.warning("VLM 模型 %s 不接受 %s，去掉该参数后重试", model, dropped)
         response = _post(payload)
     if response.status_code != 200:
         raise VLMError(f"VLM 返回 HTTP {response.status_code}：{response.text[:300]}")
@@ -367,12 +390,26 @@ def align_positions(
         positions[index] = box
         aligned[index] = True
 
-    # 阶段 3：仍然没对上证据的，按网格估一个位置（界面上会被人工校正）
+    # 阶段 3：仍然没对上证据的，插到前后已定位节点的中间（保持阅读顺序，不叠不飘）
+    known = [(index, box) for index, box in enumerate(positions) if box is not None]
     for index in range(total):
-        if positions[index] is None:
-            slot_x = width * (0.5 + 0.3 * ((index % 2) - 0.5))
-            slot_y = height * (index + 0.5) / max(1, total)
-            positions[index] = (int(slot_x - 40), int(slot_y - 12), 80, 24)
+        if positions[index] is not None:
+            continue
+        before = [item for item in known if item[0] < index]
+        after = [item for item in known if item[0] > index]
+        if before and after:
+            near, far = before[-1][1], after[0][1]
+            x = (near[0] + far[0]) / 2.0
+            y = (near[1] + far[1]) / 2.0
+        elif before:
+            near = before[-1][1]
+            x, y = near[0], near[1] + 70.0
+        elif after:
+            near = after[0][1]
+            x, y = near[0], near[1] - 70.0
+        else:  # 一个证据都没有：居中，交给人工校正
+            x, y = width / 2.0 - 45.0, height * (index + 0.5) / max(1, total)
+        positions[index] = (int(x), int(y), 90, 40)
 
     return positions, aligned  # type: ignore[return-value]
 

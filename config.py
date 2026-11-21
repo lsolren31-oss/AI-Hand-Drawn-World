@@ -96,6 +96,9 @@ class Settings:
     vlm_model: str = ""               # 例如 deepseek-flash / qwen-vl-plus
     vlm_timeout: int = 180            # 多模态单次调用较慢，比文本 LLM 放宽
     vlm_max_side: int = 1400          # 送图前把长边压到这个尺寸，省 token
+    # 读图不需要长链条推理，却会被"思考模型"拖到 90~130 秒。关掉思考后同一张图
+    # 1~2 秒返回（实测 kimi-k3）。模型不认这个参数时会自动去掉重试，见 vlm_reader。
+    vlm_disable_thinking: bool = True
 
     # ---------- 其它 ----------
     log_level: str = "INFO"
@@ -148,6 +151,7 @@ def _build_settings() -> Settings:
         vlm_model=_env_str("VLM_MODEL"),
         vlm_timeout=_env_int("VLM_TIMEOUT", 180),
         vlm_max_side=_env_int("VLM_MAX_SIDE", 1400),
+        vlm_disable_thinking=_env_bool("VLM_DISABLE_THINKING", True),
         log_level=_env_str("LOG_LEVEL", "INFO").upper(),
         debug=_env_bool("DEBUG", False),
     )
