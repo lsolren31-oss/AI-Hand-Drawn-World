@@ -115,6 +115,12 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 当前 26/26 通过，回归用例在 `tests/test_sketch_robustness.py`（含"带环的图必须报错
 而不是卡死"这一条）。
 
+> 矩阵本身不在 CI 门禁里跑（要 `.venv-cv`），所以**它会悄悄回归**：D14 前复跑发现
+> "实心图形"一例已从通过跌到失败——为支持电子彩图加的"填充块通道"判定过宽
+> （≥3 个填充块就接管），而涂黑的手绘框恰好只被它认出 3 个。现在已改成"两条通道
+> 谁认得多用谁"，并把这一例钉进 `test_sketch_robustness.py`
+> （`test_filled_blocks_pick_the_channel_that_sees_more`），主 venv 里也会 skip 而不是静默漏掉。
+
 ## 目录结构
 
 ```text

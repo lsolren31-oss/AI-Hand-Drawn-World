@@ -37,6 +37,11 @@ logger = logging.getLogger("inputs.sketch_adapter")
 #: 而 OCR 大概率还能认出字（实测样本：几何 1 个 vs 文字 9 个）。
 _MIN_GEOMETRY_NODES = 6
 
+#: 填充块通道认出这么多节点时直接采信（典型电子图，不必再跑内孔通道）。
+#: 低于这个数就"两条通道比一比"——涂黑的手绘框只被它认出 3 个，
+#: 而内孔通道能认全，见 `_detect_nodes` 的说明。
+_FILL_TRUST_NODES = 5
+
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ASSIGN_RE = re.compile(r"^\s*[A-Za-z_一-鿿][\w一-鿿]*\s*=[^=]")
 
@@ -333,15 +338,36 @@ def _detect_nodes(
       彩色填充、连线是细线，按填充块分割比按墨迹阈值稳得多（实测 8 节点全中）；
     - **内孔通道**（`detect_shapes`）：手绘与扫描件 —— 白纸黑线，靠闭合内孔定位。
 
-    填充块通道认出的节点不足 3 个时，说明这张图不是"填充块式"的，退回内孔通道。
-    几何通道整体认出的节点太少时，再叠加 **OCR 文字块补位**（见 `_augment_with_text`）。
+    两条通道都可能"认出一些、漏掉一些"，所以这里**不比绝对门槛，比相对数量**：
+    填充块通道先跑，能认出 ≥ ``_FILL_TRUST_NODES`` 个才直接采信（这是典型电子图，
+    再跑一遍内孔通道纯属浪费）；落在"说不清"的区间（3~4 个）时，内孔通道也跑一遍，
+    谁认得多用谁。
+
+    改这个判定的原因是踩过的坑：原来只要填充块 ≥ 3 个就接管，而**涂黑的手绘框**
+    （实心图形）恰好只被填充块通道认出 3 个、被内孔通道认出 5 个——于是走错通道，
+    少认的 2 个框没被挖除，残留的填充体把连线挤成碎片，最后"3 个节点、0 条连线"
+    整体失败。26 例畸变矩阵里的"实心"一例就是这么回归的。
     """
     filled = detect_filled_shapes(processed.corrected)
     if filled is not None:
         filled_shapes, fill_mask = filled
-        if sum(1 for shape in filled_shapes if shape.kind != "arrow") >= 3:
-            logger.info("识别通道：填充块（节点 %d 个）", len(filled_shapes))
+        filled_nodes = sum(1 for shape in filled_shapes if shape.kind != "arrow")
+        if filled_nodes >= _FILL_TRUST_NODES:
+            logger.info("识别通道：填充块（节点 %d 个）", filled_nodes)
             return _augment_with_text(fill_mask, filled_shapes, processed, recognizer)
+
+        binary, shapes = _select_binary(processed)
+        inner_nodes = sum(1 for shape in shapes if shape.kind != "arrow")
+        if filled_nodes > inner_nodes:
+            logger.info(
+                "识别通道：填充块（%d 个 > 内孔 %d 个）", filled_nodes, inner_nodes
+            )
+            return _augment_with_text(fill_mask, filled_shapes, processed, recognizer)
+        logger.info(
+            "识别通道：内孔（%d 个 ≥ 填充块 %d 个）", inner_nodes, filled_nodes
+        )
+        return _augment_with_text(binary, shapes, processed, recognizer)
+
     binary, shapes = _select_binary(processed)
     return _augment_with_text(binary, shapes, processed, recognizer)
 

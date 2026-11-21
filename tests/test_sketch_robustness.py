@@ -19,8 +19,19 @@ import threading
 import pytest
 
 
-def _render_row(*, rotate: float = 0.0, stroke: int = 3, jitter: float = 0.0, seed: int = 11) -> bytes:
-    """画一行 5 个节点 + 4 段向右箭头，返回 PNG 字节。"""
+def _render_row(
+    *,
+    rotate: float = 0.0,
+    stroke: int = 3,
+    jitter: float = 0.0,
+    seed: int = 11,
+    filled: bool = False,
+) -> bytes:
+    """画一行 5 个节点 + 4 段向右箭头，返回 PNG 字节。
+
+    ``filled=True`` 画成"涂黑的框"（实心图形）：这是压测矩阵里的第 23 例，
+    曾经因为走错识别通道而整条链路失败，见 ``test_filled_blocks_pick_the_channel_that_sees_more``。
+    """
     cv2 = pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")
 
@@ -34,9 +45,10 @@ def _render_row(*, rotate: float = 0.0, stroke: int = 3, jitter: float = 0.0, se
         ("parallelogram", 810, 150, 150, 74),
         ("rounded_rect", 1030, 150, 140, 74),
     ]
+    thickness = cv2.FILLED if filled else stroke
     for kind, cx, cy, w, h in scene:
         if kind == "rounded_rect":
-            cv2.ellipse(img, (cx, cy), (w // 2, h // 2), 0, 0, 360, black, stroke)
+            cv2.ellipse(img, (cx, cy), (w // 2, h // 2), 0, 0, 360, black, thickness)
             continue
         if kind == "rectangle":
             corners = [[cx - w / 2, cy - h / 2], [cx + w / 2, cy - h / 2],
@@ -50,7 +62,11 @@ def _render_row(*, rotate: float = 0.0, stroke: int = 3, jitter: float = 0.0, se
         points = np.array(corners, np.float32)
         if jitter:
             points = points + rng.normal(0, jitter, points.shape)
-        cv2.polylines(img, [points.astype(np.int32)], True, black, stroke)
+        # polylines 只接受 thickness>=0，实心必须走 fillPoly
+        if filled:
+            cv2.fillPoly(img, [points.astype(np.int32)], black)
+        else:
+            cv2.polylines(img, [points.astype(np.int32)], True, black, stroke)
 
     for (_, cx1, cy1, w1, _), (_, cx2, cy2, w2, _) in zip(scene, scene[1:], strict=False):
         start = (cx1 + w1 / 2 + 8, cy1)
@@ -208,6 +224,27 @@ def test_generate_rejects_cycle_without_hanging() -> None:
     assert not worker.is_alive(), "generate() 在非法环上卡死了"
     assert isinstance(result.get("error"), CodeGenError), f"未报 CodeGenError：{result.get('error')!r}"
     assert "环" in str(result["error"])
+
+
+def test_filled_blocks_pick_the_channel_that_sees_more() -> None:
+    """涂黑的框（实心图形）必须走"能认全节点"的那条通道。
+
+    回归自 26 例畸变矩阵第 23 例：为支持"电子彩图"加的填充块通道，判定条件是
+    "填充块 ≥3 个就接管"，而涂黑的手绘框恰好只被它认出 3 个、被内孔通道认出 5 个。
+    少认的 2 个框没被挖除，残留的填充体把连线挤成碎片，最后报"3 个节点、0 条连线"
+    整条链路失败。矩阵不在 CI 里跑，所以一直没被发现（文档还写着 26/26 全过）。
+
+    判定改成"两条通道谁认得多用谁"后才恢复。这条测试的作用就是把它拉进 CI。
+    """
+    pytest.importorskip("cv2")
+    from inputs.sketch_adapter import to_graph
+    from ir import Domain
+
+    graph = to_graph(_render_row(filled=True), Domain.FLOWCHART)
+
+    kinds = [node.kind.value for node in graph.nodes]
+    assert len(kinds) == 5, f"实心图应认出 5 个节点，实际 {len(kinds)} 个：{kinds}"
+    assert len(graph.edges) >= 4, f"实心图连线识别不足：{len(graph.edges)} 条"
 
 
 def test_sketch_to_code_under_tilt() -> None:

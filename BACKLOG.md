@@ -62,6 +62,10 @@
 > .venv-cv\Scripts\python.exe tools\run_matrix.py        # 逐例子进程 + 超时，出结果表
 > .venv-cv\Scripts\python.exe tools\stress_sketch.py     # 单进程版本 + --save 存失败图
 > ```
+>
+> ⚠️ 矩阵不在 CI 里，会悄悄回归：D14 前复跑发现"实心"一例已跌到失败（填充块通道
+> ≥3 个就接管，涂黑的框只被它认出 3 个）。已修成"两条通道谁认得多用谁"，并把这一例
+> 钉进 `test_sketch_robustness.py`。**验收 D14 前必须重跑一次本矩阵**。
 
 ## 成员 C · 界面与交付
 
