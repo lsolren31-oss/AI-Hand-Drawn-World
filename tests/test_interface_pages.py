@@ -224,6 +224,27 @@ def test_upload_page_links_to_board() -> None:
     assert _button(app, "✏️ 手绘画板 →") is not None
 
 
+def test_upload_page_generates_code_in_place() -> None:
+    """出图之后**就地**能生成代码，不用再绕到报告页。
+
+    代码是这个项目真正的产出，用户拿到图之后第一个问题就是"那代码长什么样"。
+    藏到两层导航后面等于把最想给人看的东西收起来。
+    """
+    app = _run("upload_page", _ODD_EVEN)
+    _no_exception(app)
+
+    button = _button(app, "生成代码")
+    assert button is not None
+
+    app = button.click().run()
+    _no_exception(app)
+
+    code = app.session_state.get("code") or ""
+    assert "def solve" in code
+    assert "奇数" in code
+    assert [d.label for d in app.get("download_button")] == ["下载 .py"]
+
+
 def test_upload_page_has_three_tabs_and_no_camera_input() -> None:
     """上传页只留 图片 / 文字 / 手动 三个入口，且不得出现摄像头控件。
 

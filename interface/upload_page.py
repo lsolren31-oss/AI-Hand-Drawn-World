@@ -108,6 +108,10 @@ def render() -> None:
     # 这是排版问题，不是缩放参数能救的。
     _result_preview()
 
+    # 代码紧跟在图下面：图看懂了，下一步就是"它长成什么程序"
+    if state.graph() is not None:
+        _result_code(svc, state.graph())
+
 
 # ---------------------------------------------------------------- 结果面板
 
@@ -175,12 +179,47 @@ def _result_preview() -> None:
         state.goto("execution")
 
 
+def _result_code(svc, graph) -> None:
+    """整行：按当前图生成可运行的 Python，就地能看能下载。
+
+    为什么不只放在报告页：代码是这个项目真正的产出，用户拿到图之后第一个问题
+    就是"那代码长什么样"。让他再点两层导航才能看到，等于把最想给人看的东西藏起来。
+
+    缓存复用 ``session_state["code"]``：``state.set_graph`` 换图时会清空它，
+    所以不会出现"新图配旧代码"，报告页那边也能直接看到同一份。
+    """
+    c.section("Python 代码", "按图结构生成，可直接运行；改完图重新生成一次")
+
+    col_btn, col_hint = st.columns([1, 3])
+    if col_btn.button("生成代码", type="primary", width="stretch", key="go_code"):
+        with st.spinner("生成中…"):
+            try:
+                st.session_state["code"] = svc.generate_code(graph)
+            except Exception as exc:  # noqa: BLE001 - 失败要给原因，不是栈
+                st.error(f"代码生成失败：{type(exc).__name__}: {exc}")
+                return
+
+    code = st.session_state.get("code") or ""
+    if not code:
+        col_hint.caption("点左边的按钮，按当前图生成一份 `.py`")
+        return
+
+    col_hint.caption(f"{len(code.splitlines())} 行 · 语法已校验")
+    st.code(code, language="python")
+    st.download_button(
+        "下载 .py",
+        data=code.encode("utf-8"),
+        file_name=f"{c.ascii_slug(graph.name)}.py",
+        mime="text/x-python",
+    )
+
+
 # ---------------------------------------------------------------- 动作
 
 
 def _from_image(svc, data: bytes, domain: Domain) -> None:
     started = time.monotonic()
-    with st.spinner("识别中…（先跑图像处理，认不全再由视觉模型读图，通常 10–25 秒）"):
+    with st.spinner("识别中…（通常 10–25 秒）"):
         try:
             graph = svc.create_from_image(data, domain)
         except Exception as exc:  # noqa: BLE001 - 识别失败要给用户看得懂的原因
@@ -194,7 +233,7 @@ def _from_text(svc, text: str, domain: Domain) -> None:
         st.warning("先写一句流程描述，例如「输入 n，判断奇偶后输出」")
         return
     started = time.monotonic()
-    with st.spinner("生成中…（走模型通常 10–30 秒；没配 key 时用本地规则，秒出）"):
+    with st.spinner("生成中…（通常 10–30 秒）"):
         try:
             graph = svc.create_from_text(text, domain)
         except Exception as exc:  # noqa: BLE001 - 生成失败要给人话，不是栈

@@ -382,10 +382,21 @@ if __name__ == "__main__":
 
 
 def generate(graph: FlowGraph) -> str:
-    """按 domain 生成可运行 Python 代码文本（flowchart 算法程序 / workflow 编排脚本）。"""
-    if graph.domain == Domain.WORKFLOW:
-        return _generate_workflow(graph)
-    return _generate_flowchart(graph)
+    """按 domain 生成可运行 Python 代码文本（flowchart 算法程序 / workflow 编排脚本）。
+
+    出门前过一遍 ``compile()``：``services.generate_code`` 的契约是"返回值保证可编译"，
+    但这条承诺原先没人验——只有 ``test_generator`` 在 exec 时才顺带撞见语法错误。
+    生成坏了就该当场报错，而不是让用户下载一个跑不起来的 ``.py``。
+    """
+    code = _generate_workflow(graph) if graph.domain == Domain.WORKFLOW else _generate_flowchart(graph)
+    try:
+        compile(code, f"<codegen:{graph.name}>", "exec")
+    except SyntaxError as exc:  # pragma: no cover - 真出这事说明生成器有 bug
+        raise CodeGenError(
+            f"生成的代码有语法错误（第 {exc.lineno} 行）：{exc.msg}\n"
+            "这是生成器的 bug，不是图的错——请把这张图的 .flow.json 反馈给成员 B"
+        ) from exc
+    return code
 
 
 __all__ = ["generate", "CodeGenError"]
