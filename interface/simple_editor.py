@@ -41,28 +41,29 @@ from engines.statement_parser import is_placeholder_assign
 
 __all__ = ["frames", "node_options", "render"]
 
-#: 类型 → 人话。括号里补一句"它长什么样"，比只给英文枚举好懂。
+#: 类型 → 人话。**要短**：这栏只有一百多像素，放长句会被截成"开始（流程从…"。
+#: 语义交给右边那格（"判断什么？如 S == 0"），类型名只负责认得出是哪种。
 #: 必须覆盖 ``ir.registry.kinds_for()`` 两个域里的每一种，漏了哪种，那种节点的
 #: 下拉里就只剩 ``TOOL_CALL`` 这样的原文（``test_simple_editor`` 有断言锁着）。
 _KIND_CN: dict[str, str] = {
-    "START": "开始（流程从这进）",
-    "END": "结束（流程在这停）",
-    "CONDITION": "判断（分两路走）",
+    "START": "开始",
+    "END": "结束",
+    "CONDITION": "判断",
     "PROCESS": "做一件事",
-    "INPUT": "向人要一个值",
-    "OUTPUT": "给出一个结果",
-    "WHILE": "循环（满足条件就再走）",
-    "FOR": "循环（数次数）",
+    "INPUT": "要一个值",
+    "OUTPUT": "给个结果",
+    "WHILE": "循环·看条件",
+    "FOR": "循环·数次数",
     # 以下是 workflow 域的节点：校正页对两种域都开放，所以也得给人话
-    "SUBFLOW": "调用子流程",
-    "PARALLEL": "同时做几件事（并行开始）",
-    "JOIN": "等几件事都做完（汇合）",
-    "TOOL_CALL": "调用一个工具",
-    "HUMAN": "等人处理（人工确认）",
-    "WAIT": "等一段时间（定时）",
-    "TRY": "试着做（出错就跳过）",
+    "SUBFLOW": "子流程",
+    "PARALLEL": "同时开始",
+    "JOIN": "等齐了再走",
+    "TOOL_CALL": "调工具",
+    "HUMAN": "等人处理",
+    "WAIT": "等一会儿",
+    "TRY": "试着做",
     # 旧 payload 里用过 TOOL 这个名字，留着只为显示不露英文
-    "TOOL": "调用工具",
+    "TOOL": "调工具",
 }
 
 #: 类型 → 参数键。判断用 expr，处理用 assign，输入要变量名，输出要打印什么。
@@ -78,7 +79,7 @@ _PARAM_KEY: dict[str, str] = {
 #: 没有"一句实现"可填的类型 —— 它们靠连线和位置表达意思
 _NO_PARAM_KINDS = frozenset({"START", "END", "JOIN", "PARALLEL"})
 
-#: (标签, 可照抄的示例)。标签要用用户的语言，不用引擎的语言。
+#: (显示用的字段名, 可照抄的示例)。字段名只在无障碍/测试里出现，视觉上用表头。
 _HINTS: dict[str, tuple[str, str]] = {
     "PROCESS": ("这一步做什么（左=被改的值，右=算式）", "方案 = 1    或    总数 = 总数 + n"),
     "CONDITION": ("判断什么（能回答是/否的式子）", "S == 0    或    n % 2 == 0"),
@@ -87,6 +88,20 @@ _HINTS: dict[str, tuple[str, str]] = {
     "OUTPUT": ("给出什么（要给一个值）", "面积    或    '算完了'"),
     "FOR": ("循环遍历什么", "range(n)"),
 }
+
+#: 输入框里那句灰字：**问题 + 例子**。因为标签是隐藏的，这行字要一次说清。
+#: 空着的时候才看得见 —— 正好是最需要提示的那一刻。
+_PLACEHOLDERS: dict[str, str] = {
+    "PROCESS": "做什么？如 方案 = 1",
+    "CONDITION": "判断什么？如 S == 0",
+    "WHILE": "循环到什么时候？如 i < n",
+    "INPUT": "问用户哪个值？如 n",
+    "OUTPUT": "给出什么？如 面积",
+    "FOR": "循环什么？如 range(n)",
+}
+
+#: 一行四列：类型 / 图上写的字 / 具体做什么 / 删
+_WIDTHS = [1.15, 1.4, 2.0, 0.28]
 
 #: 分支边的人话 → IR 里的 label（IR 只认 True/False，用户只认是/否）
 _BRANCH_CN = {"（普通连线）": "", "是": "True", "否": "False"}
@@ -185,20 +200,36 @@ def node_options(nodes: list[dict[str, Any]]) -> dict[str, str]:
     return options
 
 
-# ---------------------------------------------------------------- 节点卡片
+# ---------------------------------------------------------------- 节点行
+
+
+def _header() -> None:
+    """表头：字段名只说一次，别在每一步的卡片上重复。
+
+    这一行是"精简"的关键 —— 原来每张卡片都要自带三行说明（标签、示例、
+    内部编号），11 步的图能拉出三屏。把名字提到表头，一步就只剩一行。
+    """
+    cols = st.columns(_WIDTHS, vertical_alignment="bottom")
+    for col, text in zip(cols, ("类型", "图上写的字", "具体做什么"), strict=False):
+        col.caption(text)
 
 
 def _node_card(row: dict[str, Any], index: int, epoch: int, allowed: list[str]) -> bool:
-    """画一个节点的卡片并写回 row。返回 True 表示用户点了删除。"""
+    """画一个节点的**一行**并写回 row。返回 True 表示用户点了删除。
+
+    只有出错时才多长出一行提示 —— 没问题的步骤占一行，眼睛扫得过去。
+    """
     node_id = str(row.get("id") or f"n{index}")
     kind = str(row.get("kind") or "PROCESS")
     if kind not in allowed:
         kind = "PROCESS" if "PROCESS" in allowed else allowed[0]
     key = f"simple_{node_id}_{epoch}"
 
+    problem: tuple[str, str] | None = None  # (语气, 人话)
+
     with st.container(border=True):
-        head = st.columns([1.2, 2.0, 0.42])
-        chosen = head[0].selectbox(
+        cols = st.columns(_WIDTHS, vertical_alignment="center")
+        chosen = cols[0].selectbox(
             "类型",
             allowed,
             index=allowed.index(kind),
@@ -206,14 +237,14 @@ def _node_card(row: dict[str, Any], index: int, epoch: int, allowed: list[str]) 
             format_func=lambda k: _KIND_CN.get(k, k),
             label_visibility="collapsed",
         )
-        label = head[1].text_input(
+        label = cols[1].text_input(
             "图上写的字",
             value=str(row.get("label") or ""),
             key=f"{key}_label",
-            placeholder="这一步在图上写了什么，照抄即可",
+            placeholder="照抄框里的字",
             label_visibility="collapsed",
         )
-        removed = head[2].button("删除", key=f"{key}_del", help="删掉这个节点和它两头的连线")
+        removed = cols[3].button("✕", key=f"{key}_del", help="删掉这一步和它两头的连线")
 
         row["label"] = label
         if chosen != kind:
@@ -223,35 +254,29 @@ def _node_card(row: dict[str, Any], index: int, epoch: int, allowed: list[str]) 
             kind = chosen
 
         if kind in _HINTS:
-            hint, example = _HINTS[kind]
             field_key = _PARAM_KEY.get(kind, "")
             current_key, text = _impl_of(row)
             shown = text if current_key == field_key else ""
-            value = st.text_input(
-                hint,
+            value = cols[2].text_input(
+                _HINTS[kind][0],
                 value=shown,
                 key=f"{key}_impl_{field_key}",
-                placeholder=f"例如：{example}",
+                placeholder=_PLACEHOLDERS.get(kind, ""),
+                label_visibility="collapsed",
             )
             if value != shown:
                 _set_impl(row, kind, value)
-            problem = _explain(kind, value) if value.strip() else None
             if is_placeholder_assign(value) and kind == "PROCESS":
-                st.caption(
-                    "⚠ 这一格还是原文，不是能跑的代码。点上面的「补全实现」让模型写，"
-                    f"或自己改成 `方案 = 1` 这种；示例：{example}"
-                )
-            elif problem:
-                st.caption(f"✏ {problem}　示例：{example}")
-            else:
-                st.caption(f"示例：{example}")
-        else:
-            # 别一律说"开始 / 结束不用填"：SUBFLOW / TOOL_CALL 是要参数的，
-            # 只是那些参数没法用一句话讲清，得指明去哪填。
-            if kind in _NO_PARAM_KINDS:
-                st.caption("开始 / 结束 / 汇合这类节点不用填东西，流程在这里进出或合并。")
-            else:
-                st.caption("这一类的参数（调哪个、等多久）得切到「高级」里填，这里先认类型和文字。")
+                problem = ("warn", "还是原文，不是能跑的代码：改成 `方案 = 1` 这种")
+            elif value.strip():
+                hint = _explain(kind, value)
+                problem = ("fix", hint) if hint else None
+        elif kind not in _NO_PARAM_KINDS:
+            # SUBFLOW / TOOL_CALL 要参数，但没法一句话讲清，得指明去哪填
+            cols[2].caption("（这类参数到「高级」里填）")
+
+    if problem:
+        st.caption(f"{'⚠' if problem[0] == 'warn' else '✏'} {problem[1]}")
 
     return bool(removed)
 
@@ -332,11 +357,11 @@ def _variable_editor(epoch: int) -> None:
 
 
 def render(graph, *, allowed_kinds: list[str]) -> None:
-    """简单模式：节点卡片 + 连线下拉 + 变量表（写回与高级模式同一份行数据）。"""
+    """简单模式：一行一个步骤 + 连线下拉 + 变量表（写回与高级模式同一份行数据）。"""
     epoch = st.session_state.get("_editor_epoch", 0)
     nodes: list[dict[str, Any]] = st.session_state["editor_nodes"]
 
-    st.caption("从上到下按顺序走一遍即可。不用管 id 和代码格式，填错了会当场提示。")
+    _header()
 
     removed = False
     for index, row in enumerate(list(nodes)):
@@ -354,11 +379,11 @@ def render(graph, *, allowed_kinds: list[str]) -> None:
         nodes.append({"id": f"n{n}", "kind": "PROCESS", "label": "", "params": ""})
         st.rerun()
 
-    st.divider()
-    st.markdown("**连线：它下一步去哪**")
-    _edge_editor(node_options(nodes), epoch)
+    # 连线识别时已经连好了，多数人不用动；折起来，需要时一点就开
+    edges = st.session_state["editor_edges"]
+    with st.expander(f"下一步去哪（{len(edges)} 条连线）", expanded=False):
+        _edge_editor(node_options(nodes), epoch)
 
-    st.divider()
     with st.expander("变量（一般不用动）", expanded=False):
         _variable_editor(epoch)
 

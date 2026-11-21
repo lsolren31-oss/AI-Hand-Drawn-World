@@ -423,11 +423,13 @@ def test_editor_page_simple_mode_hides_ir_from_the_user() -> None:
     assert len(app.data_editor) == 1
     assert app.data_editor[0].key.startswith("simple_vars_"), app.data_editor[0].key
 
-    # 每个节点一张卡片：类型下拉 + 「图上写的字」
+    # 每个节点一行：类型下拉 + 「图上写的字」
     kinds = [s for s in app.selectbox if s.key.endswith("_kind")]
     assert len(kinds) == 6, [s.key for s in app.selectbox]
-    assert "开始（流程从这进）" in kinds[0].options
+    assert "开始" in kinds[0].options
     assert "PROCESS" not in kinds[0].options, "枚举名不该直接摆给人看"
+    # 类型名要短：这栏只有一百多像素，长了会被截成"开始（流程从…"
+    assert max(len(text) for text in kinds[0].options) <= 6
 
     assert [w.label for w in app.text_input].count("图上写的字") == 6
 
@@ -446,6 +448,13 @@ def test_editor_page_simple_mode_hides_ir_from_the_user() -> None:
 
     # 卡片上不该再出现"内部编号 xxx"这种没用的行
     assert "内部编号" not in "".join(b.value for b in app.caption)
+
+    # 一步只占一行：没有毛病的图，步骤旁边不长任何提示文字
+    # （用户原话："太多了，很多人都不愿意去看了"——所以这条也当回归测试用）
+    noise = [b.value for b in app.caption if ("示例" in b.value or "不用填" in b.value)]
+    assert noise == [], noise
+    # 字段名只在表头出现一次
+    assert [b.value for b in app.caption][:3] == ["类型", "图上写的字", "具体做什么"]
 
 
 def test_editor_page_simple_mode_flags_a_placeholder_and_lets_a_novice_fix_it() -> None:
