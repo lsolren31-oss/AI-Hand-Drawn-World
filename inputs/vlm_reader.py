@@ -224,12 +224,26 @@ def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
 
     import requests
 
-    try:
-        response = requests.post(
-            f"{base}/chat/completions", json=payload, headers=headers, timeout=conf.vlm_timeout
-        )
-    except requests.RequestException as exc:
-        raise VLMError(f"VLM 请求失败：{type(exc).__name__}: {exc}") from exc
+    def _post(body: dict[str, Any]) -> Any:
+        """发一次请求；网络层异常统一包成 VLMError。"""
+        try:
+            return requests.post(
+                f"{base}/chat/completions",
+                json=body,
+                headers=headers,
+                timeout=conf.vlm_timeout,
+            )
+        except requests.RequestException as exc:
+            raise VLMError(f"VLM 请求失败：{type(exc).__name__}: {exc}") from exc
+
+    response = _post(payload)
+    if response.status_code == 400 and "temperature" in response.text.lower():
+        # 新模型会直接拒绝这个参数（如 kimi-k3：HTTP 400 invalid_parameter_error，
+        # "Parameter 'temperature'=0.1 is not supported"）。去掉再试一次——
+        # 否则整条 VLM 通道对这类模型是 100% 失败，而它恰恰是断笔手绘的唯一救兵。
+        payload.pop("temperature", None)
+        logger.warning("VLM 模型 %s 不接受 temperature，去掉该参数后重试", model)
+        response = _post(payload)
     if response.status_code != 200:
         raise VLMError(f"VLM 返回 HTTP {response.status_code}：{response.text[:300]}")
 

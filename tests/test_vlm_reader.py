@@ -185,3 +185,56 @@ def test_to_graph_from_reading_refuses_to_fabricate_topology(monkeypatch):
     )
     with pytest.raises(sa.SketchAdapterError):
         sa._to_graph_from_reading(reading, _fake_processed(), None, Domain.FLOWCHART)
+
+
+# ---------------------------------------------------------------- HTTP 参数兼容
+def test_read_sketch_retries_without_temperature_when_model_rejects_it(monkeypatch):
+    """新模型拒绝 temperature 时必须去掉重试，否则 VLM 通道对它 100% 失败。
+
+    实测报错（kimi-k3）：
+    ``Parameter 'temperature'=0.1 is not supported for kimi-k3 model``，HTTP 400。
+    这类模型恰恰是断笔手绘的唯一救兵（CV 只能认 1 个节点、OCR 给不出结构），
+    所以"整条通道直接不可用"的代价很高。
+    """
+    import requests
+
+    from config import Settings
+    from inputs import vlm_reader
+
+    refused = (
+        '{"error": {"code": "invalid_parameter_error", "message": '
+        '"Parameter \'temperature\'=0.1 is not supported for kimi-k3 model."}}'
+    )
+    ok_body = {
+        "choices": [{"message": {"content": '{"nodes": [{"label": "开始", "kind": "start"}], "edges": []}'}}]
+    }
+
+    class _Resp:
+        def __init__(self, code: int, body: object) -> None:
+            self.status_code = code
+            self._body = body
+            self.text = body if isinstance(body, str) else ""
+
+        def json(self) -> object:
+            return self._body
+
+    queue = [_Resp(400, refused), _Resp(200, ok_body)]
+    sent: list[dict] = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):  # noqa: ANN001, ANN201
+        sent.append(dict(json))
+        return queue[len(sent) - 1]
+
+    monkeypatch.setattr(vlm_reader, "encode_image", lambda img, side: "data:image/png;base64,AAA")
+    monkeypatch.setattr(requests, "post", fake_post)
+
+    reading = vlm_reader.read_sketch(
+        None, settings=Settings(vlm_api_key="k", vlm_model="kimi-k3", vlm_base_url="http://x")
+    )
+
+    assert len(sent) == 2, "应当只重试一次"
+    assert "temperature" in sent[0]
+    assert "temperature" not in sent[1], "重试时必须去掉被拒的参数"
+    assert [node.label for node in reading.nodes] == ["开始"]
+
+
