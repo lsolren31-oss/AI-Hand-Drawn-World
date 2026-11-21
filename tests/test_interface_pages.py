@@ -39,6 +39,7 @@ theme.inject("dark")
 """
 
 _ODD_EVEN = 'load_graph("tests/fixtures/ir/odd_even.flow.json")'
+_CIRCLE_AREA = 'load_graph("tests/fixtures/ir/circle_area.flow.json")'
 _SUM_TO_N = 'load_graph("tests/fixtures/ir/sum_to_n.flow.json")'
 _DIAMOND = 'load_graph("tests/fixtures/ir/diamond_parallel.flow.json")'
 
@@ -197,6 +198,27 @@ def test_board_payload_becomes_graph() -> None:
     ]
     # 生成结果区真的渲染了（不是只把图塞进 session_state 就算完）
     assert any("个" == block.value or "节点" in block.value for block in app.markdown)
+
+
+def test_board_page_generates_code_in_place() -> None:
+    """画完就能拿到代码，不用再绕到报告页。
+
+    画板的定位是"我画的就是事实"，那代码也该当场给出——画完还要点两层导航
+    才能知道"这图画出来是个什么程序"，等于这个卖点白搭。
+    """
+    app = _run("board_page", _CIRCLE_AREA)
+    _no_exception(app)
+
+    button = _button(app, "生成代码")
+    assert button is not None
+
+    app = button.click().run()
+    _no_exception(app)
+
+    code = app.session_state.get("code") or ""
+    assert "def solve" in code
+    assert "3.14" in code
+    assert [d.label for d in app.get("download_button")] == ["下载 .py"]
 
 
 # ---------------------------------------------------------------- 上传页

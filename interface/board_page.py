@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from interface import board, state
+from interface import board, code_panel, state
 from interface import components as c
 from interface.board_graph import graph_from_board
 
@@ -44,6 +44,7 @@ def render() -> None:
         _handle(payload)
 
     _result()
+    _result_code(svc)
 
 
 def _tips() -> None:
@@ -127,3 +128,12 @@ def _result() -> None:
         state.clear_graph()
         state.set("board_warnings", [])
         st.rerun()
+
+
+def _result_code(svc) -> None:
+    """画完就能拿到代码：画板是"我画的就是事实"，那代码也该当场给出。"""
+    graph = state.graph()
+    if graph is None:
+        return
+    c.section("Python 代码", "画成什么样就生成什么样；改了图重新生成一次")
+    code_panel.render(svc, graph, key="go_code_board")

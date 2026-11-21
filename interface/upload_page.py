@@ -20,8 +20,8 @@ import time
 
 import streamlit as st
 
+from interface import code_panel, state
 from interface import components as c
-from interface import state
 from ir.flow_ir import Domain
 
 __all__ = ["render"]
@@ -184,34 +184,9 @@ def _result_code(svc, graph) -> None:
 
     为什么不只放在报告页：代码是这个项目真正的产出，用户拿到图之后第一个问题
     就是"那代码长什么样"。让他再点两层导航才能看到，等于把最想给人看的东西藏起来。
-
-    缓存复用 ``session_state["code"]``：``state.set_graph`` 换图时会清空它，
-    所以不会出现"新图配旧代码"，报告页那边也能直接看到同一份。
     """
     c.section("Python 代码", "按图结构生成，可直接运行；改完图重新生成一次")
-
-    col_btn, col_hint = st.columns([1, 3])
-    if col_btn.button("生成代码", type="primary", width="stretch", key="go_code"):
-        with st.spinner("生成中…"):
-            try:
-                st.session_state["code"] = svc.generate_code(graph)
-            except Exception as exc:  # noqa: BLE001 - 失败要给原因，不是栈
-                st.error(f"代码生成失败：{type(exc).__name__}: {exc}")
-                return
-
-    code = st.session_state.get("code") or ""
-    if not code:
-        col_hint.caption("点左边的按钮，按当前图生成一份 `.py`")
-        return
-
-    col_hint.caption(f"{len(code.splitlines())} 行 · 语法已校验")
-    st.code(code, language="python")
-    st.download_button(
-        "下载 .py",
-        data=code.encode("utf-8"),
-        file_name=f"{c.ascii_slug(graph.name)}.py",
-        mime="text/x-python",
-    )
+    code_panel.render(svc, graph)
 
 
 # ---------------------------------------------------------------- 动作

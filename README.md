@@ -202,6 +202,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── board_graph.py          # ★ 画板 payload → IR（缺开始/结束/分支自动补齐并标 inferred）
 │   ├── text_plan.py            # ★ 文字 → IR：抽 `变量 = 表达式` 拼「输入→计算→输出」
 │   ├── upload_page.py          # 上传 / 文字 / 手动建图（C3）
+│   ├── code_panel.py           # ★ 共用「生成代码」面板：看图 → 看代码 → 下载 .py
 │   ├── editor_page.py          # 人工校正：节点 / 边 / 变量三表 + 实时校验（C4）
 │   ├── workflow_builder.py     # 表单式工作流搭建 + 预览（C5）
 │   ├── execution_page.py       # 执行回放：单步 / 自动播放 / 图上高亮（C6）
