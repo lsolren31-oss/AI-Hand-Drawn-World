@@ -392,12 +392,148 @@ def test_execution_page_reset_clears_cursor() -> None:
 
 
 def test_editor_page_renders_tables_and_live_preview() -> None:
+    """高级模式：三张表（节点 / 边 / 变量）+ 实时预览。
+
+    D14 起校正页默认进简单模式，所以这条要先切过去 —— 直接断言三张表等于
+    默认值绑死在某个模式上，下次改默认就又红一遍。
+    """
     app = _run("editor_page", _ODD_EVEN)
     _no_exception(app)
+
+    app.radio(key="editor_mode").set_value("高级（改表）").run()
+    _no_exception(app)
+
     # 三张表：节点 / 边 / 变量
     assert len(app.data_editor) == 3
     # 合法图不该报结构错误
     assert not any("结构错误（Sxxx）" in block.value for block in app.markdown)
+
+
+def test_editor_page_simple_mode_hides_ir_from_the_user() -> None:
+    """简单模式：不出现 id / JSON / True-False，只问"这一步做什么"。
+
+    用户原话是"要让不会的人也能纠正" —— 一个不知道 ``{"expr": "n % 2 == 0"}``
+    是什么的人，看到那格 JSON 也只能原样留着。所以这条测的是**不出现什么**：
+    没有 `params (JSON)` 那张表，类型下拉用的是人话。
+    """
+    app = _run("editor_page", _ODD_EVEN)
+    _no_exception(app)
+
+    # 只有一张表（变量），而且它被收进折叠区
+    assert len(app.data_editor) == 1
+    assert app.data_editor[0].key.startswith("simple_vars_"), app.data_editor[0].key
+
+    # 每个节点一张卡片：类型下拉 + 「图上写的字」
+    kinds = [s for s in app.selectbox if s.key.endswith("_kind")]
+    assert len(kinds) == 6, [s.key for s in app.selectbox]
+    assert "开始（流程从这进）" in kinds[0].options
+    assert "PROCESS" not in kinds[0].options, "枚举名不该直接摆给人看"
+
+    assert [w.label for w in app.text_input].count("图上写的字") == 6
+
+    # 判断那一步问的是"能不能回答是/否"，不是 expr
+    assert any("判断什么" in w.label for w in app.text_input)
+
+    # 连线的分支用人话，不出现 True / False
+    branches = [s for s in app.selectbox if s.key.startswith("se_label_")]
+    assert branches and branches[0].options == ["（普通连线）", "是", "否"]
+
+    # 连线选的是"从哪一步到哪一步"，下拉里只该有节点上写的字，不该有 id
+    ends = [s for s in app.selectbox if s.key.startswith(("se_from_", "se_to_"))]
+    assert ends and ends[0].options[:2] == ["开始", "输入整数 n"], ends[0].options
+    # 「聚焦节点」同理：它和简单模式共用同一份下拉文字
+    assert app.selectbox(key="editor_focus").options[:2] == ["（不聚焦）", "开始"]
+
+    # 卡片上不该再出现"内部编号 xxx"这种没用的行
+    assert "内部编号" not in "".join(b.value for b in app.caption)
+
+
+def test_editor_page_simple_mode_flags_a_placeholder_and_lets_a_novice_fix_it() -> None:
+    """识别出来的"原文占位"要一眼看见，并且改完就能变成能跑的代码。
+
+    这张图是补全失败的典型产物：框里写着「得到一个方案」，参数存的是
+    ``step2 = '得到一个方案'`` —— 能编译、能跑，但一步真计算都没有。
+    不懂编程的人看不出这跟 ``方案 = 1`` 有什么区别，所以卡片上得直说。
+    """
+    payload = {
+        "schema_version": "1.0",
+        "domain": "flowchart",
+        "name": "还没补全",
+        "nodes": [
+            {"id": "n0", "kind": "START", "label": "开始"},
+            {"id": "n1", "kind": "CONDITION", "label": "S==0?", "params": {"expr": "S == 0"}},
+            {
+                "id": "n2",
+                "kind": "PROCESS",
+                "label": "得到一个方案",
+                "params": {"assign": "step2 = '得到一个方案'"},
+            },
+            {"id": "n3", "kind": "END", "label": "结束"},
+            {"id": "n4", "kind": "END", "label": "结束（不做）"},
+        ],
+        "edges": [
+            {"from": "n0", "to": "n1"},
+            {"from": "n1", "to": "n2", "label": "True", "type": "conditional"},
+            {"from": "n1", "to": "n4", "label": "False", "type": "conditional"},
+            {"from": "n2", "to": "n3"},
+        ],
+        "variables": {"S": {"type": "int", "default": 0}},
+        "provenance": {"source": "sketch", "confidence": 0.6, "needs_review": True},
+    }
+    app = _run("editor_page", f"parse_graph({payload!r})")
+    _no_exception(app)
+
+    captions = "".join(b.value for b in app.caption)
+    assert "还是原文" in captions, "占位必须在卡片上标出来"
+
+    box = next(w for w in app.text_input if "这一步做什么" in w.label)
+    box.set_value("方案 = 1").run()
+    _no_exception(app)
+
+    row = next(r for r in app.session_state["editor_nodes"] if r["id"] == "n2")
+    assert row["params"] == '{"assign": "方案 = 1"}'
+    assert "还是原文" not in "".join(b.value for b in app.caption), "改完提示要消失"
+
+
+def test_editor_page_simple_mode_writes_back_to_the_shared_rows() -> None:
+    """在卡片里改一句实现 → 落到 ``editor_nodes`` 的 params → 体检不说结构错。
+
+    简单模式不是另一套模型：它写的是高级模式同一批行。如果哪次重构让它自己
+    存一份草稿，"切到高级就看不见刚改的东西"这种事故没人测得出来。
+    """
+    app = _run("editor_page", _ODD_EVEN)
+    _no_exception(app)
+
+    rows = {row["id"]: row for row in app.session_state["editor_nodes"]}
+    assert rows["out_even"]["params"] == '{"expr": "\'偶数\'"}'
+
+    box = next(w for w in app.text_input if "给出什么" in w.label)
+    # 「输出 偶数」是第一个 OUTPUT 卡片，对应 out_even
+    box.set_value("'偶'").run()
+    _no_exception(app)
+
+    rows = {row["id"]: row for row in app.session_state["editor_nodes"]}
+    assert rows["out_even"]["params"] == '{"expr": "\'偶\'"}'
+    # 边一条没动，结构不该冒出错误
+    assert not any("结构错误（Sxxx）" in block.value for block in app.markdown)
+
+
+def test_editor_page_simple_mode_explains_a_wrong_line_on_the_spot() -> None:
+    """写错了当场说怎么改，而不是等人点了应用才报栈。
+
+    用心里想"等于"、手上写了个 `=` 的典型错误：不懂编程的人几乎必犯一次，
+    而报错原文是 ``语法错误（invalid syntax）``，看了也不知道该数等号。
+    """
+    app = _run("editor_page", _ODD_EVEN)
+    _no_exception(app)
+
+    box = next(w for w in app.text_input if "判断什么" in w.label)
+    box.set_value("n = 0").run()
+    _no_exception(app)
+
+    captions = "".join(item.value for item in app.caption)
+    assert "两个等号" in captions
+    assert "`n == 0`" in captions, "要直接给出改好的写法"
 
 
 def test_editor_page_payload_reports_s009_for_single_branch_outlet() -> None:

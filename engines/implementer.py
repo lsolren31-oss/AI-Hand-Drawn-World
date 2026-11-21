@@ -40,6 +40,7 @@ from engines.expression import (
 from engines.statement_parser import (
     declare_names,
     infer_default,
+    is_placeholder_assign,
     looks_like_call,
     parse_assignment,
     parse_condition,
@@ -155,12 +156,6 @@ def _describe(node: Any) -> str:
     return ""
 
 
-def _is_placeholder(text: str) -> bool:
-    """是否是识别阶段留下的占位赋值（`step2 = '得到一个方案'`）——这种要重写。"""
-    match = re.match(r"^\s*([A-Za-z_]\w*)\s*=", text or "")
-    return bool(match and _PLACEHOLDER.match(match.group(1)))
-
-
 def _apply_assign(node: Any, graph: FlowGraph, text: str) -> list[str]:
     """写入一条赋值语句，并把目标变量（含新名字）补进变量表；返回新增的名字。"""
     node.params = {"assign": text}
@@ -188,7 +183,7 @@ def _note(added: list[str], base: str = "") -> str:
 def _already_implemented(node: Any) -> bool:
     """节点已经带着能用的实现（文字通道 / 手工搭的图）——别再拿 label 覆盖它。"""
     current = _describe(node)
-    if not current or _is_placeholder(current):
+    if not current or is_placeholder_assign(current):
         return False
     try:
         if node.kind is NodeKind.CONDITION:

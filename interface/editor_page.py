@@ -1,6 +1,17 @@
 """人工校正页（C4，工作量最大的一页）。
 
-三张表 + 一张预览图，改一处、右边立刻重算：
+**两种编辑方式，同一份数据**：
+
+| 方式 | 给谁用 | 长什么样 |
+|---|---|---|
+| 简单（默认） | 画了图、想让图变对的人 | 每个节点一张卡片：选类型、填"这一步做什么"、连线下拉选"从哪到哪" |
+| 高级 | 写程序的人 | 节点表 / 边表 / 变量表，直接改 `params` JSON 与 `from`/`to` |
+
+简单模式是"把 IR 藏起来"，不是另一套模型：两边读写 `session_state` 里同一批行，
+也走同一个 `_payload` → `parse_graph_soft` → 实时校验。否则"简单模式改出来的图"
+和"高级模式改出来的图"迟早不一致。
+
+流程图的 IR 里节点、边、变量各是一张表：
 
 | 表 | 作用 |
 |---|---|
@@ -27,7 +38,7 @@ import pandas as pd
 import streamlit as st
 
 from interface import components as c
-from interface import state
+from interface import simple_editor, state
 from ir import parse_graph_soft
 from ir.flow_ir import Domain, EdgeType
 from ir.registry import kinds_for
@@ -48,11 +59,11 @@ def render() -> None:
 
     c.hero(
         "人工校正",
-        "表格里改字段、右边立刻看结果。判断节点必须正好两条出边（True / False），"
-        "少一条就会报 S009 —— 这不是 bug，是 IR 的硬约束。",
+        "图里的每一步都能改：选类型、写它做什么、选它下一步去哪。右边的体检会实时告诉你"
+        "哪里还没通 —— 不懂代码也能改，懂了可以切到高级直接改表。",
         eyebrow="Step 02 · 校正",
-        grad="立刻看结果",
-        badges=[("实时校验", "info", ), ("草稿可存", "mute")],
+        grad="哪里还没通",
+        badges=[("实时校验", "info"), ("草稿可存", "mute")],
     )
 
     if graph is None:
@@ -71,8 +82,21 @@ def render() -> None:
 
     left, right = st.columns([1.45, 1], gap="large")
 
+    domain = graph.domain if isinstance(graph.domain, Domain) else Domain(graph.domain)
     with left:
-        node_df, edge_df, var_df = _editors(graph)
+        how = st.radio(
+            "编辑方式",
+            ["简单（推荐）", "高级（改表）"],
+            horizontal=True,
+            label_visibility="collapsed",
+            help="简单：卡片式，只问「这一步做什么」；高级：直接改 IR 表格与 JSON",
+            key="editor_mode",
+        )
+        if how.startswith("简单"):
+            simple_editor.render(graph, allowed_kinds=[k.value for k in kinds_for(domain)])
+            node_df, edge_df, var_df = simple_editor.frames()
+        else:
+            node_df, edge_df, var_df = _editors(graph)
         payload, field_errors = _payload(node_df, edge_df, var_df, graph, name)
 
     # ---- 校验（纯计算，不碰会话里的图）----
@@ -325,11 +349,16 @@ def _parse_scalar(raw: Any) -> Any:
 
 
 def _focus_id(node_df) -> str | None:
-    """右栏的"聚焦节点"下拉，返回要高亮的节点 id。"""
+    """右栏的"聚焦节点"下拉，返回要高亮的节点 id。
+
+    下拉里显示节点上写的字，不显示 id —— 简单模式已经把所有 id 藏起来了，
+    这里露一个 ``n3`` 等于前功尽弃。
+    """
     rows_clean = c.clean_records(node_df)
-    node_ids = [str(row["id"]) for row in rows_clean if row.get("id")]
-    focus = st.selectbox("聚焦节点", ["（不聚焦）", *node_ids], key="editor_focus")
-    return None if focus.startswith("（") else focus
+    options = simple_editor.node_options(rows_clean)
+    text_to_id = {text: node_id for node_id, text in options.items()}
+    focus = st.selectbox("聚焦节点", ["（不聚焦）", *text_to_id], key="editor_focus")
+    return None if focus.startswith("（") else text_to_id[focus]
 
 
 def _preview_side(graph, node_df, errors: list[str], issues) -> None:

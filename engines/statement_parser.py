@@ -35,6 +35,7 @@ __all__ = [
     "ParsedStatement",
     "declare_names",
     "infer_default",
+    "is_placeholder_assign",
     "iter_names",
     "looks_like_call",
     "normalize_condition",
@@ -146,6 +147,15 @@ def parse_assignment(text: str) -> ParsedStatement | None:
 def looks_like_call(text: str) -> bool:
     """是否像外部函数调用（`going_down(S-1)`）——用来给用户一句人话解释。"""
     return bool(_CALL_RE.match(_strip_noise(text)))
+
+
+#: 识别阶段的占位赋值：目标名是 `stepN`，右值是原文（`step2 = '得到一个方案'`）
+_PLACEHOLDER_TARGET = re.compile(r"^\s*(step\d+)\s*=")
+
+
+def is_placeholder_assign(text: str) -> bool:
+    """是否是占位赋值——它语法合法但一步真计算都没有，界面要单独提示。"""
+    return bool(_PLACEHOLDER_TARGET.match(text or ""))
 
 
 #: 标识符（允许中文名：手写图里 `面积 = ...` 很常见）
