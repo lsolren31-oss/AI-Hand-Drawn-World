@@ -72,21 +72,77 @@ def _ocr_texts(
     return texts
 
 
+#: 手写判断里的单个 `=` 是"等于"，不是赋值：`S=0?` 要变成 `S == 0`。
+#: 负向断言保证不动 `>=` `<=` `!=` `==`。
+_SINGLE_EQUAL = re.compile(r"(?<![<>=!])=(?!=)")
+
+#: 表达式里允许出现、但**不该被声明成变量**的名字（内置函数与字面量）。
+#: 漏掉一个就会被声明成 int，反而让生成的代码跑不通。
+_EXPR_BUILTINS = frozenset(
+    "True False None and or not if else in is abs len min max sum int float str bool "
+    "round sorted list dict set tuple range any all print".split()
+)
+
+
 def _clean_expr(text: str) -> str:
-    """把节点文字清理成候选表达式（去掉问号与首尾空白）。"""
-    return text.replace("？", "").replace("?", "").strip()
+    """把节点文字清理成候选表达式：去问号，并把手写的单个 `=` 归一成 `==`。
+
+    `S=0?` 这种写法在纸上人人看得懂，但 IR 里 `S=0` 是赋值、不是判断——
+    不归一化就会一路走到 E005，用户看到的是"识别失败"，其实只差一个等号。
+    """
+    expr = text.replace("？", "").replace("?", "").replace("＝", "=").strip()
+    return _SINGLE_EQUAL.sub("==", expr)
+
+
+def _declare_expr_vars(expr: str, variables: dict[str, Any]) -> None:
+    """把表达式里出现的标识符补进变量表。
+
+    E005 会把"用了没声明的变量"判成错误，而手绘图上根本没有地方声明变量
+    （`S=0?` 里的 S 是从外部进来的）。识别阶段拿不到类型，统一按 int=0 占位，
+    用户在校正页能看到并改。不这么做，一张读得完全正确的图也过不了校验。
+    """
+    for name in _IDENT_RE.findall(expr):
+        if name not in _EXPR_BUILTINS and name not in variables:
+            variables[name] = {"type": "int", "default": 0}
+
+
+def _placeholder_assign(text: str, index: int, variables: dict[str, Any]) -> dict[str, Any]:
+    """读不出可执行语句时，把这一步的原文存进一个常量变量。
+
+    两个都不能用的写法：``{"code": "pass"}`` 会被 A8 判 E005（`code` 参数同样要过
+    ``validate_assignment``）；``step2 = 0`` 能跑但回放页一排 0 看不出这一步原本要做什么。
+    保留原文至少让用户读到"这里画的是『得到一个方案』"（见 docs/已知边界.md §三）。
+    """
+    placeholder = f"step{index}"
+    body = (text or "").strip() or "（未识别的流程）"
+    variables.setdefault(placeholder, {"type": "str", "default": ""})
+    return {"assign": f"{placeholder} = {body!r}"}
 
 
 def _build_node(
-    shape: DetectedShape, text: str, index: int, role: str, variables: dict[str, Any]
+    shape: DetectedShape,
+    text: str,
+    index: int,
+    role: str,
+    variables: dict[str, Any],
+    forced_kind: str | None = None,
 ) -> dict[str, Any]:
-    """按形状类别 + 文字语义构造节点 payload。role: first/last/middle。"""
+    """按形状类别 + 文字语义构造节点 payload。role: first/last/middle。
+
+    ``forced_kind``：调用方（VLM 通道）已经**照文字**判定这是起点/终点时传进来，
+    优先于 ``role``。原来的实现只认 ``role``，于是"中间位置写着结束"的圆角矩形
+    一律落回 PROCESS，结构补齐再给它接一条出边——实测长出 `结束 → 结束`
+    这种边，把一张读得完全正确的图变成 E003（END 有多条出边）。
+    """
     nid = f"n{index}"
     label = text or f"节点{index}"
     params: dict[str, Any] = {}
     kind = "PROCESS"
 
-    if shape.kind == "rounded_rect":
+    if forced_kind in ("START", "END"):
+        kind = forced_kind
+        label = text or ("开始" if kind == "START" else "结束")
+    elif shape.kind == "rounded_rect":
         if role == "first":
             kind, label = "START", text or "开始"
         elif role == "last":
@@ -97,6 +153,8 @@ def _build_node(
         if not expr or not re.search(r"[<>=!%+\-*/]", expr):
             expr = "flag == True"
             variables.setdefault("flag", {"type": "bool", "default": True})
+        else:
+            _declare_expr_vars(expr, variables)
         params = {"expr": expr}
     elif shape.kind == "parallelogram":
         if "输入" in text or "input" in text.lower():
@@ -127,18 +185,13 @@ def _build_node(
             if _IDENT_RE.fullmatch(target):
                 variables.setdefault(target, {"type": "int", "default": 0})
         else:
-            # 读不出赋值语句：给一条合法占位赋值并顺手声明目标变量。
-            # 原来的 ``{"code": "pass"}`` 会被 A8 判 E005，生成的代码也跑不起来。
-            placeholder = f"step{index}"
-            params = {"assign": f"{placeholder} = 0"}
-            variables.setdefault(placeholder, {"type": "int", "default": 0})
+            # 读不出赋值语句：退成"把原文存进一个变量"的常量步骤。
+            params = _placeholder_assign(text, index, variables)
 
     # 兜底：任何 PROCESS 节点都必须带 assign|expr|code，否则结构校验 S008 直接报错。
     # 圆角矩形的「中间」角色会落到这里（它既不是 START/END，也没有专属参数）。
     if kind == "PROCESS" and not params:
-        placeholder = f"step{index}"
-        params = {"assign": f"{placeholder} = 0"}
-        variables.setdefault(placeholder, {"type": "int", "default": 0})
+        params = _placeholder_assign(text, index, variables)
 
     return {
         "id": nid,
@@ -181,7 +234,11 @@ def _repair_structure(payload: dict[str, Any]) -> int:
 
     start_id = next(nid for nid in ids if kinds[nid] == "START")
     end_id = next(nid for nid in ids if kinds[nid] == "END")
-    order = [nid for nid in ids if nid not in (start_id, end_id)]
+    # 起止节点一律不参与拓扑补齐。原来只排除"第一个" START/END，于是多分支各自结束时，
+    # 第 2、3 个 END 会被当成普通悬空节点接出去——实测长出 `结束 → 结束` 这种边，
+    # 把一张读得完全正确的图变成 E003（END 有多条出边）。
+    terminals = {nid for nid in ids if kinds[nid] in ("START", "END")}
+    order = [nid for nid in ids if nid not in terminals]
 
     def outs(nid: str) -> list[dict]:
         """取节点出边。"""
@@ -563,16 +620,23 @@ def _augment_with_text(
 #: 文字连通块的判据：超过这个尺寸的墨迹块是框线 / 连线，不是字。
 _TEXT_MAX_AREA = 900
 _TEXT_MAX_SIDE = 52
+#: 一个"文字区域"至少要这么多墨迹像素，否则是噪点聚出来的假区域。
+#: 强噪声（σ=25）会把笔画打碎成几十个小点，聚完能凑出 30 个"文字区域"——
+#: 不按墨迹量筛掉，拿区域数当"框有没有漏认"的证据就会全线误判。
+_TEXT_MIN_INK = 60
 
 
 def _merge_by_gap(
     blocks: list[list[int]], gap_x: float, gap_y: float, max_w: float, max_h: float
 ) -> list[list[int]]:
-    """把横向/纵向间隙都不超过阈值的块合并成一个 bbox。
+    """把横向/纵向间隙都不超过阈值的块合并成一个簇。
 
     ``max_w`` / ``max_h`` 是**合并上限**：不加约束会链式传播——A 挨着 B、B 挨着 C，
     最后半张图黏成一个簇（实测把上方 5 个节点圈进同一个框）。
     一个节点框的尺寸有上限，超过就不该再合并。
+
+    每个块是 ``[x, y, w, h, ink]``；合并时 ``ink`` 累加——调用方要靠它区分
+    "真文字簇"和"噪点凑出来的簇"。
     """
     clusters = [list(b) for b in blocks]
     changed = True
@@ -590,7 +654,7 @@ def _merge_by_gap(
                 y1 = max(box[1] + box[3], host[1] + host[3])
                 if (x1 - x0) > max_w or (y1 - y0) > max_h:
                     continue
-                host[:] = [x0, y0, x1 - x0, y1 - y0]
+                host[:] = [x0, y0, x1 - x0, y1 - y0, host[4] + box[4]]
                 changed = True
                 break
             else:
@@ -627,7 +691,7 @@ def _text_hint_boxes(binary: Any) -> list[tuple[int, int, int, int]]:
         if x <= 1 or y <= 1 or x + w >= width - 1 or y + h >= height - 1:
             continue  # 贴边的块是页面边框 / 阴影，不是字
         if area <= _TEXT_MAX_AREA and max(w, h) <= _TEXT_MAX_SIDE:
-            blocks.append([x, y, w, h])
+            blocks.append([x, y, w, h, area])
     if len(blocks) < 4:
         return []
 
@@ -635,7 +699,11 @@ def _text_hint_boxes(binary: Any) -> list[tuple[int, int, int, int]]:
     gap_x = max(16.0, 2.2 * median_h)
     gap_y = max(10.0, 1.2 * median_h)
     clusters = _merge_by_gap(blocks, gap_x, gap_y, max(140.0, width * 0.32), max(80.0, height * 0.22))
-    boxes = [(c[0], c[1], c[2], c[3]) for c in clusters if c[2] >= 30 and c[3] >= 16]
+    boxes = [
+        (c[0], c[1], c[2], c[3])
+        for c in clusters
+        if c[2] >= 30 and c[3] >= 16 and c[4] >= _TEXT_MIN_INK  # 末项：墨迹够多才算字
+    ]
     return sorted(boxes, key=lambda b: (b[1] + b[3] / 2.0, b[0] + b[2] / 2.0))
 
 
@@ -716,6 +784,22 @@ def _to_graph_cv(
             f"只识别出 {len(node_shapes)} 个节点形状（共检出 {len(shapes)} 个形状，"
             f"其中 {len(shapes) - len(node_shapes)} 个被判为箭头），不足以构成流程图。"
             "常见原因：分辨率过低、笔画过细、框图未闭合"
+        )
+
+    # 几何通道自检：**文字区域是独立于框线的证据**（不需要 OCR）。
+    # 框认全了，文字区域数和节点数应当同量级；差一倍以上说明框大量漏认。
+    # 为什么必须拦：这种残图"结构完全合法"（3 个框、2 条边，一切校验都过），
+    # CV 直接返回就再也走不到 VLM。实测一张 11 节点的真实手稿被交成 3 个节点，
+    # 而同一张图 VLM 读出了全部 11 个节点。缺一半节点的图比报错更糟——
+    # 用户会把它当识别结果用。
+    # 用原始自适应二值图做聚类，而不是 `binary`：后者可能是 Canny 边缘图，
+    # 边缘图里每个字都是双线轮廓，区域数没有可比性。
+    hints = _text_hint_boxes(getattr(processed, "binary", None))
+    if hints and len(hints) >= 2 * len(node_shapes):
+        raise SketchAdapterError(
+            f"几何通道只认出 {len(node_shapes)} 个框，但图里找得到 {len(hints)} 处文字区域，"
+            "说明框线大量没识别出来（常见原因：断笔、铅笔淡墨、框线不闭合）。"
+            "这种残图结构看起来合法、实际缺一大半节点，已拒绝，转用视觉模型读图"
         )
     if not edges:
         raise SketchAdapterError(
@@ -810,6 +894,33 @@ def _try_vlm(image: Any) -> tuple[Any | None, str]:
     return None, "VLM 未返回结果"
 
 
+#: 文字明确表示"起点 / 终点"时的认定。只做**整词**匹配（去标点后完全相等），
+#: 免得"结束判断"这种标签被误判成终点。
+_START_WORDS = frozenset({"开始", "起点", "起始", "start", "begin", "entry"})
+_END_WORDS = frozenset({"结束", "终点", "终止", "完成", "end", "finish", "exit", "done"})
+_PUNCT = re.compile(r"[\s，。、,.!！?？：:；;（）()\[\]【】]")
+
+
+def _refine_kind(kind: str, label: str) -> str:
+    """按文字纠正节点的起止类型。
+
+    模型的 kind 偶尔和文字对不上：实测一张三处"结束"的手稿里，VLM 只把最后一处
+    标成 END，另外两处标成 PROCESS——于是结构补齐给它们各接一条出边，
+    长出 `结束 → 结束` 这种边。文字写得清清楚楚，不该让模型的口误带着图走。
+
+    只纠"开始 / 结束"两种，其余一律不动（`CONDITION` / `PROCESS` 的误判没有
+    这么强的文字信号，硬改反而更糟）。
+    """
+    if kind not in ("PROCESS", "START", "END"):
+        return kind
+    text = _PUNCT.sub("", label or "").lower()
+    if text in _END_WORDS:
+        return "END"
+    if text in _START_WORDS:
+        return "START"
+    return kind
+
+
 def _reading_to_payload(reading: Any, positions: list[tuple[int, int, int, int]],
                         domain: Domain) -> dict[str, Any]:
     """VLM 读数 + 已对齐的位置 → IR payload（params 仍由 _build_node 生成）。"""
@@ -824,29 +935,52 @@ def _reading_to_payload(reading: Any, positions: list[tuple[int, int, int, int]]
     variables: dict[str, Any] = {}
     nodes: list[dict[str, Any]] = []
     last = len(reading.nodes) - 1
+    forced_start = False
     for index, item in enumerate(reading.nodes):
         bbox = positions[index] if index < len(positions) else (0, 0, 80, 24)
+        kind = _refine_kind(item.kind, item.label)
+        # 文字已经说清是起止，就绕过 role 直接定下来。START 只留第一个：
+        # 一张图两个入口会让 start_node 取谁变成运气问题，第二个退回普通流程节点。
+        forced = kind if kind in ("START", "END") else None
+        if forced == "START":
+            if forced_start:
+                forced = None
+            else:
+                forced_start = True
         shape = DetectedShape(
-            kind=kind_map.get(item.kind, "rectangle"),
+            kind=kind_map.get(kind, "rectangle"),
             bbox=bbox,
             center=(bbox[0] + bbox[2] / 2.0, bbox[1] + bbox[3] / 2.0),
             confidence=item.confidence,
             contour=None,
         )
         role = "first" if index == 0 else ("last" if index == last else "middle")
-        nodes.append(_build_node(shape, item.label, index, role, variables))
+        nodes.append(_build_node(shape, item.label, index, role, variables, forced))
 
     edges: list[dict[str, Any]] = []
+    kind_of = {n["id"]: n["kind"] for n in nodes}
+    dropped: list[str] = []
     for edge in reading.edges:
         if edge.source == edge.target:
             continue
-        item: dict[str, Any] = {"from": f"n{edge.source}", "to": f"n{edge.target}"}
+        src, dst = f"n{edge.source}", f"n{edge.target}"
+        # 终点没有"下一步"，起点没有"上一步"。模型看图时会把它看到的相邻关系
+        # 一路写成边，于是一张图三处「结束」就长出 `结束 → 结束`，最后卡在 E003。
+        # 文字已经把这两类节点的性质说死了，这类边一律丢弃，不交给结构补齐去修。
+        if kind_of.get(src) == "END" or kind_of.get(dst) == "START":
+            dropped.append(f"{src}({kind_of.get(src)})->{dst}({kind_of.get(dst)})")
+            continue
+        item: dict[str, Any] = {"from": src, "to": dst}
         # IR 只认 True/False；图上的 是/否/Y/N 用既有映射归一化
         label = _LABEL_MAP.get(edge.label.strip().lower()) if edge.label else None
         if label:
             item["label"] = label
             item["type"] = "conditional"
         edges.append(item)
+
+    if dropped:
+        logger.warning("丢弃 %d 条与起止节点矛盾的边（模型读数残留）：%s",
+                       len(dropped), "、".join(dropped))
 
     return {
         "schema_version": "1.0",
