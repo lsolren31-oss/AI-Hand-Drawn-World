@@ -30,7 +30,7 @@
 - [x] D11 · 演示支持、异常处理（三案清单 + `main.py demo` 四关彩排 + 演示手册与应急话术）
 - [x] D12 · A10 回归测试（覆盖率 ≥ 70%：实测 93%，369 条）
 - [x] D13 · 修 bug（边界收敛成 `docs/已知边界.md` 共 29 条：11 条已修留档 + 17 条刻意不做 + 1 条等 IR v2；顺手修掉骨架代码里的 `TODO` 误导文案、页眉编号 `02b`、以及 `界面说明.md` 里重复的已知限制表）
-- [x] D14 · 最终验收（`main.py demo --check` 三案全过；`pytest` 853 passed / 2 skipped、覆盖 87.69%；`tools/bench_core.py --check` 退出 0）
+- [x] D14 · 最终验收（`main.py demo --check` 三案全过；`pytest` 853 passed / 2 skipped、覆盖 87.69%；`tools/bench_core.py --check` 退出 0，9 万步 1.04s / 8.3MB）
 
 ## 成员 B · AI 与生成
 
