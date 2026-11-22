@@ -24,6 +24,8 @@ data/samples/
 
 # ---- 工作区工具数据（非仓库内容）----
 .workbuddy/
+# 应用卡元数据由工具生成，指向本机绝对路径，不该入库
+.wbapp_*.genie
 
 # ---- IDE / OS ----
 .idea/
