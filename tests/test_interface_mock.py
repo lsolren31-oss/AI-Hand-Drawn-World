@@ -19,10 +19,11 @@ from ir.flow_ir import Domain, FlowGraph, load_graph
 from services import AppService, GenerationError
 from storage import project_store as store
 
-#: 界面只允许调这 8 个方法，多一个少一个都算破坏契约
+#: 界面只允许调这些方法，多一个少一个都算破坏契约
 PUBLIC_METHODS = (
     "create_from_text",
     "create_from_image",
+    "create_from_code",
     "validate",
     "execute",
     "implement",

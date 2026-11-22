@@ -81,6 +81,21 @@ class AppService:
 
         return to_graph(image_bytes, domain)
 
+    def create_from_code(self, source: str, domain: Domain) -> FlowGraph:
+        """Python 代码 → FlowGraph（B14，``ast`` 解析，**不联网、不调模型**）。
+
+        只做 flowchart 域的教学子集：顺序、赋值、``if/elif/else``、``while``、
+        ``for ... in range(...)``、``input()``、``print()`` / ``return``。
+        表达式还受 ``engines.expression`` 白名单约束（无属性访问、无 f-string、无推导式）。
+
+        异常语义：``CodeReadError`` 表示"这段代码里有流程图表达不了的东西"，
+        **不是缺陷而是能力边界**——message 已带行号与原因，界面原话展示，
+        不要降级成"生成一张差不多的图"，那比报错危险。
+        """
+        from inputs.code_reader import to_graph  # 延迟 import：门面保持轻量
+
+        return to_graph(source, domain)
+
     # ---------- 校验 / 执行 ----------
     def validate(self, graph: FlowGraph) -> list[Issue]:
         """逻辑诊断，返回问题列表（空列表 = 通过）。

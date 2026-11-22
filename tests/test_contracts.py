@@ -29,6 +29,7 @@ from services import AppService
 EXPECTED_SIGNATURES: dict[str, tuple[list[str], set[str]]] = {
     "create_from_text": (["self", "text", "domain"], set()),
     "create_from_image": (["self", "image_bytes", "domain"], set()),
+    "create_from_code": (["self", "source", "domain"], set()),
     "validate": (["self", "graph"], set()),
     "execute": (["self", "graph", "inputs", "subflows"], {"subflows"}),
     "generate_code": (["self", "graph"], set()),
@@ -109,6 +110,11 @@ def test_input_channels_are_actually_wired() -> None:
     with pytest.raises(Exception) as excinfo:  # noqa: PT011 - 只要不是 NotImplementedError
         service.create_from_image(b"\x89PNG", Domain.FLOWCHART)
     assert not isinstance(excinfo.value, NotImplementedError)
+
+    # B14：反向通道（代码 → 图）也走同一个门面，且完全不联网
+    from_code = service.create_from_code("n = 3\nprint(n * 2)\n", Domain.FLOWCHART)
+    assert [node.kind.value for node in from_code.nodes][0] == "START"
+    assert any(node.kind.value == "OUTPUT" for node in from_code.nodes)
 
 
 def test_generation_is_actually_wired() -> None:
