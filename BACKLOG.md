@@ -64,9 +64,17 @@
 > .venv-cv\Scripts\python.exe tools\stress_sketch.py     # 单进程版本 + --save 存失败图
 > ```
 >
-> ⚠️ 矩阵不在 CI 里，会悄悄回归：D14 前复跑发现"实心"一例已跌到失败（填充块通道
-> ≥3 个就接管，涂黑的框只被它认出 3 个）。已修成"两条通道谁认得多用谁"，并把这一例
-> 钉进 `test_sketch_robustness.py`。**验收 D14 前必须重跑一次本矩阵**。
+> ✅ 矩阵已进 CI（2026-11-22）：`ci.yml` 的 `sketch-chain` 作业在 pytest 之后多跑一步
+> `python tools/run_matrix.py`，任一例 FAIL 即非零退出。**仍然不放进 pytest**——单例卡死
+> 要能归因到具体变体，进程内跑只会整体超时、看不出是哪一例。
+>
+> 历史教训：D14 前复跑发现"实心"一例已跌到失败（填充块通道 ≥3 个就接管，涂黑的框只被
+> 它认出 3 个）。已修成"两条通道谁认得多用谁"，并把这一例钉进
+> `test_sketch_robustness.py`。这正是矩阵必须自动跑的原因：靠人记得"验收前重跑"不可靠。
+>
+> 进 CI 前先修掉一个必然踩的坑：`run_matrix` 结尾无条件写 `logs/matrix_result.json`，
+> 而 `logs/` 不入库，干净检出里没有该目录 → 26 例全过也以 `FileNotFoundError` 退出 1。
+> 已改为写前 `mkdir(parents=True, exist_ok=True)`，并在"移走 logs/"的条件下实测 exit 0。
 
 ## 成员 C · 界面与交付
 

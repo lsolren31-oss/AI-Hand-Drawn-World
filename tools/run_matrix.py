@@ -79,6 +79,9 @@ def main() -> int:
     total = len(rows)
     failed = sum(1 for r in rows if r["verdict"] == "FAIL")
     print(f"\n合计 {total} 例，失败 {failed}，通过率 {(total - failed) / total:.0%}")
+    # logs/ 是运行产物、不入库：干净检出（CI）里没有这个目录，不建就直接 FileNotFoundError，
+    # 会让"26 例全过"以退出码 1 收场。先建目录再写。
+    (ROOT / "logs").mkdir(parents=True, exist_ok=True)
     (ROOT / "logs" / "matrix_result.json").write_text(
         json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8"
     )

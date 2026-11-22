@@ -74,3 +74,9 @@ jobs:
       - name: 手绘链路用例（预处理 / 形状分类 / 连线 / 整图 → IR）
         # 这里不跑 --cov：覆盖率门禁由 check 作业负责，本作业只保证用例真被执行。
         run: pytest tests/test_parser.py tests/test_sketch_robustness.py -q
+
+      - name: 畸变矩阵（26 例，逐例子进程 + 单例 45s 超时）
+        # 为什么不用 pytest 收集：矩阵的价值在于"某一例卡死/超时能归因到具体变体"。
+        # run_matrix 把每例丢进子进程，单例崩溃不会拖垮整批；进程内跑只会整体超时、看不出是哪例。
+        # 退出码：任一例 FAIL 即非零，矩阵悄悄回归会让这条流水线直接变红。
+        run: python tools/run_matrix.py
