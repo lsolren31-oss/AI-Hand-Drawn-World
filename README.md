@@ -5,7 +5,7 @@
 > 本仓当前状态：**D14 最终验收已过**（门面整合 A9、真实服务切换 D9 均已接通）。
 > 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
 > 默认服务是「真实门面 + 失败降级」，降级会在侧边栏计数显示。
-> 全量测试 853 passed / 2 skipped，覆盖率 87.69%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
+> 全量测试 892 passed / 2 skipped，覆盖率 87.82%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 > **这套系统现在做不到什么、为什么刻意不做**：见 [`docs/已知边界.md`](docs/已知边界.md)
 > （41 条：17 条已修留档 + 22 条刻意不做 + 2 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
@@ -187,6 +187,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │       └── builtin.py          # 内置四件套（http 受白名单与超时约束）
 ├── inputs/                     # 输入通道（B）
 │   ├── text_adapter.py         # ★ 文字 → IR B3：模型优先，无 key 回落缓存/模板
+│   ├── code_reader.py          # ★ 代码 → IR B14：ast 解析教学子集，离线、带行号报错
 │   └── sketch_adapter.py 等    # ★ 手绘链路 B8~B12：CV 离线优先，失败才走 VLM
 ├── llm/                        # LLM 封装（B）
 │   ├── client.py               # ★ 统一超时 / 重试 / 日志（B1）
@@ -203,7 +204,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── board_component/        # ★ 画板前端：单文件 HTML/JS，无 npm、无构建
 │   ├── board_graph.py          # ★ 画板 payload → IR（缺开始/结束/分支自动补齐并标 inferred）
 │   ├── text_plan.py            # ★ 文字 → IR：抽 `变量 = 表达式` 拼「输入→计算→输出」
-│   ├── upload_page.py          # 上传 / 文字 / 手动建图（C3）
+│   ├── upload_page.py          # 上传 / 文字 / 粘贴代码 / 手动建图（C3）
 │   ├── code_panel.py           # ★ 共用面板：补全实现 → 生成代码 → 下载 .py → 跑一次
 │   ├── run_panel.py            # ★ 就地试跑：填输入 → 执行 → 看输出（与回放页同一 svc.execute）
 │   ├── editor_page.py          # 人工校正：节点 / 边 / 变量三表 + 实时校验（C4）
@@ -717,7 +718,7 @@ python main.py validate logs/broken.flow.json --json                  # 给界�
 
 ## 测试与覆盖率（A10）
 
-**当前**（2026-11-22 D14 复跑）：收集 855 条（853 passed / 2 skipped），覆盖率 **87.69%**（阈值 70%，写在 `pyproject.toml`）。
+**当前**（2026-11-22，代码转图 B14 落地后）：收集 894 条（892 passed / 2 skipped），覆盖率 **87.82%**（阈值 70%，写在 `pyproject.toml`）。
 两个 skip 是设计内跳过：活体模型用例（`E2E_LLM=1` 才跑）与 Paddle OCR 真模型用例（`RUN_OCR_TESTS=1` 才跑）。
 
 > A10 交付时是"369 条 / 93%"——那时只统计引擎与 IR。后来界面层、AI 通道、

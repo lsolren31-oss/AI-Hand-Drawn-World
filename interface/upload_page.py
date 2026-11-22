@@ -1,10 +1,11 @@
 """上传页（C3）。
 
-三条入口都通向同一个出口 —— 拿到一张 ``FlowGraph`` 放进会话：
+四条入口都通向同一个出口 —— 拿到一张 ``FlowGraph`` 放进会话：
 
 1. **上传图片**（``st.file_uploader``）
 2. **文字描述**（走文本通道）
-3. **手动建图**（识别不稳时的兜底，答辩现场救命用）
+3. **粘贴代码**（反向：已经有 Python，想知道它长成什么图）
+4. **手动建图**（识别不稳时的兜底，答辩现场救命用）
 
 > 原先还有一路 ``st.camera_input`` 实时拍照，已按需求移除：内网 http 下浏览器
 > 一律禁摄像头（安全策略，不是应用问题），留着只能让人看到一个"点不动的按钮"。
@@ -12,6 +13,9 @@
 
 识别结果一律看 ``graph.provenance.needs_review``：为 ``True`` 就把用户往校正页推，
 并且明确告诉他"置信度多少、有几条边是猜的"。不提示清楚，用户会把错图当结果用。
+
+**代码转图不降级**：它失败时只说明这段代码里有流程图表达不了的东西，
+必须原话展示并带行号；给一张编出来的图，用户会拿去执行、去演示。
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ def render() -> None:
         grad="能跑的流程",
         badges=[
             ("已降级 · 兜底数据" if degraded else "真实引擎", "warn" if degraded else "ok"),
-            ("支持 图片 / 文字 / 手动", "mute"),
+            ("支持 图片 / 文字 / 代码 / 手动", "mute"),
         ],
     )
 
@@ -62,7 +66,9 @@ def render() -> None:
         )
         domain = _DOMAIN_LABEL[domain_label]
 
-        tab_img, tab_text, tab_manual = st.tabs(["上传图片", "文字描述", "手动建图"])
+        tab_img, tab_text, tab_code, tab_manual = st.tabs(
+            ["上传图片", "文字描述", "粘贴代码", "手动建图"]
+        )
 
         with tab_img:
             uploaded = st.file_uploader(
@@ -87,6 +93,28 @@ def render() -> None:
             )
             if st.button("生成流程", type="primary", width="stretch", key="go_text"):
                 _from_text(svc, text, domain)
+
+        with tab_code:
+            code = st.text_area(
+                "粘贴一段 Python 代码",
+                placeholder=(
+                    "n = int(input())\n"
+                    "total = 0\n"
+                    "for i in range(1, n + 1):\n"
+                    "    total += i\n"
+                    "print(total)"
+                ),
+                height=190,
+                help="支持赋值、if/elif/else、while、for range、input、print、return；"
+                     "break / continue / try / 类 会直接报错并指到行号。",
+            )
+            if domain is Domain.WORKFLOW:
+                st.caption(
+                    "代码转图固定输出「流程图」：工作流是任务编排，"
+                    "并行与人工审批在普通代码里推不出来。"
+                )
+            if st.button("生成流程图", type="primary", width="stretch", key="go_py2flow"):
+                _from_code(svc, code)
 
         with tab_manual:
             c.render_html(
@@ -215,6 +243,41 @@ def _from_text(svc, text: str, domain: Domain) -> None:
             _explain_failure(exc, "生成")
             return
     _accept(graph, "text", elapsed=time.monotonic() - started)
+
+
+def _from_code(svc, source: str) -> None:
+    """代码 → 流程图。固定 flowchart 域（见 tab 内的说明）。"""
+    if not (source or "").strip():
+        st.warning("先粘贴一段 Python 代码，例如「输入 n，累加 1 到 n 后输出」。")
+        return
+    started = time.monotonic()
+    with c.working("正在把代码读成流程图", "本地解析，秒出", steps=["解析语法", "搭控制流", "校验结构"]):
+        try:
+            graph = svc.create_from_code(source, Domain.FLOWCHART)
+        except Exception as exc:  # noqa: BLE001 - 不支持语法要给行号，不是一屏栈
+            _explain_code_failure(exc)
+            return
+    _accept(graph, "code", elapsed=time.monotonic() - started)
+
+
+def _explain_code_failure(exc: Exception) -> None:
+    """代码转图失败只有两种：能力边界（可解释、带行号）或真故障。
+
+    ``CodeReadError`` 不能只说"失败了"：用户手里那份代码是能跑的，
+    他会以为是工具的 bug。要说清"哪一行、什么语法、怎么绕过去"。
+    """
+    from inputs.code_reader import CodeReadError  # noqa: PLC0415 - 避免无谓的顶层依赖
+
+    if isinstance(exc, CodeReadError):
+        st.warning(
+            f"**这段代码转不了** —— {exc}\n\n"
+            "流程图只表达顺序、判断、循环、输入输出。常见的三条绕法：\n"
+            "1. `break` / `continue` 改写成条件判断；\n"
+            "2. `try` / `with` / 类 / 装饰器 留在代码里，别画进流程图；\n"
+            "3. 只想看主干，就先删掉那几行再转一次。"
+        )
+        return
+    st.error(f"代码转图失败：{type(exc).__name__}: {exc}")
 
 
 def _explain_failure(exc: Exception, verb: str) -> None:

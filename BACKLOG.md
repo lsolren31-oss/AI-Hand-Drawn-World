@@ -96,6 +96,22 @@
 
 ---
 
+## 验收后追加（D14 之后，2026-11-22）
+
+> 原排期已收口。这一节记"验收之后加的东西"，不混进 D1–D14，免得翻清单的人
+> 以为当初就排了这些。
+
+- [x] **B14 · 代码 → 流程图**（`inputs/code_reader.py`，`ast` 解析，零新依赖）
+      教学子集：赋值 / `if-elif-else` / `while` / `for range` / `input` / `print` / `return`；
+      `break` / `continue` / `try` / 类 / 属性访问 / f-string / 推导式 一律 `CodeReadError` 带行号。
+      验收：`tests/test_code_reader.py` 35 条，含 **round-trip 语义等价**（图 → 代码 → 子进程跑，
+      结果与原代码一致）；门面新增 `create_from_code`，签名冻结在 `test_contracts.py`；
+      边界记在 `docs/已知边界.md` §2.3 #23（只支持子集）与 #24（来源标成 manual）
+- [x] **C · 上传页第 4 个页签「粘贴代码」**（`upload_page.py`）
+      转不动时原话展示行号 + 三条绕法，且**不放任何图进会话**；
+      `MockAppService.create_from_code` 明确**不降级**（编一张假图比报错危险）
+- [x] 文档同步：README（目录树 / 测试数字 / 入口描述）、`docs/界面说明.md`、`docs/已知边界.md`
+
 ## 卡住时的兜底（对应契约文档第 9 节）
 
 - 手绘识别不稳 → 案例改用「文字生成 + 手绘演示」，保留人工校正页

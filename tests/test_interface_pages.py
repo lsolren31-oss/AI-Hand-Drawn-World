@@ -316,19 +316,70 @@ def test_upload_page_generates_code_in_place() -> None:
     assert [d.label for d in app.get("download_button")] == ["下载 .py"]
 
 
-def test_upload_page_has_three_tabs_and_no_camera_input() -> None:
-    """上传页只留 图片 / 文字 / 手动 三个入口，且不得出现摄像头控件。
+def test_upload_page_has_four_tabs_and_no_camera_input() -> None:
+    """上传页保留 图片 / 文字 / 代码 / 手动 四个入口，且不得出现摄像头控件。
 
     实时拍照（``st.camera_input``）已按要求移除：内网 http 下浏览器一律禁摄像头
     （Chrome 安全策略），页面上只会剩一个点不动的按钮，比没有更糟。
-    这条同时锁住反方向——别哪天顺手把「文字描述」「手动建图」也一起删了。
+    这条同时锁住两个方向：别哪天顺手把「文字描述」「手动建图」删了，
+    也别把新增的「粘贴代码」弄丢——它是唯一的反向入口（代码 → 图）。
     """
     app = _run("upload_page")
     _no_exception(app)
 
-    assert [tab.label for tab in app.get("tab")] == ["上传图片", "文字描述", "手动建图"]
+    assert [tab.label for tab in app.get("tab")] == [
+        "上传图片",
+        "文字描述",
+        "粘贴代码",
+        "手动建图",
+    ]
     assert len(app.get("camera_input")) == 0
     assert len(app.get("file_uploader")) == 1
+    # 文字描述与粘贴代码各有一个多行输入框
+    assert len(app.get("text_area")) == 2
+
+
+def test_upload_page_code_tab_builds_graph_from_source() -> None:
+    """反向通道端到端：粘贴代码 → 出图进会话，来源标成 code。
+
+    这条与 ``test_code_reader.py`` 分工不同：那边验转换质量，这边只验
+    "点了按钮真的把图放进了会话"——接线断了的话，转换器再对也没用。
+    """
+    app = _run("upload_page")
+    _no_exception(app)
+
+    code_box = next(box for box in app.text_area if "Python" in box.label)
+    code_box.set_value("total = 0\nfor i in range(1, 5):\n    total += i\nprint(total)\n")
+
+    app = _button(app, "生成流程图").click().run()
+    _no_exception(app)
+
+    graph = app.session_state.get("graph")
+    assert graph is not None
+    assert [node.kind.value for node in graph.nodes][0] == "START"
+    assert {"PROCESS", "FOR", "OUTPUT"} <= {node.kind.value for node in graph.nodes}
+    assert app.session_state.get("graph_origin") == "code"
+
+
+def test_upload_page_code_tab_explains_unsupported_syntax() -> None:
+    """转不动时：不放图进会话，而是给出带行号的解释。
+
+    反例比正例更重要——如果这里悄悄放了一张残缺图进会话，
+    用户会以为"我的代码被读懂了"。
+    """
+    app = _run("upload_page")
+    _no_exception(app)
+
+    code_box = next(box for box in app.text_area if "Python" in box.label)
+    code_box.set_value("for i in range(3):\n    break\n")
+
+    app = _button(app, "生成流程图").click().run()
+    _no_exception(app)
+
+    assert app.session_state.get("graph") is None
+    said = " ".join(w.value for w in app.warning)
+    assert "break" in said
+    assert "第 2 行" in said
 
 
 def test_upload_page_text_channel_builds_circle_area_graph() -> None:
