@@ -110,6 +110,17 @@
 - [x] **C · 上传页第 4 个页签「粘贴代码」**（`upload_page.py`）
       转不动时原话展示行号 + 三条绕法，且**不放任何图进会话**；
       `MockAppService.create_from_code` 明确**不降级**（编一张假图比报错危险）
+- [x] **C · 执行回放页「数据结构」视图**（`interface/ds_view.py` + `execution_page.py`）
+      栈 / 队列 / 堆 / 链表四种，放在图下面整行（右栏 1/3 宽会挤成一团）。
+      识别顺序：显式 `variables[name]["structure"]` → 形状（节点表）→ 变量名；认不出一律不画。
+      高亮来自**与上一步快照的差值**（新元素绿、值变了黄、出栈在 caption 里说），
+      不猜"刚才 push 了谁"——引擎事件里没这个语义，猜出来的高亮等于造假。
+      内置三个示例：`stack_bracket`（栈）/ `heap_insert`（堆）/ `linked_max`（链表），
+      侧边栏「载入样例」一键载入；三张图都是用 `code_reader` 从源码转出来再标 `structure` 的。
+      边界记在 `docs/已知边界.md` §2.3 #25（只画认得出的四种）与 #26（无下标赋值）
+- [x] 顺带修 **`inputs/code_reader.py` 的 `default: None`**：引擎会把声明里的 `default`
+      当初始值再按类型转，`int(None)` 直接 `InputError`（`heap` 示例就是这么暴露的）。
+      没有默认值就不写这个键；同时补了"图能被引擎直接执行"的测试，之前只验了生成代码那条路
 - [x] 文档同步：README（目录树 / 测试数字 / 入口描述）、`docs/界面说明.md`、`docs/已知边界.md`
 
 ## 卡住时的兜底（对应契约文档第 9 节）

@@ -5,7 +5,7 @@
 > 本仓当前状态：**D14 最终验收已过**（门面整合 A9、真实服务切换 D9 均已接通）。
 > 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
 > 默认服务是「真实门面 + 失败降级」，降级会在侧边栏计数显示。
-> 全量测试 892 passed / 2 skipped，覆盖率 87.82%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
+> 全量测试 930 passed / 2 skipped，覆盖率 88.20%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 > **这套系统现在做不到什么、为什么刻意不做**：见 [`docs/已知边界.md`](docs/已知边界.md)
 > （41 条：17 条已修留档 + 22 条刻意不做 + 2 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
@@ -210,6 +210,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── editor_page.py          # 人工校正：节点 / 边 / 变量三表 + 实时校验（C4）
 │   ├── workflow_builder.py     # 表单式工作流搭建 + 预览（C5）
 │   ├── execution_page.py       # 执行回放：单步 / 自动播放 / 图上高亮（C6）
+│   ├── ds_view.py              # ★ 运行期结构视图：栈 / 队列 / 堆 / 链表（跟随当前步）
 │   └── report_page.py          # 诊断 / 测试 / 代码 / 导出（C7）
 ├── storage/
 │   └── project_store.py        # ★ 项目存档 save / load / list / delete（C8）
@@ -718,7 +719,7 @@ python main.py validate logs/broken.flow.json --json                  # 给界�
 
 ## 测试与覆盖率（A10）
 
-**当前**（2026-11-22，代码转图 B14 落地后）：收集 894 条（892 passed / 2 skipped），覆盖率 **87.82%**（阈值 70%，写在 `pyproject.toml`）。
+**当前**（2026-11-23，数据结构视图落地后）：收集 932 条（930 passed / 2 skipped），覆盖率 **88.20%**（阈值 70%，写在 `pyproject.toml`）。
 两个 skip 是设计内跳过：活体模型用例（`E2E_LLM=1` 才跑）与 Paddle OCR 真模型用例（`RUN_OCR_TESTS=1` 才跑）。
 
 > A10 交付时是"369 条 / 93%"——那时只统计引擎与 IR。后来界面层、AI 通道、
