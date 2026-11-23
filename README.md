@@ -5,7 +5,7 @@
 > 本仓当前状态：**D14 最终验收已过**（门面整合 A9、真实服务切换 D9 均已接通）。
 > 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
 > 默认服务是「真实门面 + 失败降级」，降级会在侧边栏计数显示。
-> 全量测试 930 passed / 2 skipped，覆盖率 88.20%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
+> 全量测试 935 passed / 2 skipped，覆盖率 88.23%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 > **这套系统现在做不到什么、为什么刻意不做**：见 [`docs/已知边界.md`](docs/已知边界.md)
 > （41 条：17 条已修留档 + 22 条刻意不做 + 2 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
@@ -196,7 +196,7 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 ├── interface/                  # 界面（C）
 │   ├── app.py                  # ★ 入口：六页路由 + 侧边栏 + 一行切真实服务（C1）
 │   ├── theme.py                # ★ 主题层：深/浅两套配色 + 自建 CSS（纯本地，不联网）
-│   ├── components.py           # ★ 渲染件：SVG 流程图 / 事件时间线 / 指标卡 / 表格清洗
+│   ├── components.py           # ★ 渲染件：SVG 流程图（直线连线 / 一键导出独立 .svg）/ 时间线 / 指标卡 / 表格清洗
 │   ├── state.py                # ★ 会话状态中心：键名集中，避免 rerun 丢状态
 │   ├── mock_service.py         # ★ 与 AppService 同签名（C2）：能真则真，不能则演
 │   ├── board_page.py           # ★ 画板页：拖框 + 连线，画完直接生成 IR
@@ -719,7 +719,7 @@ python main.py validate logs/broken.flow.json --json                  # 给界�
 
 ## 测试与覆盖率（A10）
 
-**当前**（2026-11-23，数据结构视图落地后）：收集 932 条（930 passed / 2 skipped），覆盖率 **88.20%**（阈值 70%，写在 `pyproject.toml`）。
+**当前**（2026-11-23，直线连线 + 图片导出落地后）：收集 937 条（935 passed / 2 skipped），覆盖率 **88.23%**（阈值 70%，写在 `pyproject.toml`）。
 两个 skip 是设计内跳过：活体模型用例（`E2E_LLM=1` 才跑）与 Paddle OCR 真模型用例（`RUN_OCR_TESTS=1` 才跑）。
 
 > A10 交付时是"369 条 / 93%"——那时只统计引擎与 IR。后来界面层、AI 通道、
