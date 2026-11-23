@@ -415,6 +415,38 @@ def test_upload_page_code_tab_converts_c_source() -> None:
     assert [node.kind.value for node in graph.nodes] == ["START", "INPUT", "OUTPUT", "END"]
 
 
+def test_upload_page_says_the_code_is_fine_when_the_graph_is_the_limit() -> None:
+    """能编能跑的程序转不了时，第一句要先划清责任 —— 否则用户以为是自己写错了。
+
+    同时锁住"不再追加通用建议"：这条报错已经把每一处都讲清了，后面再贴一遍
+    「常见的三条绕法」就是自己跟自己重复。
+    """
+    app = _run("upload_page")
+    _no_exception(app)
+
+    box = next(b for b in app.text_area if b.label == "粘贴一段代码")
+    box.set_value(
+        "#include <stdio.h>\n"
+        "void sort(int a[], int n) { a[0] = 1; }\n"
+        "int main() {\n"
+        "    int arr[3] = {3, 1, 2};\n"
+        "    sort(arr, 3);\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    lang = next(s for s in app.selectbox if s.label == "语言")
+    app = lang.select("C").run()
+    app = _button(app, "生成流程图").click().run()
+    _no_exception(app)
+
+    assert app.session_state.get("graph") is None
+    said = " ".join(w.value for w in app.warning)
+    assert "没有语法问题" in said
+    assert "自定义函数 sort" in said
+    assert "下标赋值" in said
+    assert "常见的三条绕法" not in said
+
+
 def test_upload_page_language_dropdown_lists_the_supported_ones() -> None:
     """下拉里要有"自动识别 + Python + 十门语言"，否则用户没法纠正识别错误。"""
     app = _run("upload_page")

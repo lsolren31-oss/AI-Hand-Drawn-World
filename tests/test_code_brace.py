@@ -611,3 +611,136 @@ int main() {
 """
     graph = to_graph(source, language="c")
     assert _kinds(graph) == ["START", "PROCESS", "OUTPUT", "END"]
+
+
+# ---------------------------------------------------------------- 「我的代码没问题」
+
+#: 用户真的会粘上来的那种程序：能编能跑，但一口气踩了四样超出子集的写法。
+#: 第一版会停在第一个解析漏洞上，报「赋值语句 'arr = { 5, 3, 8, 1, 9' 超出支持范围」——
+#: 用户看到这句话只能说"我的代码没问题啊"，因为这个报错根本指错了东西。
+BUBBLE_SORT_C = r"""
+#include <stdio.h>
+
+void bubbleSort(int arr[], int n) {
+    int i, j, temp;
+    for (i = 0; i < n - 1; i++) {
+        for (j = 0; j < n - 1 - i; j++) {
+            if (arr[j] > arr[j + 1]) {
+                temp = arr[j];
+                arr[j] = arr[j + 1];
+                arr[j + 1] = temp;
+            }
+        }
+    }
+}
+
+int main() {
+    int arr[5] = {5, 3, 8, 1, 9};
+    int n = 5;
+    bubbleSort(arr, n);
+    for (int i = 0; i < n; i++) {
+        printf("%d ", arr[i]);
+    }
+    printf("\n");
+    return 0;
+}
+""".lstrip()
+
+
+def test_dialect_reports_every_blocker_in_one_message() -> None:
+    """一次列全，而不是改一行冒一行 —— 撞到第一处就抛等于让用户抽卡。"""
+    with pytest.raises(CodeReadError) as excinfo:
+        to_graph(BUBBLE_SORT_C, language="c")
+    message = str(excinfo.value)
+
+    # 第一句就得把责任划清：代码是对的，是图的表达能力不够
+    assert "没有语法问题" in message
+    # 三样超范围的写法都要在：函数不展开、下标赋值（两行合成一条）
+    assert "自定义函数 bubbleSort" in message
+    assert "下标赋值" in message
+    assert "第 9 行" in message
+    assert "第 10 行还有同类写法" in message
+    # 调用发生在 main 里，得把那一行指出来，否则用户不知道是哪儿触发的
+    assert "第 19 行的调用" in message
+
+
+def test_a_whole_report_carries_no_single_line_number() -> None:
+    """多行报错不能挂一个行号：界面会把行号拼在最前面，读起来就是"第 8 行：…… 第 12 行：……"。"""
+    with pytest.raises(CodeReadError) as excinfo:
+        to_graph(BUBBLE_SORT_C, language="c")
+    assert excinfo.value.line is None
+
+
+def test_array_initializer_that_the_parser_could_read_is_not_reported() -> None:
+    """`int arr[5] = {…}` 是合法的 C，不该出现在"表达不了"的清单里。"""
+    with pytest.raises(CodeReadError) as excinfo:
+        to_graph(BUBBLE_SORT_C, language="c")
+    assert "int arr[5]" not in str(excinfo.value)
+
+
+def test_array_initializer_becomes_a_list_step_and_still_runs() -> None:
+    """花括号初始化 → 列表字面量：读下标本来就支持，补上初始化才画得完整。"""
+    source = 'int main() { int arr[3] = {1, 2, 3}; printf("%d", arr[1]); return 0; }'
+    graph = to_graph(source, language="c")
+    assign = next(n for n in graph.nodes if n.kind.value == "PROCESS")
+    assert assign.params["assign"] == "arr = [1, 2, 3]"
+    assert list(_run(graph).outputs.values()) == [2]
+
+
+def test_comma_separated_declarators_are_two_variables() -> None:
+    """`int a = 3, b = 1;` 是两个变量，不是"a 等于 3, b = 1"这种怪物表达式。"""
+    source = "int main() { int a = 3, b = 1; a = b; printf(\"%d\", a); return 0; }"
+    graph = to_graph(source, language="c")
+    assert {"a", "b"} <= set(graph.variables)
+    assert list(_run(graph).outputs.values()) == [1]
+
+
+def test_declaration_with_a_size_is_not_mistaken_for_an_array_write() -> None:
+    """`int a[3] = {…}` 长得像 `a[3] = …`，但它是在声明，不是在下标赋值。"""
+    source = "int main() { int a[3] = {7, 8, 9}; printf(\"%d\", a[2]); return 0; }"
+    graph = to_graph(source, language="c")
+    assert list(_run(graph).outputs.values()) == [9]
+
+
+def test_subscript_expression_glues_the_bracket() -> None:
+    """`arr [0]` 在 Python 里虽然合法，但生成出来的代码不该长这样。"""
+    source = 'int main() { int arr[3] = {1, 2, 3}; printf("%d", arr[0]); return 0; }'
+    graph = to_graph(source, language="c")
+    out = next(n for n in graph.nodes if n.kind.value == "OUTPUT")
+    assert out.params["expr"] == "arr[0]"
+
+
+def test_helper_that_is_never_called_stays_quiet() -> None:
+    """没被调用的函数整段不进图，它里面写了 `break` 也不该拦着转换。"""
+    source = """
+void unused() {
+    for (int i = 0; i < 3; i++) { break; }
+}
+int main() {
+    int n = 1;
+    printf("%d", n);
+    return 0;
+}
+"""
+    graph = to_graph(source, language="c")
+    assert _kinds(graph) == ["START", "PROCESS", "OUTPUT", "END"]
+
+
+def test_called_helper_with_unsupported_body_is_still_listed() -> None:
+    """函数被调用 = 用户想画的就是它；它里面的写法也要一起告诉他，别等他搬进 main 再撞一次。"""
+    source = """
+void scale(int x) {
+    x += 1;
+    switch (x) { }
+}
+int main() {
+    int n = 3;
+    scale(n);
+    return 0;
+}
+"""
+    with pytest.raises(CodeReadError) as excinfo:
+        to_graph(source, language="c")
+    message = str(excinfo.value)
+    assert "自定义函数 scale" in message
+    assert "switch" in message

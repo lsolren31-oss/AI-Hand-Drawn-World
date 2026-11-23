@@ -287,6 +287,11 @@ def _explain_code_failure(exc: Exception) -> None:
     from inputs.code_reader import CodeReadError  # noqa: PLC0415 - 避免无谓的顶层依赖
 
     if isinstance(exc, CodeReadError):
+        if exc.line is None:
+            # 没有行号 = 这条报错本身就是完整说明（一次列清所有挡路的写法），
+            # 再追加一遍通用建议就变成自己跟自己重复了
+            st.warning(str(exc))
+            return
         st.warning(
             f"**这段代码转不了** —— {exc}\n\n"
             "流程图只表达顺序、判断、循环、输入输出。常见的三条绕法：\n"

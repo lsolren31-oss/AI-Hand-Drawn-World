@@ -12,6 +12,8 @@
 | 源码 | 中间语句 |
 |---|---|
 | `int n = 5;` / `let n = 5` / `var n int = 5` / `n := 5` | ``Declare`` + ``Assign`` |
+| `int a = 1, b = 2;` | 两个 ``Declare`` + 两条 ``Assign``（逗号不是表达式的一部分） |
+| `int a[3] = {1, 2, 3};` | ``Assign``：`a = [1, 2, 3]`（花括号就是"一组值"） |
 | `n = n + 1` / `n += 1` / `n++` | ``Assign`` |
 | `if (c) { } else { }` | ``If`` |
 | `while (c) { }` | ``While`` |
@@ -20,8 +22,19 @@
 | `scanf` / `cin >>` / `sc.nextInt()` / `fmt.Scan` / `readln()` | ``Input`` |
 | `return x;` | ``Return`` |
 
-不认的（`break` / `switch` / `try` / 类 / 函数式 / 指针算术 / 位运算 / 三目）
-一律抛 ``CodeReadError`` 并指到行号。
+读下标（`arr[j]`）可以，**写下标不行**（`arr[j] = x`）；`break` / `switch` / `try` /
+类 / 函数式 / 指针算术 / 位运算 / 三目也都不认。
+
+## 报错：一次列全，先划清责任
+
+不认的写法不是撞到第一处就抛 —— ``scan_blockers`` 先把**所有**挡路的写法扫出来，
+拼成一条「这段代码本身没有语法问题，是流程图表达不了下面这 N 处」的说明
+（每处给行号、原文、为什么画不出、怎么改）。理由很实在：撞到第一处就抛时，
+"第一处"往往只是解析器没吃下某种**合法**写法，报出来的话跟用户真正想问的
+（"我代码明明是对的"）完全对不上；而且改一行冒一行不叫排查，叫抽卡。
+
+扫描范围只算**会被读的部分**：入口函数、被调用的函数、顶层语句。没被调用的函数
+整段不进图，扫它只会制造噪音。
 
 ## 表达式怎么办
 
@@ -51,7 +64,7 @@ from inputs.code_stmt import (
     While,
 )
 
-__all__ = ["Tok", "parse", "tokenize"]
+__all__ = ["Blocker", "Tok", "parse", "scan_blockers", "tokenize"]
 
 
 class Tok(NamedTuple):
@@ -226,6 +239,10 @@ _FUNC_ALIASES: dict[str, str] = {
 
 _NO_SPACE_BEFORE = {")", "]", ",", ":", ";", "."}
 _NO_SPACE_AFTER = {"(", "[", "."}
+#: 这些词后面跟着 `(` / `[` 时必须留空格，否则 `not(a)` 在 Python 里是语法错误
+_NO_GLUE_AFTER = {"not", "and", "or", "if", "else", "in", "return"}
+#: 表达式拼接时"左边算一个完整操作数"的判据
+_OPERAND_END = re.compile(r"[\w\)\]]$")
 
 
 class _Parser:
@@ -583,7 +600,7 @@ class _Parser:
                 shared_types = list(type_words)
 
             if self._accept("=") or self._accept(":="):
-                init = self._collect_expr()
+                init = _brace_init_to_list(self._collect_expr(stop_at_comma=True))
                 if init and init[0].text == "new":
                     # `Scanner sc = new Scanner(System.in)` 不是流程的一步
                     return None
@@ -1067,20 +1084,33 @@ class _Parser:
             out.append(self._next())
         return out
 
-    def _collect_expr(self) -> list[Tok]:
-        """读到语句结束：`;` / 换行 / `}`（三者都算，方言无关，够用）。"""
+    def _collect_expr(self, *, stop_at_comma: bool = False) -> list[Tok]:
+        """读到语句结束：`;` / 换行 / `}`（三者都算，方言无关，够用）。
+
+        ``stop_at_comma`` 只有声明用得到：`int a = 3, b = 1;` 要在第一个**顶层**
+        逗号处停下，否则 `b = 1` 会被并进 `a` 的初始值，报出来的错就跟用户
+        写的那行完全对不上。花括号里的逗号（`{1, 2, 3}`）不算顶层。
+        """
         out: list[Tok] = []
-        depth = 0
+        depth = 0  # () []
+        brace = 0  # {}
         while True:
             tok = self._peek()
             if tok.text == "":
                 break
-            if depth == 0 and (tok.text in {";", "}"} or tok.kind == "nl"):
-                break
+            if depth == 0 and brace == 0:
+                if tok.text in {";", "}"} or tok.kind == "nl":
+                    break
+                if stop_at_comma and tok.text == ",":
+                    break
             if tok.text in {"(", "["}:
                 depth += 1
             elif tok.text in {")", "]"}:
                 depth -= 1
+            elif tok.text == "{":
+                brace += 1
+            elif tok.text == "}":
+                brace -= 1
             out.append(self._next())
         return out
 
@@ -1136,6 +1166,23 @@ _SUFFIX_TYPES: dict[str, str] = {
 # ---------------------------------------------------------------- 小工具
 
 
+def _brace_init_to_list(toks: list[Tok]) -> list[Tok]:
+    """`int a[3] = {1, 2, 3};` 的花括号初始化 → Python 列表字面量 `[1, 2, 3]`。
+
+    花括号在 C / Java / Go / JS 里就是"一组值"，翻成列表字面量是最贴近原意的
+    做法，而且表达式引擎的白名单里本来就有 `list`。**不做语义美化**：C 的数组
+    是定长的、Python 的列表不是，这个差别保留（见 `已知边界.md` 第 30 条）。
+    """
+    if not any(tok.text == "{" for tok in toks):
+        return toks
+    return [
+        Tok("op", "[" if tok.text == "{" else ("]" if tok.text == "}" else tok.text), tok.line)
+        if tok.text in {"{", "}"}
+        else tok
+        for tok in toks
+    ]
+
+
 def _split_top(toks: list[Tok], sep: str) -> list[list[Tok]]:
     """在括号深度 0 处按 ``sep`` 切。
     
@@ -1183,7 +1230,9 @@ def _join(parts: list[str]) -> str:
             continue
         if part in _NO_SPACE_BEFORE or prev in _NO_SPACE_AFTER:
             glue = ""
-        elif part == "(" and prev not in {"not", "and", "or", "if", "else"}:
+        elif part in {"(", "["} and _OPERAND_END.search(out) and prev not in _NO_GLUE_AFTER:
+            # `a[0]` / `f(x)` 要贴：判据是"左边已经是一个操作数"，不是"右边是括号"，
+            # 否则 `x = [1, 2]` 会被拼成 `x =[1, 2]`、`not (a)` 会被拼成 `not(a)`
             glue = ""
         else:
             glue = " "
@@ -1308,9 +1357,289 @@ def _input_call_type(text: str) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------- 能力边界总览
+
+
+class Blocker(NamedTuple):
+    """一处「代码是合法的、但流程图表达不了」的写法。"""
+
+    line: int
+    code: str
+    why: str
+    how: str
+
+
+#: 出现在 `]` 后面就等于"在改数组某一位"的操作符
+_ARRAY_WRITE_OPS = frozenset({"=", "+=", "-=", "*=", "/=", "%=", "//="})
+
+#: 无条件不支持的关键字 → (为什么画不出, 怎么改)。
+#: 只收"十门语言都没有对应图元"的构造；依赖上下文的写法（`&n` 取地址、`cin >>`
+#: 里的 `>>`）由解析器按上下文判断，不能在这里一刀切。
+_HARD_KEYWORDS: dict[str, tuple[str, str]] = {
+    "break": (
+        "循环里提前跳出 —— 流程图的循环只有一条回边，没有「跳出去」这个动作",
+        "把跳出条件并进 while / if 的条件里，或者用一个标志变量控制",
+    ),
+    "continue": (
+        "跳过本轮、直接进入下一轮 —— 同样没有「跳转」这个动作",
+        "把本轮剩下的步骤放进 `if (还能继续)` 里",
+    ),
+    "switch": (
+        "多分支跳转 —— 流程图只有 if 的「是 / 否」两条出口",
+        "改写成 if / else if 链，每一层还是一个判断框",
+    ),
+    "goto": ("任意跳转", "改写成顺序 + 循环"),
+    "do": (
+        "先做一遍再判断的循环",
+        "改写成 while，并把这第一遍单独写一次（判断位置换了，不能直接套）",
+    ),
+    "sizeof": (
+        "编译期算长度，运行时没有这个动作",
+        "直接把长度写成数字，或者先算好赋给一个变量",
+    ),
+    "throw": ("抛异常", "把失败的分支写成 if，用返回值表示成功 / 失败"),
+    "try": ("异常捕获", "把可能失败的分支写成 if，用返回值表示成功 / 失败"),
+    "catch": ("异常捕获", "把可能失败的分支写成 if，用返回值表示成功 / 失败"),
+    "finally": ("异常收尾", "把收尾步骤直接写在流程最后"),
+    "defer": ("延迟执行", "把这段代码直接挪到函数末尾"),
+}
+
+
+def scan_blockers(source: str, toks: list[Tok], dialect: Dialect) -> list[Blocker]:
+    """一次找出**所有**挡路的写法，而不是撞到第一处就报错。
+
+    撞到第一处就抛，用户改完一行再粘一次又冒出一行 —— 这不叫排查，叫抽卡。
+    而且第一处往往只是个解析漏洞，报出来的话跟用户真正想问的东西（"我代码
+    明明是对的"）完全对不上。
+
+    范围限定：**只扫会被读的部分** —— 入口函数、被调用的函数、顶层语句。
+    没被调用的函数整段不进图，扫它只会制造噪音。
+    """
+    lines = (source or "").split("\n")
+    parser = _Parser(toks, dialect)
+    funcs = parser._find_functions()
+    entry = _entry_name(parser, funcs)
+    if entry is None:
+        return []  # 连入口都定不下来（没有 main、又多个函数）：让解析器去解释
+    calls = _call_sites(toks, funcs, parser)
+
+    read_spans: list[tuple[int, int]] = []
+    mute_spans: list[tuple[int, int]] = []
+    for name, _params, open_idx, close_idx in funcs:
+        end = parser._match_brace(open_idx)
+        span = (_definition_start(toks, close_idx), end if end is not None else len(toks) - 1)
+        if name == entry or name in calls:
+            read_spans.append(span)
+        else:
+            mute_spans.append(span)
+
+    def visible(idx: int) -> bool:
+        if any(lo <= idx <= hi for lo, hi in mute_spans):
+            return False
+        return True
+
+    found: dict[tuple[int, str], Blocker] = {}
+    for i, tok in enumerate(toks):
+        if tok.kind != "id" or tok.text == "" or not visible(i):
+            continue
+        hard = _HARD_KEYWORDS.get(tok.text)
+        if hard is not None:
+            why, how = hard
+            found.setdefault(
+                (tok.line, tok.text),
+                Blocker(tok.line, _source_line(lines, tok.line), f"{tok.text}：{why}", how),
+            )
+            continue
+        if _array_write_at(toks, i, dialect):
+            found.setdefault(
+                (tok.line, "array"),
+                Blocker(
+                    tok.line,
+                    _source_line(lines, tok.line),
+                    "原地改数组的某一格（下标赋值 `arr[i] = x`）—— "
+                    "一个赋值框只给一个变量整体赋值，画不出「改第 j 个格子」",
+                    "改成整份数组的赋值（`arr = [...]`），或者用两个临时变量交换",
+                ),
+            )
+
+    for name, call_idx in calls.items():
+        if name == entry:
+            continue
+        line = _definition_line(toks, funcs, name)
+        found.setdefault(
+            (line, name),
+            Blocker(
+                line,
+                _source_line(lines, line),
+                f"自定义函数 {name} 不会展开 —— 图只画入口那一层，"
+                f"第 {toks[call_idx].line} 行的调用在图上没有对应的框，"
+                "排序 / 计算的整段过程会从图里消失",
+                "把函数体整段搬进 main；或者整份文件只留这一个函数，它就自动是入口。"
+                "搬进去之后，函数体里被标出来的那几处也得一起改",
+            ),
+        )
+
+    return _merge_same_kind(sorted(found.values(), key=lambda b: (b.line, b.why)))
+
+
+def _merge_same_kind(items: list[Blocker]) -> list[Blocker]:
+    """同一种写法只讲一遍。
+
+    `arr[j] = x` 在排序里会出现好几行，逐行列出来只是噪音；把后面的行号并进
+    第一条，用户既知道"是什么问题"，也知道"一共几处"。
+    """
+    first: dict[str, Blocker] = {}
+    extra: dict[str, list[int]] = {}
+    for blocker in items:
+        if blocker.why in first:
+            extra.setdefault(blocker.why, []).append(blocker.line)
+        else:
+            first[blocker.why] = blocker
+    out: list[Blocker] = []
+    for why, blocker in first.items():
+        more = extra.get(why, [])
+        if more:
+            joined = "、".join(str(n) for n in more[:6])
+            blocker = blocker._replace(why=f"{why}（第 {joined} 行还有同类写法）")
+        out.append(blocker)
+    return sorted(out, key=lambda b: b.line)
+
+
+def _entry_name(parser: _Parser, funcs: list[tuple[str, list[Param], int, int]]) -> str | None:
+    """这次会从哪儿开始读。``None`` = 定不下来（交给解析器报「没有 main」）。"""
+    mains = [f[0] for f in funcs if parser._is_main(f[0])]
+    if mains:
+        return mains[0]
+    if len(funcs) == 1 and parser._is_sole_definition(funcs[0][2]):
+        return funcs[0][0]
+    if funcs and parser._statements_after_last_function(funcs):
+        return ""  # 顶层脚本：没有函数入口
+    if not funcs:
+        return ""
+    return None
+
+
+def _definition_start(toks: list[Tok], close_idx: int) -> int:
+    """参数表的 `)` → 函数名前面那个位置（用来把整条定义标成"不读"）。"""
+    depth = 0
+    k = close_idx
+    while k >= 0:
+        if toks[k].text == ")":
+            depth += 1
+        elif toks[k].text == "(":
+            depth -= 1
+            if depth == 0:
+                return max(0, k - 1)
+        k -= 1
+    return 0
+
+
+def _call_sites(
+    toks: list[Tok], funcs: list[tuple[str, list[Param], int, int]], parser: _Parser
+) -> dict[str, int]:
+    """函数名 → 第一次被调用的 token 下标。定义自己那一处不算调用。"""
+    if not funcs:
+        return {}
+    own: dict[str, tuple[int, int]] = {}
+    for name, _params, open_idx, close_idx in funcs:
+        end = parser._match_brace(open_idx)
+        own[name] = (_definition_start(toks, close_idx), end if end is not None else len(toks))
+    out: dict[str, int] = {}
+    for i, tok in enumerate(toks):
+        if tok.kind != "id" or tok.text not in own:
+            continue
+        if i + 1 >= len(toks) or toks[i + 1].text != "(":
+            continue
+        lo, hi = own[tok.text]
+        if lo <= i <= hi:
+            continue  # 自己的定义 / 函数体内部
+        out.setdefault(tok.text, i)
+    return out
+
+
+def _definition_line(toks: list[Tok], funcs: list[tuple[str, list[Param], int, int]], name: str) -> int:
+    for func_name, _params, open_idx, _close in funcs:
+        if func_name == name:
+            return toks[open_idx].line
+    return 1
+
+
+def _array_write_at(toks: list[Tok], i: int, dialect: Dialect) -> bool:
+    """``arr[j] = x`` / ``a[i] += 1``：读下标可以，写下标不行。"""
+    j = i + 1
+    if j >= len(toks) or toks[j].text != "[":
+        return False
+    while j < len(toks) and toks[j].text == "[":
+        depth = 0
+        while j < len(toks):
+            if toks[j].text in {"[", "(", "{"}:
+                depth += 1
+            elif toks[j].text in {"]", ")", "}"}:
+                depth -= 1
+                if depth == 0:
+                    j += 1
+                    break
+            j += 1
+        else:
+            return False
+    if j >= len(toks) or toks[j].text not in _ARRAY_WRITE_OPS:
+        return False
+    # `int arr[3] = {…};` 里的 arr 是"被声明的名字"，不是"改数组"
+    return not _declaration_before(toks, i, dialect)
+
+
+def _declaration_before(toks: list[Tok], i: int, dialect: Dialect) -> bool:
+    """从下标 i 往前找语句开头，判断这条语句是不是声明。"""
+    k, depth = i - 1, 0
+    while k >= 0:
+        text = toks[k].text
+        if text in {")", "]", "}"}:
+            depth += 1
+        elif text in {"(", "[", "{"}:
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0 and text == ";":
+            break
+        k -= 1
+    first = k + 1
+    while first < i and toks[first].kind == "nl":
+        first += 1
+    if first >= i:
+        return False
+    head = toks[first]
+    return head.kind == "id" and (head.text in dialect.types or head.text in dialect.decl_words)
+
+
+def _source_line(lines: list[str], lineno: int) -> str:
+    text = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else ""
+    return text if len(text) <= 72 else text[:69] + "…"
+
+
+def _blockers_message(blockers: list[Blocker]) -> str:
+    """把一组 Blocker 拼成一条「不是你的代码错」的说明。
+
+    没有行号（``line=None``）：这条报错本身已经是完整说明，不需要再挂某一行。
+    """
+    head = (
+        f"这段代码本身没有语法问题 —— 是流程图表达不了下面这 {len(blockers)} 处。"
+        "工具只画「开始 → 顺序 → 判断 → 循环 → 结束」这一套骨架，"
+        "骨架外的写法只能报错，不会硬画一张看着像、跑起来不对的图。"
+    )
+    items = [
+        f"· 第 {b.line} 行：{b.code}\n  为什么画不出：{b.why}\n  怎么改：{b.how}"
+        for b in blockers
+    ]
+    tail = "改掉这几处再粘一次；也可以只粘贴能画的那一段（比如 main 里的输入输出流程）。"
+    return "\n\n".join([head, "\n\n".join(items), tail])
+
+
 def parse(source: str, dialect: Dialect) -> tuple[list[Any], list[Param], str]:
     """源码 → (中间语句, 入口参数, 图名)。"""
     if not (source or "").strip():
         raise CodeReadError(f"没有可转换的代码：先粘贴一段 {dialect.name} 代码。")
     toks = tokenize(source, dialect)
+    blockers = scan_blockers(source, toks, dialect)
+    if blockers:
+        raise CodeReadError(_blockers_message(blockers))
     return _Parser(toks, dialect).parse_program()
