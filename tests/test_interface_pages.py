@@ -41,6 +41,7 @@ theme.inject("dark")
 _ODD_EVEN = 'load_graph("tests/fixtures/ir/odd_even.flow.json")'
 _CIRCLE_AREA = 'load_graph("tests/fixtures/ir/circle_area.flow.json")'
 _SUM_TO_N = 'load_graph("tests/fixtures/ir/sum_to_n.flow.json")'
+_STACK_BRACKET = 'load_graph("tests/fixtures/ir/stack_bracket.flow.json")'
 _DIAMOND = 'load_graph("tests/fixtures/ir/diamond_parallel.flow.json")'
 
 #: 用户截图里那张图的形状：声明了 n / i / is_prime 三个变量，但只有 n 有 INPUT 节点。
@@ -102,6 +103,11 @@ def _button(app: AppTest, label: str):
 
 def _no_exception(app: AppTest) -> None:
     assert [e.value for e in app.exception] == []
+
+
+def _markdown(app: AppTest) -> str:
+    """把所有 markdown 块拼成一串：页面上的标题与 SVG 都在这条通路里。"""
+    return "".join(getattr(block, "value", "") for block in app.markdown)
 
 
 # ---------------------------------------------------------------- 入口
@@ -442,6 +448,43 @@ def test_execution_page_runs_graph_and_steps_through_events() -> None:
     assert prev_button is not None
     app = prev_button.click().run()
     assert app.session_state.get("cursor") == 0
+
+
+def test_execution_page_draws_stack_from_real_run() -> None:
+    """真实跑一遍「括号匹配（栈）」，回放页要出现「数据结构」块。
+
+    这条锁的是"结构真的被画出来了"，不是"变量里有值"——后者 ``st.json`` 一直在做。
+    第一步故意不断言：那时栈还是空的，空结构按设计不画。
+    """
+    app = _run("execution_page", _STACK_BRACKET)
+    app = _button(app, "▶ 开始执行").click().run()
+    _no_exception(app)
+    assert "数据结构" not in _markdown(app)
+
+    for _ in range(16):  # 括号匹配 25 步，入栈发生在第 6 步左右
+        step = _button(app, "下一步 →")
+        if step is None or step.disabled:
+            break
+        app = step.click().run()
+        _no_exception(app)
+        if "数据结构" in _markdown(app):
+            break
+
+    assert "数据结构" in _markdown(app)
+    assert any("栈" in cap.value for cap in app.caption)
+
+
+def test_execution_page_omits_ds_block_when_nothing_to_draw() -> None:
+    """没有栈 / 堆 / 链表时不能凭空长出这个块——认不出就不画。"""
+    app = _run("execution_page", _SUM_TO_N)
+    app = _button(app, "▶ 开始执行").click().run()
+    _no_exception(app)
+    for _ in range(6):
+        step = _button(app, "下一步 →")
+        if step is None or step.disabled:
+            break
+        app = step.click().run()
+    assert "数据结构" not in _markdown(app)
 
 
 def test_execution_page_reset_clears_cursor() -> None:

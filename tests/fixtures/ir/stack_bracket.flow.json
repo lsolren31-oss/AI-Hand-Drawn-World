@@ -1,0 +1,434 @@
+{
+  "schema_version": "1.0",
+  "domain": "flowchart",
+  "name": "括号匹配（栈）",
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "START",
+      "label": "开始",
+      "params": {},
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n2",
+      "kind": "PROCESS",
+      "label": "s = '(()'",
+      "params": {
+        "assign": "s = '(()'"
+      },
+      "position": {
+        "x": 250.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n3",
+      "kind": "PROCESS",
+      "label": "stack = []",
+      "params": {
+        "assign": "stack = []"
+      },
+      "position": {
+        "x": 500.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n4",
+      "kind": "PROCESS",
+      "label": "i = 0",
+      "params": {
+        "assign": "i = 0"
+      },
+      "position": {
+        "x": 750.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n5",
+      "kind": "PROCESS",
+      "label": "ok = True",
+      "params": {
+        "assign": "ok = True"
+      },
+      "position": {
+        "x": 1000.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n6",
+      "kind": "PROCESS",
+      "label": "n = len(s)",
+      "params": {
+        "assign": "n = len(s)"
+      },
+      "position": {
+        "x": 1250.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n7",
+      "kind": "WHILE",
+      "label": "i < n",
+      "params": {
+        "expr": "i < n"
+      },
+      "position": {
+        "x": 1500.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n8",
+      "kind": "PROCESS",
+      "label": "ch = s[i]",
+      "params": {
+        "assign": "ch = s[i]"
+      },
+      "position": {
+        "x": 1750.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n9",
+      "kind": "CONDITION",
+      "label": "ch == '(' ?",
+      "params": {
+        "expr": "ch == '('"
+      },
+      "position": {
+        "x": 2000.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n10",
+      "kind": "PROCESS",
+      "label": "stack = stack + [i]",
+      "params": {
+        "assign": "stack = stack + [i]"
+      },
+      "position": {
+        "x": 2250.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n11",
+      "kind": "CONDITION",
+      "label": "len(stack) == 0 ?",
+      "params": {
+        "expr": "len(stack) == 0"
+      },
+      "position": {
+        "x": 2250.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n12",
+      "kind": "PROCESS",
+      "label": "ok = False",
+      "params": {
+        "assign": "ok = False"
+      },
+      "position": {
+        "x": 2500.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n13",
+      "kind": "PROCESS",
+      "label": "stack = stack[:len(stack) - 1]",
+      "params": {
+        "assign": "stack = stack[:len(stack) - 1]"
+      },
+      "position": {
+        "x": 2500.0,
+        "y": 118.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n14",
+      "kind": "PROCESS",
+      "label": "i = i + 1",
+      "params": {
+        "assign": "i = i + 1"
+      },
+      "position": {
+        "x": 2500.0,
+        "y": -118.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n15",
+      "kind": "OUTPUT",
+      "label": "输出 ok",
+      "params": {
+        "expr": "ok"
+      },
+      "position": {
+        "x": 1750.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "end",
+      "kind": "END",
+      "label": "结束",
+      "params": {},
+      "position": {
+        "x": 2000.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n5",
+      "to": "n6",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n6",
+      "to": "n7",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n7",
+      "to": "n8",
+      "label": "True",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n8",
+      "to": "n9",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n9",
+      "to": "n10",
+      "label": "True",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n9",
+      "to": "n11",
+      "label": "False",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n11",
+      "to": "n12",
+      "label": "True",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n11",
+      "to": "n13",
+      "label": "False",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n10",
+      "to": "n14",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n12",
+      "to": "n14",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n13",
+      "to": "n14",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n14",
+      "to": "n7",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n7",
+      "to": "n15",
+      "label": "False",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n15",
+      "to": "end",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    }
+  ],
+  "variables": {
+    "s": {
+      "type": "str",
+      "default": "(()"
+    },
+    "stack": {
+      "type": "any",
+      "structure": "stack"
+    },
+    "i": {
+      "type": "int",
+      "default": 0
+    },
+    "ok": {
+      "type": "bool",
+      "default": true
+    },
+    "n": {
+      "type": "any"
+    },
+    "ch": {
+      "type": "any"
+    }
+  },
+  "provenance": {
+    "source": "manual",
+    "confidence": 1.0,
+    "needs_review": false
+  }
+}

@@ -124,6 +124,10 @@ def _sidebar_samples() -> None:
             "累加 1 到 n（有循环）": "sum_to_n",
             "判断素数（循环 + 嵌套分支）": "prime",
             "求阶乘（连乘）": "factorial",
+            # 这三张专门用来看「数据结构」视图：执行回放时会画出栈 / 堆 / 链表
+            "括号匹配（栈 · 看结构）": "stack_bracket",
+            "大顶堆插入（堆 · 看结构）": "heap_insert",
+            "链表遍历（链表 · 看结构）": "linked_max",
             "并行审批（工作流）": "diamond_parallel",
         }
         choice = st.selectbox("样例图", list(samples), label_visibility="collapsed")

@@ -1,0 +1,299 @@
+{
+  "schema_version": "1.0",
+  "domain": "flowchart",
+  "name": "链表遍历求最大（链表）",
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "START",
+      "label": "开始",
+      "params": {},
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n2",
+      "kind": "PROCESS",
+      "label": "nodes = {1: {'val': 3, 'next': 2}, 2: {'val': 9, 'next': 3}, 3: {'val': 5, 'next': 0}}",
+      "params": {
+        "assign": "nodes = {1: {'val': 3, 'next': 2}, 2: {'val': 9, 'next': 3}, 3: {'val': 5, 'next': 0}}"
+      },
+      "position": {
+        "x": 250.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n3",
+      "kind": "PROCESS",
+      "label": "cur = 1",
+      "params": {
+        "assign": "cur = 1"
+      },
+      "position": {
+        "x": 500.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n4",
+      "kind": "PROCESS",
+      "label": "best = 0",
+      "params": {
+        "assign": "best = 0"
+      },
+      "position": {
+        "x": 750.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n5",
+      "kind": "WHILE",
+      "label": "cur != 0",
+      "params": {
+        "expr": "cur != 0"
+      },
+      "position": {
+        "x": 1000.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n6",
+      "kind": "PROCESS",
+      "label": "v = nodes[cur]['val']",
+      "params": {
+        "assign": "v = nodes[cur]['val']"
+      },
+      "position": {
+        "x": 1250.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n7",
+      "kind": "CONDITION",
+      "label": "v > best ?",
+      "params": {
+        "expr": "v > best"
+      },
+      "position": {
+        "x": 1500.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n8",
+      "kind": "PROCESS",
+      "label": "best = v",
+      "params": {
+        "assign": "best = v"
+      },
+      "position": {
+        "x": 1750.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n9",
+      "kind": "PROCESS",
+      "label": "cur = nodes[cur]['next']",
+      "params": {
+        "assign": "cur = nodes[cur]['next']"
+      },
+      "position": {
+        "x": 1750.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n10",
+      "kind": "OUTPUT",
+      "label": "输出 best",
+      "params": {
+        "expr": "best"
+      },
+      "position": {
+        "x": 1250.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "end",
+      "kind": "END",
+      "label": "结束",
+      "params": {},
+      "position": {
+        "x": 1500.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n5",
+      "to": "n6",
+      "label": "True",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n6",
+      "to": "n7",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n7",
+      "to": "n8",
+      "label": "True",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n8",
+      "to": "n9",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n7",
+      "to": "n9",
+      "label": "False",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n9",
+      "to": "n5",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n5",
+      "to": "n10",
+      "label": "False",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n10",
+      "to": "end",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    }
+  ],
+  "variables": {
+    "nodes": {
+      "type": "any",
+      "structure": "linkedlist"
+    },
+    "cur": {
+      "type": "int",
+      "default": 1
+    },
+    "best": {
+      "type": "int",
+      "default": 0
+    },
+    "v": {
+      "type": "any"
+    }
+  },
+  "provenance": {
+    "source": "manual",
+    "confidence": 1.0,
+    "needs_review": false
+  }
+}

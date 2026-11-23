@@ -19,7 +19,7 @@ from typing import Any
 import streamlit as st
 
 from interface import components as c
-from interface import state
+from interface import ds_view, state
 from ir.flow_ir import FlowGraph
 
 __all__ = ["render"]
@@ -345,6 +345,9 @@ def _playback_body(graph: FlowGraph, result) -> None:
     # 图整行铺开：这是演示时最该看清的东西
     c.graph_canvas(graph, highlight=getattr(current, "node_id", None))
 
+    # 栈 / 堆 / 链表也占整行：塞进右栏 1/3 宽会被压成一团方框
+    _structures(graph, events, cursor)
+
     left, right = st.columns([1.15, 1], gap="large")
     with left:
         c.section("事件时间线", "当前步高亮，点上面的按钮逐步前进")
@@ -366,3 +369,48 @@ def _playback_body(graph: FlowGraph, result) -> None:
         )
         with st.expander("终态变量", expanded=False):
             st.json(getattr(result, "final_variables", {}), expanded=True)
+
+
+#: 结构类型的中文名（caption 里用，不在图上画英文）
+_KIND_CN = {"stack": "栈", "queue": "队列", "heap": "堆", "linkedlist": "链表"}
+
+
+def _structures(graph: FlowGraph, events: list[Any], cursor: int) -> None:
+    """把当前步的栈 / 队列 / 堆 / 链表画出来；没有这类变量时整块不出现。
+
+    高亮用**与上一步的差值**（新出现的下标标绿、值变了的标黄），不去猜"刚才 push 了谁"：
+    引擎事件里没有这个语义，而差值是从快照本身能拿到的、不会撒谎的证据。
+
+    只画 ``ds_view`` 认得出的结构：把所有 list 都当栈画，这一屏会变成一堆
+    意义不明的方框，比原始 JSON 更难读。
+    """
+    if not events:
+        return
+    current = events[min(cursor, len(events) - 1)]
+    previous = events[cursor - 1] if cursor > 0 else None
+    prev_vars = getattr(previous, "variables", {}) or {}
+    cur_vars = getattr(current, "variables", {}) or {}
+
+    views: list[ds_view.View] = []
+    for name, value in cur_vars.items():
+        view = ds_view.detect(name, value, graph.variables.get(name))
+        if view is None or view.is_empty:
+            continue
+        before = (
+            ds_view.detect(name, prev_vars[name], graph.variables.get(name))
+            if name in prev_vars
+            else None
+        )
+        views.append(ds_view.compare(before, view))
+    if not views:
+        return
+
+    c.section("数据结构", "随当前步变化：绿色是本步新增，黄色是值变了")
+    per_row = 3
+    for start in range(0, len(views), per_row):
+        cols = st.columns(per_row)
+        for col, view in zip(cols, views[start : start + per_row], strict=False):
+            with col:
+                note = f" · {view.note}" if view.note else ""
+                st.caption(f"{view.name} · {_KIND_CN.get(view.kind, view.kind)}{note}")
+                c.render_html(ds_view.to_svg(view))

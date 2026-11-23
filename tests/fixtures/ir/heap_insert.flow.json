@@ -1,0 +1,462 @@
+{
+  "schema_version": "1.0",
+  "domain": "flowchart",
+  "name": "大顶堆插入（堆）",
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "START",
+      "label": "开始",
+      "params": {},
+      "position": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n2",
+      "kind": "PROCESS",
+      "label": "heap = []",
+      "params": {
+        "assign": "heap = []"
+      },
+      "position": {
+        "x": 250.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n3",
+      "kind": "PROCESS",
+      "label": "vals = [5, 3, 8, 1, 9]",
+      "params": {
+        "assign": "vals = [5, 3, 8, 1, 9]"
+      },
+      "position": {
+        "x": 500.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n4",
+      "kind": "FOR",
+      "label": "for k in range(len(vals))",
+      "params": {
+        "var": "k",
+        "range": "range(len(vals))"
+      },
+      "position": {
+        "x": 750.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n5",
+      "kind": "PROCESS",
+      "label": "v = vals[k]",
+      "params": {
+        "assign": "v = vals[k]"
+      },
+      "position": {
+        "x": 1000.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n6",
+      "kind": "PROCESS",
+      "label": "heap = heap + [v]",
+      "params": {
+        "assign": "heap = heap + [v]"
+      },
+      "position": {
+        "x": 1250.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n7",
+      "kind": "PROCESS",
+      "label": "i = len(heap) - 1",
+      "params": {
+        "assign": "i = len(heap) - 1"
+      },
+      "position": {
+        "x": 1500.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n8",
+      "kind": "WHILE",
+      "label": "i > 0",
+      "params": {
+        "expr": "i > 0"
+      },
+      "position": {
+        "x": 1750.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n9",
+      "kind": "PROCESS",
+      "label": "p = (i - 1) // 2",
+      "params": {
+        "assign": "p = (i - 1) // 2"
+      },
+      "position": {
+        "x": 2000.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n10",
+      "kind": "CONDITION",
+      "label": "heap[i] > heap[p] ?",
+      "params": {
+        "expr": "heap[i] > heap[p]"
+      },
+      "position": {
+        "x": 2250.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n11",
+      "kind": "PROCESS",
+      "label": "hi = heap[i]",
+      "params": {
+        "assign": "hi = heap[i]"
+      },
+      "position": {
+        "x": 2500.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n12",
+      "kind": "PROCESS",
+      "label": "hp = heap[p]",
+      "params": {
+        "assign": "hp = heap[p]"
+      },
+      "position": {
+        "x": 2750.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n13",
+      "kind": "PROCESS",
+      "label": "heap = heap[:p] + [hi] + heap[p + 1:i] + [hp] + heap[i + 1:]",
+      "params": {
+        "assign": "heap = heap[:p] + [hi] + heap[p + 1:i] + [hp] + heap[i + 1:]"
+      },
+      "position": {
+        "x": 3000.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n14",
+      "kind": "PROCESS",
+      "label": "i = p",
+      "params": {
+        "assign": "i = p"
+      },
+      "position": {
+        "x": 3250.0,
+        "y": 0.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n15",
+      "kind": "PROCESS",
+      "label": "i = 0",
+      "params": {
+        "assign": "i = 0"
+      },
+      "position": {
+        "x": 2500.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "n16",
+      "kind": "OUTPUT",
+      "label": "输出 heap",
+      "params": {
+        "expr": "heap"
+      },
+      "position": {
+        "x": 1000.0,
+        "y": -59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    },
+    {
+      "id": "end",
+      "kind": "END",
+      "label": "结束",
+      "params": {},
+      "position": {
+        "x": 1250.0,
+        "y": 59.0
+      },
+      "retry": null,
+      "timeout": null,
+      "inputs": {},
+      "outputs": {}
+    }
+  ],
+  "edges": [
+    {
+      "from": "n1",
+      "to": "n2",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n2",
+      "to": "n3",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n3",
+      "to": "n4",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n4",
+      "to": "n5",
+      "label": "True",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n5",
+      "to": "n6",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n6",
+      "to": "n7",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n7",
+      "to": "n8",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n8",
+      "to": "n9",
+      "label": "True",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n9",
+      "to": "n10",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n10",
+      "to": "n11",
+      "label": "True",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n11",
+      "to": "n12",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n12",
+      "to": "n13",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n13",
+      "to": "n14",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n10",
+      "to": "n15",
+      "label": "False",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n14",
+      "to": "n8",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n15",
+      "to": "n8",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n8",
+      "to": "n4",
+      "label": "False",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n4",
+      "to": "n16",
+      "label": "False",
+      "type": "conditional",
+      "join_key": null,
+      "inferred": null
+    },
+    {
+      "from": "n16",
+      "to": "end",
+      "label": null,
+      "type": "data",
+      "join_key": null,
+      "inferred": null
+    }
+  ],
+  "variables": {
+    "heap": {
+      "type": "any",
+      "structure": "heap"
+    },
+    "vals": {
+      "type": "any"
+    },
+    "k": {
+      "type": "int"
+    },
+    "v": {
+      "type": "any"
+    },
+    "i": {
+      "type": "any"
+    },
+    "p": {
+      "type": "any"
+    },
+    "hi": {
+      "type": "any"
+    },
+    "hp": {
+      "type": "any"
+    }
+  },
+  "provenance": {
+    "source": "manual",
+    "confidence": 1.0,
+    "needs_review": false
+  }
+}
