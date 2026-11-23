@@ -58,9 +58,12 @@ def test_input_type_is_carried_over() -> None:
 
     这里是真踩过的坑：类型丢了会被当成 ``str``，生成的程序拿到命令行参数 "5"
     后执行 ``i <= n`` 直接 TypeError —— 图是对的，程序一跑就炸。
+
+    注意断言里**没有 default 键**：引擎会把 ``default: None`` 当成"初始值就是 None"
+    再按类型转，``int(None)`` 直接 InputError。没有默认值就不该有这个键。
     """
     graph = to_graph("n = int(input())\nprint(n)\n")
-    assert graph.variables["n"] == {"type": "int", "default": None}
+    assert graph.variables["n"] == {"type": "int"}
 
     plain = to_graph("s = input()\nprint(s)\n")
     assert plain.variables["s"]["type"] == "str"
@@ -331,6 +334,20 @@ def solve(n: int) -> int:
     compile(generate(graph), "<generated>", "exec")
     assert validate_graph(graph) == []
     assert _run_generated(generate(graph), "6") == "3"
+
+
+def test_graph_runs_in_engine_directly() -> None:
+    """转出来的图直接交给引擎要能跑出结果。
+
+    锁的是一个真 bug：``variables`` 里写 ``default: None`` 时，引擎初始化会
+    ``int(None)`` → ``InputError``。而"生成代码能跑"那条测试走的是另一条路，
+    抓不到它 —— 两个执行器（解释器 / 生成的程序）都得验。
+    """
+    from engines.dispatch import run_graph
+
+    out = run_graph(to_graph("n = int(input())\nprint(n * 2)\n"), {"n": 21})
+    assert out.success, out.error
+    assert list(out.outputs.values()) == [42]
 
 
 def test_user_code_is_never_executed() -> None:

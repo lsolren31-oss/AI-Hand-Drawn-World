@@ -209,14 +209,17 @@ class _Builder:
             self._link(src, dst, label)
 
     def _declare(self, name: str, value: ast.expr | None) -> None:
-        """补一条变量声明。类型能推就推，推不出就 ``any``。"""
+        """补一条变量声明。类型能推就推，推不出就 ``any``。
+
+        只有"源码里确实写死了字面量"才给 default：引擎会把 default 当初始值，
+        凭空塞一个 None 进去会让 ``x = x + 1`` 这类语句在第一次执行前就撞类型错。
+        """
         if name in self.variables:
             return
         if isinstance(value, ast.Constant) and value.value is not None:
-            py_type = type(value.value).__name__
-            self.variables[name] = {"type": py_type, "default": value.value}
+            self.variables[name] = {"type": type(value.value).__name__, "default": value.value}
         else:
-            self.variables[name] = {"type": "any", "default": None}
+            self.variables[name] = {"type": "any"}
 
     # ---------------- 表达式校验
 
@@ -284,10 +287,9 @@ class _Builder:
     ) -> list[tuple[str, str | None]]:
         """函数参数 → INPUT 节点：图和"生成的程序"都从这里要输入。"""
         name = arg.arg
-        self.variables[name] = {
-            "type": ast.unparse(arg.annotation) if arg.annotation else "any",
-            "default": None,
-        }
+        # 不写 default：引擎会把 "default: None" 当成"默认值就是 None"再按类型转，
+        # int(None) 直接 InputError。没有默认值就不该有这个键（见 engines/context.py）。
+        self.variables[name] = {"type": ast.unparse(arg.annotation) if arg.annotation else "any"}
         node = self._add("INPUT", f"输入 {name}", {"var": name})
         self._connect(preds, node)
         return [(node, None)]
@@ -349,7 +351,8 @@ class _Builder:
         if (input_type := _input_type(stmt.value)) is not None:
             # 类型必须从 `int(input())` 的包装函数带出来：丢了它，生成的程序会把
             # 命令行参数当字符串，`i <= n` 立刻 TypeError。
-            self.variables[target.id] = {"type": input_type, "default": None}
+            # 同样不写 default —— 没有默认值就该让 INPUT 节点去要（见 _emit_param）。
+            self.variables[target.id] = {"type": input_type}
             node = self._add("INPUT", f"输入 {target.id}", {"var": target.id})
         else:
             source = self._check_assign(ast.unparse(stmt), stmt.lineno)
@@ -425,7 +428,7 @@ class _Builder:
             )
         source = self._check_expr(ast.unparse(stmt.iter), stmt.lineno)
         var = stmt.target.id
-        self.variables.setdefault(var, {"type": "int", "default": None})
+        self.variables.setdefault(var, {"type": "int"})
         node = self._add("FOR", f"for {var} in {source}", {"var": var, "range": source})
         self._connect(preds, node)
 
