@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+from xml.etree import ElementTree as ET
 
 import pandas as pd
 import pytest
@@ -129,6 +130,97 @@ def test_graph_svg_draws_inferred_edges_dashed() -> None:
     svg = graph_svg(graph, mode="dark")
     assert 'stroke-dasharray="7 5"' in svg
     assert "推断" in svg
+
+
+def test_graph_svg_edges_are_straight_lines() -> None:
+    """边必须是直线段（``M … L …``），不是弯曲的贝塞尔曲线。
+
+    锁的是一个产品决定：曲线在两条边贴得近时会互相穿插，"谁接谁"看不出来；
+    换成直线后上下走向一眼成立。这里同时拦住"哪天顺手把曲线加回来"。
+    """
+    graph = _fixture("odd_even")
+    svg = graph_svg(graph, mode="dark")
+    paths = re.findall(r'<path d="([^"]+)" fill="none"', svg)
+    assert len(paths) == len(graph.edges)
+    for d in paths:
+        assert d.startswith("M ") and " L " in d and " C " not in d, d
+
+
+def test_edge_label_sits_on_the_middle_of_its_line() -> None:
+    """带标签的边，标签框中心必须落在线段中点上。
+
+    直线化以后标签还按旧曲线的"曲率中点"摆，就会飘到线外面去，
+    看着像标签和连线不是一回事。
+    """
+    graph = parse_graph(
+        {
+            "schema_version": "1.0",
+            "domain": "flowchart",
+            "name": "带标签",
+            "nodes": [
+                {"id": "a", "kind": "START", "label": "开始", "position": {"x": 0, "y": 0}},
+                {"id": "b", "kind": "END", "label": "结束", "position": {"x": 40, "y": 260}},
+            ],
+            "edges": [{"from": "a", "to": "b", "label": "是"}],
+            "variables": {},
+            "provenance": {"source": "manual", "confidence": 1.0, "needs_review": False},
+        }
+    )
+    svg = graph_svg(graph, mode="dark")
+    line = re.search(r'<path d="M ([\-0-9.]+),([\-0-9.]+) L ([\-0-9.]+),([\-0-9.]+)" fill="none"', svg)
+    assert line is not None
+    x1, y1, x2, y2 = (float(v) for v in line.groups())
+    # 标签框是页面上唯一 rx="6" 的矩形（节点框 rx=13，选中光圈 rx≈9）
+    box = re.search(
+        r'<rect x="([\-0-9.]+)" y="([\-0-9.]+)" width="([\-0-9.]+)" height="([\-0-9.]+)" rx="6"', svg
+    )
+    assert box is not None
+    bx, by, bw, bh = (float(v) for v in box.groups())
+    assert bx + bw / 2 == pytest.approx((x1 + x2) / 2, abs=0.8)
+    assert by + bh / 2 == pytest.approx((y1 + y2) / 2, abs=0.8)
+
+
+def test_svg_document_is_a_standalone_file() -> None:
+    """下载出去的文件要能独立打开：XML 声明 + 绝对宽高 + 自带底色。
+
+    页面里的 svg 靠 ``width="100%"`` 和外层 CSS 撑开，存成文件后那套全没了；
+    宽高不写死，某些看图工具会按 1px 画成一团。底色同理：不铺一层，深色主题的
+    图落到白底文档里就是一片看不清的浅字。
+    """
+    graph = _fixture("odd_even")
+    doc = c.svg_document(graph, mode="dark")
+    assert doc.startswith('<?xml version="1.0" encoding="UTF-8"?>')
+    assert 'width="100%"' not in doc
+    assert "max-width" not in doc
+
+    root = ET.fromstring(doc)
+    assert root.tag.endswith("svg")
+    assert root.get("viewBox")
+    assert float(root.get("width")) > 200
+    assert float(root.get("height")) > 150
+    background = root[0]
+    assert background.tag.endswith("rect")
+    assert background.get("fill") == c.theme.palette("dark")["bg"]
+    # 节点文字跟着一起出去，否则"下载了一张空图"
+    assert "奇数" in doc
+
+
+def test_svg_document_of_empty_graph_is_empty() -> None:
+    assert c.svg_document(None, mode="dark") == ""
+
+
+def test_download_keys_differ_for_chinese_graph_names() -> None:
+    """两张中文名的图不能算出同一个下载 key。
+
+    中文名过 ``ascii_slug`` 后全塌成回落值 ``graph``；如果 key 只用 slug，
+    一页出现两张图就会 DuplicateWidgetID 白屏 —— 而这一幕恰恰是本项目最
+    常见的样子（图名几乎都是中文）。
+    """
+    a, b = _fixture("odd_even"), _fixture("sum_to_n")
+    assert a.name != b.name
+    assert c._download_key(a) != c._download_key(b)
+    # 同一张图两次算出来的 key 必须一样，否则每次 rerun 都换控件
+    assert c._download_key(a) == c._download_key(a)
 
 
 def test_graph_svg_empty_graph_returns_empty_string() -> None:

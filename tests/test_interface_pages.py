@@ -238,7 +238,9 @@ def test_board_page_generates_code_in_place() -> None:
     code = app.session_state.get("code") or ""
     assert "def solve" in code
     assert "3.14" in code
-    assert [d.label for d in app.get("download_button")] == ["下载 .py"]
+    # 两个下载都在：图（插文档）+ .py（拿去跑）。用集合比，因为顺序跟着渲染顺序走
+    labels = [d.label for d in app.get("download_button")]
+    assert set(labels) == {"下载图片", "下载 .py"}
 
 
 # ---------------------------------------------------------------- 上传页
@@ -319,7 +321,9 @@ def test_upload_page_generates_code_in_place() -> None:
     code = app.session_state.get("code") or ""
     assert "def solve" in code
     assert "奇数" in code
-    assert [d.label for d in app.get("download_button")] == ["下载 .py"]
+    # 两个下载都在：图（插文档）+ .py（拿去跑）。用集合比，因为顺序跟着渲染顺序走
+    labels = [d.label for d in app.get("download_button")]
+    assert set(labels) == {"下载图片", "下载 .py"}
 
 
 def test_upload_page_has_four_tabs_and_no_camera_input() -> None:

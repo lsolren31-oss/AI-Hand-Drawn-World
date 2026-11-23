@@ -21,6 +21,7 @@ import html
 import math
 import re
 import unicodedata
+import zlib
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any, NamedTuple
@@ -41,6 +42,7 @@ __all__ = [
     "marquee",
     "metrics",
     "section",
+    "svg_document",
     "timeline",
     "working",
     "working_markup",
@@ -519,20 +521,16 @@ def _exit_point(
     return ax + dx * t * 1.02, ay + dy * t * 1.02
 
 
-def _bezier(x1: float, y1: float, x2: float, y2: float) -> tuple[str, float, float]:
-    """返回 (path d, 曲线中点 x, 曲线中点 y)。"""
-    dx, dy = x2 - x1, y2 - y1
-    if abs(dx) >= abs(dy):
-        c1, c2 = (x1 + dx * 0.45, y1), (x2 - dx * 0.45, y2)
-    else:
-        c1, c2 = (x1, y1 + dy * 0.45), (x2, y2 - dy * 0.45)
-    d = (
-        f"M {x1:.1f},{y1:.1f} C {c1[0]:.1f},{c1[1]:.1f} "
-        f"{c2[0]:.1f},{c2[1]:.1f} {x2:.1f},{y2:.1f}"
-    )
-    mx = (x1 + 3 * c1[0] + 3 * c2[0] + x2) / 8
-    my = (y1 + 3 * c1[1] + 3 * c2[1] + y2) / 8
-    return d, mx, my
+def _segment(x1: float, y1: float, x2: float, y2: float) -> tuple[str, float, float]:
+    """返回 (直线 path d, 线段中点 x, 线段中点 y)。
+
+    以前这里画的是三次贝塞尔曲线：看着"柔"，但两条边挨得近时曲线会互相
+    穿插、绕出一团看不出谁接谁的花；改直线后"上→下"的方向感一眼就成立。
+    代价是 A→C 的长边可能从中间的 C 框上压过去 —— 认了：分层布局下这种
+    边本来就少，而"看不清走向"比"偶尔压一格"更耽误事。
+    """
+    d = f"M {x1:.1f},{y1:.1f} L {x2:.1f},{y2:.1f}"
+    return d, (x1 + x2) / 2, (y1 + y2) / 2
 
 
 class _Frame(NamedTuple):
@@ -603,6 +601,7 @@ def graph_svg(
     min_render_width: int | None = None,
     clickable: bool = False,
     show_ids: bool = True,
+    standalone: bool = False,
 ) -> str:
     """把 ``FlowGraph`` 画成内联 SVG。
 
@@ -614,6 +613,10 @@ def graph_svg(
     - ``clickable``：每个节点包一层 ``<g data-node="id">``，配合
       ``interface.graph_edit`` 的组件，点框即选中（校正页在图上直接改）。
     - ``show_ids``：框下面那行 ``n3``。给人看的图关掉，对照事件流时留着。
+    - ``standalone``：按"要存成文件"出图 —— 宽高写死成绝对像素（不写
+      ``width="100%"``，否则存下来的文件在别的软件里没有固有尺寸），
+      并铺一层底色（不铺的话深色节点落在白底上、浅色主题的字落在黑底上，
+      都会糊成一片）。下载走这条路径。
     """
     pal = theme.palette(mode or theme.current_mode())
     if graph is None or not graph.nodes:
@@ -624,12 +627,31 @@ def graph_svg(
     min_x, min_y, vb_w, vb_h = frame.min_x, frame.min_y, frame.vb_w, frame.vb_h
     shrink = frame.shrink
 
-    parts: list[str] = [
-        f'<svg viewBox="{min_x:.1f} {min_y:.1f} {vb_w:.1f} {vb_h:.1f}" '
-        f'width="100%" style="max-width:{max_width}px;'
-        f'min-width:{min_render_width or int(vb_w)}px;display:block;margin:0 auto" '
-        f'xmlns="http://www.w3.org/2000/svg" role="img" '
-        f'aria-label="流程图：{esc(getattr(graph, "name", ""))}">',
+    if standalone:
+        # 文件里没有页面 CSS，尺寸只能自带；保留 viewBox 让矢量缩放依旧成立
+        head = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" '
+            f'viewBox="{min_x:.1f} {min_y:.1f} {vb_w:.1f} {vb_h:.1f}" '
+            f'width="{vb_w:.0f}" height="{vb_h:.0f}" role="img" '
+            f'aria-label="流程图：{esc(getattr(graph, "name", ""))}">'
+        )
+    else:
+        head = (
+            f'<svg viewBox="{min_x:.1f} {min_y:.1f} {vb_w:.1f} {vb_h:.1f}" '
+            f'width="100%" style="max-width:{max_width}px;'
+            f'min-width:{min_render_width or int(vb_w)}px;display:block;margin:0 auto" '
+            f'xmlns="http://www.w3.org/2000/svg" role="img" '
+            f'aria-label="流程图：{esc(getattr(graph, "name", ""))}">'
+        )
+
+    parts: list[str] = [head]
+    if standalone:
+        parts.append(
+            f'<rect x="{min_x:.1f}" y="{min_y:.1f}" width="{vb_w:.1f}" height="{vb_h:.1f}" '
+            f'fill="{pal["bg"]}"/>'
+        )
+    parts += [
+        # 箭头必须是自包含的 marker：下载出去的 SVG 没有页面上那套 CSS
         "<defs>",
         f'<marker id="s2w-arrow" viewBox="0 0 10 10" refX="9" refY="5" '
         f'markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
@@ -653,7 +675,7 @@ def graph_svg(
         bw, bh = sizes[edge.to]
         x1, y1 = _exit_point(ax, ay, bx, by, aw / 2, ah / 2)
         x2, y2 = _exit_point(bx, by, ax, ay, bw / 2, bh / 2)
-        d, mx, my = _bezier(x1, y1, x2, y2)
+        d, mx, my = _segment(x1, y1, x2, y2)
 
         guessed = bool(getattr(edge, "inferred", None))
         touches_current = highlight in {edge.from_, edge.to} if highlight else False
@@ -733,8 +755,47 @@ def graph_svg(
     return "".join(parts)
 
 
-def graph_canvas(graph: Any, *, highlight: str | None = None, show_legend: bool = True) -> None:
-    """图预览卡：SVG + 图例。无图时给空状态而不是空白。"""
+def svg_document(
+    graph: Any,
+    *,
+    mode: str | None = None,
+    highlight: str | None = None,
+    show_ids: bool = True,
+) -> str:
+    """渲染成**一份能独立打开的 .svg 文件**（带 XML 声明、绝对宽高、自带底色）。
+
+    为什么给的是 SVG 而不是 PNG：项目里没有可用的光栅化工具链，用 Pillow 自己
+    描一遍等于把 ``graph_svg`` 重写一份 —— 两个渲染器迟早长得不一样，而用户
+    只会看到其中一份。SVG 是矢量、体积小、Word / PPT / 浏览器 / Figma 都能
+    直接插，放大不糊，正好是要投屏演示的用法。要 PNG 就在浏览器里开这个文件
+    再另存/截图，那条路上中文字体用的是系统字体，不会出豆腐块。
+    """
+    body = graph_svg(graph, mode=mode, highlight=highlight, show_ids=show_ids, standalone=True)
+    if not body:
+        return ""
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + body
+
+
+def _download_key(graph: Any) -> str:
+    """下载按钮的 key。
+
+    必须能区分中文图名：``ascii_slug`` 会把"奇数判断"整串折成空、回落成
+    ``graph``，同一页要是出现两张中文名的图（草稿 + 结果），固定 key 就撞了，
+    Streamlit 会抛 DuplicateWidgetID 把整页刷白。crc32 定长、稳定、不吃随机种子。
+    """
+    summary = zlib.crc32(str(getattr(graph, "name", "") or "").encode("utf-8")) & 0xFFFF
+    return f"s2w-dl-{ascii_slug(getattr(graph, 'name', '') or '')}-{summary:04x}"
+
+
+def graph_canvas(
+    graph: Any,
+    *,
+    highlight: str | None = None,
+    show_legend: bool = True,
+    download: bool = True,
+    download_key: str | None = None,
+) -> None:
+    """图预览卡：SVG + 图例 + 「下载图片」。无图时给空状态而不是空白。"""
     if graph is None or not graph.nodes:
         empty_state("还没有图", "先在左侧上传图片 / 输入文字描述，或手动新建节点")
         return
@@ -761,6 +822,18 @@ def graph_canvas(graph: Any, *, highlight: str | None = None, show_legend: bool 
         f"{legend}"
         "</div>"
     )
+
+    if download:
+        file_text = svg_document(graph, highlight=highlight)
+        if file_text:
+            st.download_button(
+                "下载图片",
+                data=file_text.encode("utf-8"),
+                file_name=f"{ascii_slug(graph.name)}.svg",
+                mime="image/svg+xml",
+                key=download_key or _download_key(graph),
+                help="矢量图，插进 Word / PPT 放大不糊；要 PNG 就在浏览器里打开再另存",
+            )
 
 
 # ---------------------------------------------------------------- 表格清洗
