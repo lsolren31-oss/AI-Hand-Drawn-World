@@ -5,7 +5,7 @@
 > 本仓当前状态：**D14 最终验收已过**（门面整合 A9、真实服务切换 D9 均已接通）。
 > 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
 > 默认服务是「真实门面 + 失败降级」，降级会在侧边栏计数显示。
-> 全量测试 935 passed / 2 skipped，覆盖率 88.23%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
+> 全量测试 1019 passed / 3 skipped，覆盖率 88.34%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 > **这套系统现在做不到什么、为什么刻意不做**：见 [`docs/已知边界.md`](docs/已知边界.md)
 > （41 条：17 条已修留档 + 22 条刻意不做 + 2 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
@@ -139,6 +139,28 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 实测一张 13 节点的真实手稿：12~17 秒出图，结构自检与逻辑校验都是 0 问题，
 生成的代码可直接执行。回归锁在 `tests/test_sketch_structure.py`。
 
+### 代码转图：十门语言，读不懂就报错
+
+反方向也能走：已经写好的一段代码，粘进来就还原成流程图，接着走执行回放 / 诊断 / 代码生成。
+
+| 语言 | 读法 | 认的输入 / 输出写法（举一例） |
+|---|---|---|
+| Python | 标准库 `ast` | `input()` / `print()` |
+| C / C++ | 自写词法 + 子集解析 | `scanf` / `cin >>`，`printf` / `cout <<` |
+| Java / C# | 同上 | `Scanner.nextInt()` / `Int.Parse(Console.ReadLine())`，`System.out.println` / `Console.WriteLine` |
+| Go | 同上 | `fmt.Scan(&n)`，`fmt.Println` |
+| 仓颉 | 同上 | `Int64.parse(readln())`，`println` |
+| JS / Kotlin / Swift / Rust | 同上 | `parseInt(prompt())` / `readLine()!!.toInt()` / `Int(readLine()!)` / 无（Rust 只能写死值），`console.log` / `println` / `print` / `println!` |
+
+同一段"读入 n、累加 1..n、输出"的代码，十门语言画出来是**同一张图**、跑出**同一个结果**
+（`tests/test_code_brace.py` 逐语言验拓扑 + 真跑一遍，`i <= n` 写成 `range(1, n)` 这种
+少一项的错就是这么抓出来的）。
+
+**只转控制流骨架**：声明、赋值、`if/else`、`while`、计数 `for`、输入输出、`return`。
+指针、模板、泛型、lambda、`break`、`switch`、异常一律**报错并指到行号**——源码是精确的，
+读不懂就是真读不懂，给一张"看起来完整"的错图比报错危险得多（同手绘那条线的原则）。
+语言差异全在 `inputs/code_dialects.py` 一张表里：**加一门语言 = 加一行数据 + 一份样例**。
+
 ## 目录结构
 
 ```text
@@ -187,7 +209,12 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │       └── builtin.py          # 内置四件套（http 受白名单与超时约束）
 ├── inputs/                     # 输入通道（B）
 │   ├── text_adapter.py         # ★ 文字 → IR B3：模型优先，无 key 回落缓存/模板
-│   ├── code_reader.py          # ★ 代码 → IR B14：ast 解析教学子集，离线、带行号报错
+│   ├── code_reader.py          # ★ 代码 → IR B14 门面：认语言后分派，离线、带行号报错
+│   ├── code_python.py          # ★ Python 走 ast → 中间语句
+│   ├── code_brace.py           # ★ C/C++/Java/Go/仓颉/JS/C#/Rust/Kotlin/Swift 子集解析
+│   ├── code_dialects.py        # ★ 方言表：语句结束符 / 类型词 / 输入输出写法（加语言=加一行）
+│   ├── code_build.py           # ★ 唯一的发射器：中间语句 → IR 节点（判断拆两路、循环回边…）
+│   ├── code_stmt.py            # ★ 语言无关的中间语句（Assign / Input / If / While / For …）
 │   └── sketch_adapter.py 等    # ★ 手绘链路 B8~B12：CV 离线优先，失败才走 VLM
 ├── llm/                        # LLM 封装（B）
 │   ├── client.py               # ★ 统一超时 / 重试 / 日志（B1）
@@ -719,7 +746,7 @@ python main.py validate logs/broken.flow.json --json                  # 给界�
 
 ## 测试与覆盖率（A10）
 
-**当前**（2026-11-23，直线连线 + 图片导出落地后）：收集 937 条（935 passed / 2 skipped），覆盖率 **88.23%**（阈值 70%，写在 `pyproject.toml`）。
+**当前**（2026-11-23，代码转图扩到十门语言后）：收集 1022 条（1019 passed / 3 skipped），覆盖率 **88.34%**（阈值 70%，写在 `pyproject.toml`）。
 两个 skip 是设计内跳过：活体模型用例（`E2E_LLM=1` 才跑）与 Paddle OCR 真模型用例（`RUN_OCR_TESTS=1` 才跑）。
 
 > A10 交付时是"369 条 / 93%"——那时只统计引擎与 IR。后来界面层、AI 通道、

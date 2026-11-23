@@ -122,6 +122,15 @@
       当初始值再按类型转，`int(None)` 直接 `InputError`（`heap` 示例就是这么暴露的）。
       没有默认值就不写这个键；同时补了"图能被引擎直接执行"的测试，之前只验了生成代码那条路
 - [x] 文档同步：README（目录树 / 测试数字 / 入口描述）、`docs/界面说明.md`、`docs/已知边界.md`
+- [x] **B · 代码转图扩到十门语言**（C / C++ / Java / Go / 仓颉 / JS / C# / Rust / Kotlin / Swift）
+      新增 `inputs/code_stmt.py`（语言无关的中间语句）、`code_build.py`（**唯一**的发射器）、
+      `code_python.py`（ast → 中间语句）、`code_brace.py`（词法 + 递归下降子集解析）、
+      `code_dialects.py`（方言表：加语言 = 加一行数据）。`to_graph(source, domain, language)`
+      多一个语言参数，自动识别 + 手动指定；上传页代码页签加「语言」下拉。
+      **同一段算法十门语言画出同一张图、跑出同一结果**（`tests/test_code_brace.py` 71 条，
+      逐语言验拓扑 + 真跑一遍）。边界记在 `docs/已知边界.md` §2.3 #23 / #29~32
+      （只认教学子集、表达式只做语法翻译、输入只认每种语言最常见那一两种、入口只找 main）
+
 
 ## 卡住时的兜底（对应契约文档第 9 节）
 
