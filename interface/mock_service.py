@@ -16,7 +16,7 @@
 | ``generate_code`` | 委托，任何异常降级为骨架 | 骨架只在真生成炸了时兜底（页面可看出是骨架） |
 | ``create_from_text`` | 先真后演：模型 → 本地剧本 | 真实通道要调 LLM：慢、要 key、断网会白屏（验收第 5 条） |
 | ``create_from_image`` | 先真后演：CV/VLM → 本地剧本 | 真实通道更慢，且要 GPU/网络 |
-| ``create_from_code`` | 委托；``CodeReadError`` 原样抛出 | ast 解析不联网、不慢，失败只意味着"这段代码不受支持"。编一张假图会害人 |
+| ``create_from_code`` | 委托；``CodeReadError`` 原样抛出 | 解析不联网、不慢，失败只意味着"这段代码不受支持"。编一张假图会害人 |
 | ``save_project`` / ``load_project`` | 委托 ``storage.project_store`` | 存档本来就是 C 自己的活，没必要造假 |
 
 委托失败（``NotImplementedError`` / 任何后端异常）一律降级成脚本数据，
@@ -246,16 +246,18 @@ class MockAppService:
             return self._with_provenance(base, "sketch", 0.45, needs_review=True)
         return parse_graph(_sketch_payload())
 
-    def create_from_code(self, source: str, domain: Domain) -> FlowGraph:
+    def create_from_code(
+        self, source: str, domain: Domain, language: str | None = None
+    ) -> FlowGraph:
         """代码 → 流程图：**不降级**。
 
-        ``ast`` 解析是确定性的、不联网、不慢，所以这里没有"网络不稳"这种可谅解的失败：
+        解析是确定性的、不联网、不慢，所以这里没有"网络不稳"这种可谅解的失败：
         转不出来只有一个原因——这段代码里有流程图表达不了的东西（``break``、``try``、
         属性访问…）。此时编一张"看起来完整"的图给用户，他会拿着它去执行、去演示，
         比一句带行号的报错危险得多。所以原样抛给页面，只记账不兜底。
         """
         try:
-            return self._backend.create_from_code(source, domain)
+            return self._backend.create_from_code(source, domain, language)
         except Exception as exc:  # noqa: BLE001 - 记账后原样抛，界面展示原话
             self._record("代码转图", exc)
             raise

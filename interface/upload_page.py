@@ -4,7 +4,7 @@
 
 1. **上传图片**（``st.file_uploader``）
 2. **文字描述**（走文本通道）
-3. **粘贴代码**（反向：已经有 Python，想知道它长成什么图）
+3. **粘贴代码**（反向：已经有代码，想知道它长成什么图）
 4. **手动建图**（识别不稳时的兜底，答辩现场救命用）
 
 > 原先还有一路 ``st.camera_input`` 实时拍照，已按需求移除：内网 http 下浏览器
@@ -16,6 +16,10 @@
 
 **代码转图不降级**：它失败时只说明这段代码里有流程图表达不了的东西，
 必须原话展示并带行号；给一张编出来的图，用户会拿去执行、去演示。
+
+**代码通道认十门语言**：Python 走标准库 ``ast``，其余九门走自写子集解析
+（C / C++ / Java / Go / 仓颉 / JS / C# / Rust / Kotlin / Swift）。默认自动判断，
+判断不准时让用户在下拉里指一下 —— 认错语言报出来的"少了分号"比不报更误导。
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ import time
 
 import streamlit as st
 
+from inputs import code_dialects
 from interface import code_panel, state
 from interface import components as c
 from ir.flow_ir import Domain
@@ -31,6 +36,13 @@ from ir.flow_ir import Domain
 __all__ = ["render"]
 
 _DOMAIN_LABEL = {"流程图（算法逻辑）": Domain.FLOWCHART, "工作流（任务编排）": Domain.WORKFLOW}
+
+#: 语言下拉：显示名 → 传给后端的 key。顺序 = 「自动」+ Python + 方言表顺序
+_LANGUAGES: dict[str, str] = {
+    "自动识别": "auto",
+    "Python": "python",
+    **{dialect.name: dialect.key for dialect in code_dialects.names()},
+}
 
 
 def render() -> None:
@@ -96,7 +108,7 @@ def render() -> None:
 
         with tab_code:
             code = st.text_area(
-                "粘贴一段 Python 代码",
+                "粘贴一段代码",
                 placeholder=(
                     "n = int(input())\n"
                     "total = 0\n"
@@ -105,8 +117,14 @@ def render() -> None:
                     "print(total)"
                 ),
                 height=190,
-                help="支持赋值、if/elif/else、while、for range、input、print、return；"
-                     "break / continue / try / 类 会直接报错并指到行号。",
+                help="支持 Python / C / C++ / Java / Go / 仓颉 / JS / C# / Rust / Kotlin / Swift；"
+                     "赋值、if/else、while、计数 for、输入输出、return 都能读；"
+                     "break / continue / switch / try / 类 会直接报错并指到行号。",
+            )
+            lang_label = st.selectbox(
+                "语言",
+                list(_LANGUAGES),
+                help="默认自动判断；判断不准或同一段代码像几门语言时，手动选一下最稳",
             )
             if domain is Domain.WORKFLOW:
                 st.caption(
@@ -114,7 +132,7 @@ def render() -> None:
                     "并行与人工审批在普通代码里推不出来。"
                 )
             if st.button("生成流程图", type="primary", width="stretch", key="go_py2flow"):
-                _from_code(svc, code)
+                _from_code(svc, code, _LANGUAGES[lang_label])
 
         with tab_manual:
             c.render_html(
@@ -245,15 +263,15 @@ def _from_text(svc, text: str, domain: Domain) -> None:
     _accept(graph, "text", elapsed=time.monotonic() - started)
 
 
-def _from_code(svc, source: str) -> None:
+def _from_code(svc, source: str, language: str = "auto") -> None:
     """代码 → 流程图。固定 flowchart 域（见 tab 内的说明）。"""
     if not (source or "").strip():
-        st.warning("先粘贴一段 Python 代码，例如「输入 n，累加 1 到 n 后输出」。")
+        st.warning("先粘贴一段代码，例如「读入 n，累加 1 到 n 后输出」。")
         return
     started = time.monotonic()
-    with c.working("正在把代码读成流程图", "本地解析，秒出", steps=["解析语法", "搭控制流", "校验结构"]):
+    with c.working("正在把代码读成流程图", "本地解析，秒出", steps=["认语言", "解析语法", "搭控制流"]):
         try:
-            graph = svc.create_from_code(source, Domain.FLOWCHART)
+            graph = svc.create_from_code(source, Domain.FLOWCHART, language)
         except Exception as exc:  # noqa: BLE001 - 不支持语法要给行号，不是一屏栈
             _explain_code_failure(exc)
             return
@@ -273,8 +291,9 @@ def _explain_code_failure(exc: Exception) -> None:
             f"**这段代码转不了** —— {exc}\n\n"
             "流程图只表达顺序、判断、循环、输入输出。常见的三条绕法：\n"
             "1. `break` / `continue` 改写成条件判断；\n"
-            "2. `try` / `with` / 类 / 装饰器 留在代码里，别画进流程图；\n"
-            "3. 只想看主干，就先删掉那几行再转一次。"
+            "2. `switch` / `try` / 类 / 装饰器 留在代码里，别画进流程图；\n"
+            "3. 只想看主干，就先删掉那几行再转一次。\n\n"
+            "报的是「少了分号 / 语法错误」而代码本身能跑，多半是上面的**语言**选错了。"
         )
         return
     st.error(f"代码转图失败：{type(exc).__name__}: {exc}")

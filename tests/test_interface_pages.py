@@ -358,7 +358,7 @@ def test_upload_page_code_tab_builds_graph_from_source() -> None:
     app = _run("upload_page")
     _no_exception(app)
 
-    code_box = next(box for box in app.text_area if "Python" in box.label)
+    code_box = next(box for box in app.text_area if box.label == "粘贴一段代码")
     code_box.set_value("total = 0\nfor i in range(1, 5):\n    total += i\nprint(total)\n")
 
     app = _button(app, "生成流程图").click().run()
@@ -380,7 +380,7 @@ def test_upload_page_code_tab_explains_unsupported_syntax() -> None:
     app = _run("upload_page")
     _no_exception(app)
 
-    code_box = next(box for box in app.text_area if "Python" in box.label)
+    code_box = next(box for box in app.text_area if box.label == "粘贴一段代码")
     code_box.set_value("for i in range(3):\n    break\n")
 
     app = _button(app, "生成流程图").click().run()
@@ -390,6 +390,39 @@ def test_upload_page_code_tab_explains_unsupported_syntax() -> None:
     said = " ".join(w.value for w in app.warning)
     assert "break" in said
     assert "第 2 行" in said
+
+
+def test_upload_page_code_tab_converts_c_source() -> None:
+    """代码通道认多门语言：下拉选 C，同一段逻辑照样出图。
+
+    这条锁的是"语言参数真的从界面传到了后端"——转换器支持十门语言，
+    下拉却还写死 ``auto`` 的话，用户选什么都没用。
+    """
+    app = _run("upload_page")
+    _no_exception(app)
+
+    box = next(b for b in app.text_area if b.label == "粘贴一段代码")
+    box.set_value('int main() { int n; scanf("%d", &n); printf("%d", n * 2); return 0; }')
+    lang = next(s for s in app.selectbox if s.label == "语言")
+    app = lang.select("C").run()
+    _no_exception(app)
+
+    app = _button(app, "生成流程图").click().run()
+    _no_exception(app)
+
+    graph = app.session_state.get("graph")
+    assert graph is not None
+    assert [node.kind.value for node in graph.nodes] == ["START", "INPUT", "OUTPUT", "END"]
+
+
+def test_upload_page_language_dropdown_lists_the_supported_ones() -> None:
+    """下拉里要有"自动识别 + Python + 十门语言"，否则用户没法纠正识别错误。"""
+    app = _run("upload_page")
+    _no_exception(app)
+
+    lang = next(s for s in app.selectbox if s.label == "语言")
+    assert lang.value == "自动识别"
+    assert {"自动识别", "Python", "C", "C++", "Java", "Go", "仓颉"} <= set(lang.options)
 
 
 def test_upload_page_text_channel_builds_circle_area_graph() -> None:
