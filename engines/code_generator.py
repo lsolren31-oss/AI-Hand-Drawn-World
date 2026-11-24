@@ -1,13 +1,17 @@
-"""IR → 可运行 Python 代码生成（B5/B6）。
+"""IR → 可运行代码生成（B5/B6），支持多种目标语言。
 
 对外契约（冻结）::
 
-    generate(graph: FlowGraph) -> str
+    generate(graph: FlowGraph, language: str = "python") -> str
 
-- flowchart：结构化代码生成（顺序 / if-else / while / for），INPUT 节点作为
-  ``solve()`` 参数，OUTPUT 节点 print 并记录返回值；不使用 eval。
+- flowchart：结构化代码生成（顺序 / if-else / while / for），INPUT 节点作为入口
+  参数，OUTPUT 节点打印（并记录返回值）；不使用 eval。
 - workflow：生成编排脚本，内嵌 IR payload 并调用受控执行器（A 的 Executor），
   并行 / 汇合 / 重试由调度器负责，不内联裸业务逻辑。
+
+**控制流展开只写一遍**（``_FlowchartEmitter``），语言差异全在
+``engines/code_targets.py``：块怎么开闭、语句怎么结束、变量怎么声明、表达式里的
+``and`` 在 C 里写成 ``&&``。加一门语言 = 加一个 Target 子类。
 """
 
 from __future__ import annotations
@@ -17,19 +21,12 @@ import re
 from collections import deque
 from typing import Any
 
+from engines.code_targets import INDENT as _INDENT
+from engines.code_targets import CodeGenError, Target, all_decls, get_target
 from engines.statement_parser import iter_names
 from ir import Domain, FlowGraph, Node, NodeKind
 
-_INDENT = "    "
-
-_TYPE_ANNOTATIONS = {
-    "int": "int", "float": "float", "str": "str",
-    "bool": "bool", "list": "list", "dict": "dict",
-}
-
-
-class CodeGenError(Exception):
-    """代码生成失败（图结构无法映射为结构化代码）。"""
+__all__ = ["CodeGenError", "entry_inputs", "generate"]
 
 
 def _param(node: Node, *keys: str) -> Any:
@@ -111,19 +108,35 @@ def _cycle_path(graph: FlowGraph) -> list[str] | None:
 
 
 class _FlowchartEmitter:
-    """把 flowchart IR 递归展开为结构化 Python 语句。"""
+    """把 flowchart IR 递归展开为结构化语句。
 
-    def __init__(self, graph: FlowGraph) -> None:
+    这里**只写一遍控制流**：什么时候开 if、什么时候回边变 continue、两条分支在
+    哪儿汇合。具体长什么样（``if (...) {`` 还是 ``if ...:``）交给 ``Target``。
+    """
+
+    def __init__(self, graph: FlowGraph, target: Target | None = None) -> None:
         """初始化发射器与邻接表。"""
         self.g = graph
+        self.t = target or get_target("python")
         self.lines: list[str] = []
         self._adj: dict[str, list[str]] = {}
         self._loops: list[tuple[str, str]] = []  # (循环头, 循环出口) 栈
+        # 变量名 → 声明类型：C 那种要占位符的语言靠它挑 %d / %g。
+        # 必须用 all_decls（含图上写出来的中间变量），只有 graph.variables 会漏。
+        self.kinds: dict[str, str] = {
+            name: decl.kind for name, decl in all_decls(graph).items()
+        }
         for edge in graph.edges:
             self._adj.setdefault(edge.from_, []).append(edge.to)
 
     def _line(self, indent: int, text: str) -> None:
-        self.lines.append(_INDENT * indent + text)
+        self.lines.append(_INDENT * indent + text if text else "")
+
+    def _close(self, indent: int) -> None:
+        """收块。缩进语言返回 ``None``，什么都不写。"""
+        tail = self.t.close_block()
+        if tail is not None:
+            self._line(indent, tail)
 
     def _reachable(self, source: str, active: frozenset[str]) -> dict[str, int]:
         """BFS 距离表（含自身，距离 0）；不展开 active 中的循环头，避免把回边当汇合路径。"""
@@ -156,27 +169,28 @@ class _FlowchartEmitter:
         return min(candidates, key=lambda nid: (dist_t[nid] + dist_f[nid], dist_t[nid]))
 
     def _boundary_stmt(self, target: str) -> str:
-        """分支目标是 stop 边界时的语句：回边→continue，循环出口→break，其余→pass。"""
+        """分支目标是 stop 边界时的语句：回边→continue，循环出口→break，其余→空语句。"""
         if self._loops:
             header, exit_ = self._loops[-1]
             if target == header:
-                return "continue"
+                return self.t.stmt("continue")
             if target == exit_:
-                return "break"
-        return "pass"
+                return self.t.stmt("break")
+        return self.t.empty_stmt()
 
     def _statements(self, node: Node) -> list[str]:
         kind = node.kind
         if kind == NodeKind.PROCESS:
             code = str(_param(node, "assign", "code", "expr"))
-            return code.splitlines() or ["pass"]
+            # 一个 PROCESS 框里可能写了多行；每行都要各自收尾（`;` 或什么都不加）
+            return [self.t.stmt(line) for line in code.splitlines()] or [self.t.empty_stmt()]
         if kind == NodeKind.OUTPUT:
             if "expr" in node.params:
                 expr = str(node.params["expr"])
             else:
                 value = node.params.get("value")
                 expr = value if isinstance(value, str) else repr(value)
-            return [f"_result = {expr}", "print(_result)"]
+            return self.t.output(expr, self.kinds)
         return []
 
     def emit_block(
@@ -193,24 +207,26 @@ class _FlowchartEmitter:
             kind = node.kind
             if kind == NodeKind.END:
                 if in_loop:
-                    self._line(indent, "return _result")
+                    # 循环体里撞上 END：直接收尾（Python 返回 _result，其它语言 return 0）
+                    self._line(indent, self.t.loop_exit_return())
                 return
             if node_id in stop:
                 return
             if kind in (NodeKind.WHILE, NodeKind.FOR):
                 body, exit_ = _branch_targets(self.g, node_id)
                 if kind == NodeKind.WHILE:
-                    self._line(indent, f"while {_param(node, 'expr', 'cond')}:")
+                    self._line(indent, self.t.while_open(str(_param(node, "expr", "cond"))))
                 else:
                     var = _param(node, "var")
                     iter_ = str(_param(node, "iter", "range"))
-                    self._line(indent, f"for {var} in {iter_}:")
+                    self._line(indent, self.t.for_open(var, iter_))
                 self._loops.append((node_id, exit_))
                 before = len(self.lines)
                 self.emit_block(body, indent + 1, stop | {node_id, exit_}, active | {node_id}, True)
                 if len(self.lines) == before:
-                    self._line(indent + 1, "pass")
+                    self._line(indent + 1, self.t.empty_stmt())
                 self._loops.pop()
+                self._close(indent)
                 node_id = exit_
                 continue
             if kind == NodeKind.CONDITION:
@@ -222,22 +238,23 @@ class _FlowchartEmitter:
                     merge = self._merge_point(true_t, false_t, branch_stop, active | {node_id})
                     if merge:
                         branch_stop = branch_stop | {merge}
-                self._line(indent, f"if {_param(node, 'expr', 'cond')}:")
+                self._line(indent, self.t.if_open(str(_param(node, "expr", "cond"))))
                 if true_t in branch_stop:
                     self._line(indent + 1, self._boundary_stmt(true_t))
                 else:
                     before = len(self.lines)
                     self.emit_block(true_t, indent + 1, branch_stop, active | {node_id}, in_loop)
                     if len(self.lines) == before:
-                        self._line(indent + 1, "pass")
-                self._line(indent, "else:")
+                        self._line(indent + 1, self.t.empty_stmt())
+                self._line(indent, self.t.else_open())
                 if false_t in branch_stop:
                     self._line(indent + 1, self._boundary_stmt(false_t))
                 else:
                     before = len(self.lines)
                     self.emit_block(false_t, indent + 1, branch_stop, active | {node_id}, in_loop)
                     if len(self.lines) == before:
-                        self._line(indent + 1, "pass")
+                        self._line(indent + 1, self.t.empty_stmt())
+                self._close(indent)
                 if boundary:
                     return
                 node_id = merge
@@ -258,17 +275,7 @@ class _FlowchartEmitter:
         before = len(self.lines)
         self.emit_block(outs[0].to, indent, frozenset(), frozenset({start.id}))
         if len(self.lines) == before:
-            self._line(indent, "pass")
-
-
-def _var_declaration(graph: FlowGraph, name: str) -> tuple[str, Any]:
-    decl = graph.variables.get(name) or {}
-    annotation = _TYPE_ANNOTATIONS.get(str(decl.get("type", "")), "object")
-    return annotation, decl.get("default")
-
-
-#: 声明类型 → 生成代码里用来转命令行的类型名（`object` 一律按文本收）
-_CASTERS = {"int": "int", "float": "float", "str": "str", "bool": "bool", "object": "str"}
+            self._line(indent, self.t.empty_stmt())
 
 
 def _assign_target(node: Node) -> str | None:
@@ -355,59 +362,8 @@ def _input_vars(graph: FlowGraph) -> list[str]:
     return ordered
 
 
-def _snapshot_lines(graph: FlowGraph, indent: int) -> list[str]:
-    """图里没有 OUTPUT 框时，结束前把变量终值打出来。
-
-    否则程序跑完一声不响，用户只能认为它坏了。手绘流程图常常只画到"结束"，
-    没有专门的输出框——那就把终态当输出，这是最不容易误解的默认行为。
-    """
-    lines = []
-    for name in graph.variables:
-        lines.append(f"{_INDENT * indent}print(f\"{name} = {{{name}!r}}\")")
-    return lines
-
-
-def _main_block(input_vars: list[str], graph: FlowGraph) -> list[str]:
-    """生成命令行入口：按 solve() 的参数顺序收参数，缺省用声明默认值。"""
-    if not input_vars:
-        return ['if __name__ == "__main__":', f"{_INDENT}solve()", ""]
-    specs = ", ".join(
-        f'("{name}", {_CASTERS.get(_var_declaration(graph, name)[0], "str")})' for name in input_vars
-    )
-    usage = " ".join(input_vars)
-    return [
-        f"_INPUT_SPECS: list[tuple[str, type]] = [{specs}]",
-        "",
-        "",
-        "def _cast(raw: str, kind: type) -> object:",
-        '    """把命令行字符串转成声明类型。bool 不能直接 ``bool("False")``（会得到 True）。"""',
-        "    if kind is bool:",
-        '        return raw.strip().lower() in ("1", "true", "yes", "y", "是")',
-        "    return kind(raw)",
-        "",
-        "",
-        "def _main(argv: list[str] | None = None) -> object:",
-        f'    """命令行入口：按顺序传参，缺省用默认值。例：python 本文件 {usage}"""',
-        "    args = list(sys.argv[1:] if argv is None else argv)",
-        '    if args and args[0] in ("-h", "--help"):',
-        f'        print("用法：python " + __file__ + " {usage}")',
-        "        return None",
-        "    kwargs: dict[str, object] = {}",
-        "    for (name, kind), raw in zip(_INPUT_SPECS, args, strict=False):",
-        "        try:",
-        "            kwargs[name] = _cast(raw, kind)",
-        "        except ValueError:",
-        '            raise SystemExit(f"参数 {name} 需要 {kind.__name__}，收到 {raw!r}") from None',
-        "    return solve(**kwargs)",
-        "",
-        "",
-        'if __name__ == "__main__":',
-        f"{_INDENT}_main()",
-        "",
-    ]
-
-
-def _generate_flowchart(graph: FlowGraph) -> str:
+def _generate_flowchart(graph: FlowGraph, target: Target) -> str:
+    """控制流展开（只写一遍）→ 交给目标语言拼成整份程序。"""
     cycle = _cycle_path(graph)
     if cycle:
         raise CodeGenError(
@@ -415,45 +371,9 @@ def _generate_flowchart(graph: FlowGraph) -> str:
             + "（除 WHILE/FOR 回边外不允许成环），无法生成结构化代码"
         )
     input_vars = _input_vars(graph)
-
-    params = []
-    for var in input_vars:
-        annotation, default = _var_declaration(graph, var)
-        params.append(f"{var}: {annotation} = {default!r}")
-    signature = ", ".join(params)
-
-    emitter = _FlowchartEmitter(graph)
-    emitter.emit_body(1)
-
-    has_output = any(node.kind == NodeKind.OUTPUT for node in graph.nodes)
-    usage = " ".join(input_vars)
-    header = [
-        f'"""{graph.name} —— 由 Sketch2World 代码生成器（B5）从 FlowGraph IR 自动生成。',
-        "",
-        f"用法：python 本文件 {usage}" if usage else "用法：python 本文件",
-        '"""',
-        "from __future__ import annotations",
-        "",
-        "import sys",
-        "",
-        "",
-        f"def solve({signature}) -> object:",
-        f'    """{graph.name}：入参来自 INPUT 框与只读变量，OUTPUT 节点打印并返回最后一个输出值。"""',
-    ]
-    init_lines = []
-    for name in graph.variables:
-        if name in input_vars:
-            continue
-        annotation, default = _var_declaration(graph, name)
-        init_lines.append(f"{_INDENT}{name}: {annotation} = {default!r}")
-    init_lines.append(f"{_INDENT}_result: object = None")
-    tail = []
-    if not has_output:
-        tail.extend(_snapshot_lines(graph, 1))
-    tail.extend([f"{_INDENT}return _result", "", ""])
-    tail.extend(_main_block(input_vars, graph))
-    return "\n".join(header + init_lines + emitter.lines + tail)
-
+    emitter = _FlowchartEmitter(graph, target)
+    emitter.emit_body(0)
+    return target.wrap(emitter.lines, graph=graph, input_vars=input_vars)
 
 
 def _generate_workflow(graph: FlowGraph) -> str:
@@ -464,6 +384,10 @@ def _generate_workflow(graph: FlowGraph) -> str:
 本脚本不内联裸业务逻辑：并行分发、汇合等待、失败重试与超时均由受控执行器
 （engines.dispatch.run_graph → WorkflowScheduler，A4/A6）按 IR 中的 retry /
 timeout / parallel / join 声明统一调度。
+
+运行位置有要求：脚本要靠仓库里的 ``ir`` / ``engines`` 才能真正执行（这是 workflow
+编排脚本和 flowchart 脚本的区别，后者是自包含的）。请把它放在仓库目录（或其子目录，
+比如 ``output/``）下运行；挪到别处启动会直接报错并说明原因，不会算出个假结果。
 """
 
 from __future__ import annotations
@@ -523,14 +447,28 @@ if __name__ == "__main__":
 '''
 
 
-def generate(graph: FlowGraph) -> str:
-    """按 domain 生成可运行 Python 代码文本（flowchart 算法程序 / workflow 编排脚本）。
+def generate(graph: FlowGraph, language: str = "python") -> str:
+    """按 domain / 目标语言生成可运行代码文本。
 
-    出门前过一遍 ``compile()``：``services.generate_code`` 的契约是"返回值保证可编译"，
-    但这条承诺原先没人验——只有 ``test_generator`` 在 exec 时才顺带撞见语法错误。
-    生成坏了就该当场报错，而不是让用户下载一个跑不起来的 ``.py``。
+    - ``language="python"``（默认）：flowchart 出算法程序，workflow 出编排脚本。
+    - 其它语言（C / C++ / Java / JavaScript）：只支持 flowchart。workflow 脚本要
+      import 本项目的执行器，翻成别的语言没有意义，直接说清楚。
+
+    Python 出门前过一遍 ``compile()``：``services.generate_code`` 的契约是
+    "返回值保证可编译"，生成坏了就该当场报错，而不是让用户下载一个跑不起来的
+    ``.py``。别的语言本进程里编不了，靠 ``tests/test_code_targets.py`` 真编译真运行。
     """
-    code = _generate_workflow(graph) if graph.domain == Domain.WORKFLOW else _generate_flowchart(graph)
+    target = get_target(language)
+    if graph.domain == Domain.WORKFLOW:
+        if target.key != "python":
+            raise CodeGenError(
+                f"workflow 编排脚本只能生成 Python：它要 import 本项目的执行器，"
+                f"{target.name} 版没有对应的运行时"
+            )
+        return _generate_workflow(graph)
+    code = _generate_flowchart(graph, target)
+    if target.key != "python":
+        return code
     try:
         compile(code, f"<codegen:{graph.name}>", "exec")
     except SyntaxError as exc:  # pragma: no cover - 真出这事说明生成器有 bug
@@ -539,6 +477,3 @@ def generate(graph: FlowGraph) -> str:
             "这是生成器的 bug，不是图的错——请把这张图的 .flow.json 反馈给成员 B"
         ) from exc
     return code
-
-
-__all__ = ["generate", "entry_inputs", "CodeGenError"]

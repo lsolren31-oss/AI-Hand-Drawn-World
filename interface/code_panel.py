@@ -1,4 +1,4 @@
-"""代码面板（共用）：一张图 → 可运行的 Python，就地能看、能跑、能下载。
+"""代码面板（共用）：一张图 → 可运行代码（五种语言），就地能看、能跑、能下载。
 
 上传页和画板页都需要"出图之后立刻看到代码"，所以抽成一份。两处的差别只有
 小标题文案和按钮 key，逻辑完全一样 —— 各写一份迟早会跑偏。
@@ -7,21 +7,28 @@
 
 1. **补全实现**：把框里的文字（「得到一个方案」「S-1」）补成真语句。规则优先，
    认不出的才问模型 —— 所以这一步可能耗时 1~3 分钟，按钮上要写清楚；
-2. **生成代码**：按补全后的图产出单文件脚本（命令行传参、能直接下载跑）；
-3. **跑一次**：填输入就地执行，看它到底算出什么。
+2. **生成代码**：按补全后的图产出单文件脚本（命令行传参、能直接下载跑）。
+   目标语言在下拉里选：Python / C / C++ / Java / JavaScript —— 只是"外观"不同，
+   控制流是同一份展开逻辑（见 ``engines/code_targets.py``）；
+3. **跑一次**：填输入就地执行，看它到底算出什么（这一步只对 Python 有效，
+   别的语言本机不一定有编译器）。
 
-缓存复用 ``session_state["code"]`` / ``["impl_report"]``：``state.set_graph`` 换图时
-会一起清空，所以不会出现"新图配旧代码"。
+缓存复用 ``session_state["code"]`` / ``["code_lang"]`` / ``["impl_report"]``：
+``state.set_graph`` 换图时会一起清空，所以不会出现"新图配旧代码"。
 """
 
 from __future__ import annotations
 
 import streamlit as st
 
+from engines.code_targets import TARGETS, get_target
 from interface import components, run_panel, state
 from interface.components import ascii_slug
 
 __all__ = ["render"]
+
+#: 下拉里能选的目标语言（顺序 = 推荐顺序，Python 打头）
+_LANGUAGES = [target.name for target in TARGETS.values()]
 
 
 def _implement(svc, graph, key: str) -> object:
@@ -71,13 +78,17 @@ def render(svc, graph, *, key: str = "go_code") -> None:
         graph: 当前图；为 ``None`` 时调用方应自行跳过。
         key: 按钮的 widget key。同一页面只能出现一个，跨页面要区分。
     """
-    col_impl, col_code, col_hint = st.columns([1.1, 1, 2.6])
+    col_impl, col_code, col_lang, col_hint = st.columns([1.1, 1, 1, 2.2])
+    # 语言下拉必须先渲染：它的值要在按钮回调里就能读到，晚一步就会用到上一轮的选择
+    chosen = col_lang.selectbox("目标语言", _LANGUAGES, index=0, key=f"{key}_lang")
+    target = get_target(chosen)
     if col_impl.button("补全实现", type="primary", width="stretch", key=f"{key}_impl"):
         graph = _implement(svc, graph, key)
     if col_code.button("生成代码", width="stretch", key=key):
-        with components.working("正在按图生成脚本", "几秒", steps=["展开分支", "接上参数", "编译自检"]):
+        with components.working("正在按图生成脚本", "几秒", steps=["展开分支", "接上参数", "自检"]):
             try:
-                st.session_state["code"] = svc.generate_code(graph)
+                st.session_state["code"] = svc.generate_code(graph, target.key)
+                st.session_state["code_lang"] = target.key
             except Exception as exc:  # noqa: BLE001 - 失败要给原因，不是一屏栈
                 st.error(f"代码生成失败：{type(exc).__name__}: {exc}")
                 return
@@ -88,16 +99,20 @@ def render(svc, graph, *, key: str = "go_code") -> None:
 
     code = st.session_state.get("code") or ""
     if not code:
-        col_hint.caption("先「补全实现」把框里的字变成真语句，再「生成代码」拿到 `.py`")
+        col_hint.caption("先「补全实现」把框里的字变成真语句，再「生成代码」拿到脚本")
         return
 
-    col_hint.caption(f"{len(code.splitlines())} 行 · 语法已校验")
-    st.code(code, language="python")
+    shown = get_target(st.session_state.get("code_lang") or "python")
+    col_hint.caption(
+        f"{len(code.splitlines())} 行"
+        + (" · 语法已校验" if shown.key == "python" else f" · 已按 {shown.name} 语法生成")
+    )
+    st.code(code, language=shown.highlight)
     st.download_button(
-        "下载 .py",
+        f"下载 {shown.ext}",
         data=code.encode("utf-8"),
-        file_name=f"{ascii_slug(graph.name)}.py",
-        mime="text/x-python",
+        file_name=f"{ascii_slug(graph.name)}{shown.ext}",
+        mime=shown.mime,
     )
 
     st.divider()

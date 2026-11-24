@@ -32,7 +32,9 @@ EXPECTED_SIGNATURES: dict[str, tuple[list[str], set[str]]] = {
     "create_from_code": (["self", "source", "domain", "language"], set()),
     "validate": (["self", "graph"], set()),
     "execute": (["self", "graph", "inputs", "subflows"], {"subflows"}),
-    "generate_code": (["self", "graph"], set()),
+    # B15：`language` 是后加的可选参数（默认 python），旧调用 `generate_code(graph)`
+    # 仍然逐字可用，所以只追加名字、不动已有顺序。加语言的人只碰 code_targets。
+    "generate_code": (["self", "graph", "language"], set()),
     "generate_tests": (["self", "graph"], set()),
     "save_project": (["self", "graph", "name"], set()),
     "load_project": (["self", "project_id"], set()),

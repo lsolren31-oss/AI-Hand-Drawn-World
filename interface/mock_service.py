@@ -296,10 +296,14 @@ class MockAppService:
 
     # ------------------------------------------------------------ 生成
 
-    def generate_code(self, graph: FlowGraph) -> str:
-        """优先真实生成；真炸了才给带注释的骨架（顶部标明来源，不冒充成品）。"""
+    def generate_code(self, graph: FlowGraph, language: str = "python") -> str:
+        """优先真实生成；真炸了才给带注释的骨架（顶部标明来源，不冒充成品）。
+
+        ``language`` 原样透传给后端 —— 界面选了 C 就必须真给 C，不能悄悄退回 Python
+        （用户会拿生成的 .c 去编译，一编就废）。
+        """
         try:
-            return self._backend.generate_code(graph)
+            return self._backend.generate_code(graph, language)
         except Exception as exc:  # noqa: BLE001
             self._record("代码生成", exc)
             return _skeleton_code(graph)

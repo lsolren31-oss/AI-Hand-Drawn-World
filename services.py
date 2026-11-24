@@ -135,18 +135,21 @@ class AppService:
         return run_graph(graph, inputs or {}, subflows=subflows)
 
     # ---------- 生成 ----------
-    def generate_code(self, graph: FlowGraph) -> str:
-        """生成可运行的 Python 代码文本。
+    def generate_code(self, graph: FlowGraph, language: str = "python") -> str:
+        """生成可运行的代码文本（默认 Python）。
 
         实现于 B5/B6：flowchart 走结构化代码生成（顺序 / if-else / while / for），
         workflow 生成编排脚本（并行、汇合、重试交给受控执行器）。
 
-        返回值保证是**可编译**的 Python（``compile()`` 通过），但不保证业务正确 ——
-        正确性由 ``generate_tests`` 与 A4 解释器交叉验证。
+        ``language`` 支持 ``python`` / ``c`` / ``cpp`` / ``java`` / ``javascript``；
+        workflow 只支持 Python（编排脚本要 import 本项目的执行器）。
+
+        返回值保证是**可编译**的代码（Python 出门前过 ``compile()``），但不保证业务
+        正确 —— 正确性由 ``generate_tests`` 与 A4 解释器交叉验证。
         """
         from engines.code_generator import generate  # 延迟 import：门面保持轻量
 
-        return generate(graph)
+        return generate(graph, language)
 
     def generate_tests(self, graph: FlowGraph) -> TestReport:
         """自动生成测试用例并跑完，返回测试报告（实现于 B7）。

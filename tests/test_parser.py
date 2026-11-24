@@ -389,24 +389,32 @@ def test_generated_workflow_locates_project_root(tmp_path):
     assert proc.stdout.strip() == "workflow"
 
 
-def test_generated_workflow_outside_repo_reports_clear_error(tmp_path):
-    """仓外运行时应给出可读错误，而不是裸 ModuleNotFoundError。"""
+def test_generated_workflow_outside_repo_reports_clear_error():
+    """仓外运行时应给出可读错误，而不是裸 ModuleNotFoundError。
+
+    这里**不用** ``tmp_path``：这条测试的前提是"脚本落在仓库之外"，而 ``tmp_path``
+    的位置取决于 ``--basetemp``——一旦把它指到仓库里（为了绕开临时目录清理的沙箱限制），
+    脚本向上就能找到 ``ir/``，于是"能跑通"，测试反而红。用真正的系统临时目录才测的是
+    "仓外"，不是"碰巧在仓外"。
+    """
     import subprocess
     import sys
+    import tempfile
 
     graph = to_graph(SAMPLES[-1][0], Domain.WORKFLOW)
-    target = tmp_path / "gen_workflow_outside.py"
-    target.write_text(generate(graph), encoding="utf-8")
-    proc = subprocess.run(
-        [sys.executable, str(target)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        cwd=str(tmp_path),
-        env=_subprocess_env(),
-    )
+    with tempfile.TemporaryDirectory() as outside:
+        target = Path(outside) / "gen_workflow_outside.py"
+        target.write_text(generate(graph), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, str(target)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            cwd=outside,
+            env=_subprocess_env(),
+        )
     assert proc.returncode != 0
     assert "找不到 Sketch2World 的 ir 包" in proc.stderr
     assert "ModuleNotFoundError" not in proc.stderr
