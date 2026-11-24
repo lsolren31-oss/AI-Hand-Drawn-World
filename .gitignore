@@ -11,6 +11,9 @@ __pycache__/
 # ---- 运行产物 ----
 logs/
 .pytest_cache/
+# 沙箱里跑 --cov 时用 --basetemp 把临时目录挪到仓库内（系统临时目录的批量清理会被拦），
+# 顺带避免"临时目录里的生成物被当成源码算进覆盖率"
+.pytest-tmp/
 .ruff_cache/
 .coverage
 .coverage.*

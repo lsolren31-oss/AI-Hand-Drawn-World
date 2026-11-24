@@ -143,6 +143,43 @@
          扫描只算会被读的部分（入口 / 被调用的函数 / 顶层语句），没被调用的函数不添乱。
       3. 界面：无行号的报错视为"本身就是完整说明"，不再追加「常见的三条绕法」。
       边界记在 `docs/已知边界.md` §2.3 #33（一次报全）与 #34（函数体不搬进图）。
+- [x] **B · 出代码扩到五门语言，每一种都编译运行过**（`engines/code_targets.py`）
+      缘起：用户要「所有的功能我都希望是多语言实现」——读进来支持十门，写出去只有 Python。
+      1. 新增 `Target` 基类 + 五个子类（Python / C / C++ / Java / JavaScript）。
+         **控制流展开只写一遍**（`code_generator._FlowchartEmitter`），各语言差异
+         （占位符、布尔字面量、`Math.` 前缀、`public class Main`）收进子类：
+         **加一门语言 = 加一个子类**。刻意没做"每门语言各一份生成器"——抄错一份
+         就是看着能画、跑出来是错的。
+      2. 判据不是"好不好写"，是**交付前能不能自己跑一遍**。本机有 gcc/g++/javac/node
+         的五种才敢生成；Go / C# / Rust / Kotlin / Swift / 仓颉只进不出。
+         `tests/test_code_targets.py` 五门语言 × 五张图**真编译真运行**、和 Python 版
+         逐字对答案；C/C++ 还要过 `-Wall -Wextra -Werror`，Java 过 `-Xlint:all`。
+      3. 三个"长得像对的"坑都是编译器抓出来的：`%d` 打浮点（`1546188226`）、
+         中间变量没声明（`'acc' undeclared`）、布尔没翻（`'False' undeclared`）。
+      4. 拒绝矩阵：列表 / 字典 / 下标 / 切片 / f-string / `sum` `sorted` `any` `all`
+         `str` `bool` / `//` / 连续比较 / 属性调用 / 三参数 `max` / `range` 带步长 /
+         非 Python 的 workflow —— 全部当场拒绝并说明理由（`test_untranslatable_expression_is_refused`）。
+      5. 界面：代码面板加「目标语言」下拉，下载文件名 / mime 跟着变；
+         `AppService.generate_code(graph, language="python")` 是**后加的可选参数**，
+         老调用一字不改（`test_contracts` 的冻结表同步放行）。
+      边界记在 `docs/已知边界.md` #35（动态容器只能 Python）/ #36（只给有运行时的语言生成）
+      / #37（workflow 只能 Python）/ #38（workflow 产物须在仓库内运行）。
+- [x] **B/C · 连线不再压框，也没有斜线**（`ir/layout.py::layered_routes`）
+      缘起：用户截图「这个图片的线条有点交叉，挡住了」。根因有两层：
+      ① 两点直连——A 跨层连 C 时线从 B 的框上横穿；
+      ② 更要命的是"位置正常就不重排"那条分支：`position` 只表达"True 往上、False 往下"，
+         同层两框 y 不同，直连即是斜线（`prime` 一张图 5 条）。
+      1. 位置一律由分层布局算；每层节点顺序按邻居**重心均值**排（Sugiyama 重心法，6 轮）。
+      2. 错层边走 Z 字（出右 → 缝里竖直 → 进左），拐点落在层间空隙；同层上下相邻直接竖线
+         （早先给它绕"缝里走线"，画出来是个多余的小方框）。
+      3. 回边走**图外右侧专用通道**再从左下进循环头；多条回边各占一条 12px 车道，
+         多条错层边在缝里按 16px 错开——否则重合成一条看着像边框的粗线。
+      4. 标签挂在**靠近目标框的水平段**上：挂中点撞框、挂最长段被竖线穿过、
+         挂共用起始小尾巴让 True/False 叠成一坨（三种都真踩过）。
+      两条回归锁：`test_no_edge_passes_through_an_unrelated_box`（每段采样 24 点）、
+      `test_no_edge_is_drawn_as_a_diagonal`（七张图逐边查）。顺带删掉因此变死的
+      `_has_sentinel_coord` / `_edges_through_boxes` / `_same_level_route`。
+      边界改写 `docs/已知边界.md` #28，新增 #39（`position` 不再决定排布）。
 
 
 ## 卡住时的兜底（对应契约文档第 9 节）

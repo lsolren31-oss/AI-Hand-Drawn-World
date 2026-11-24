@@ -5,10 +5,10 @@
 > 本仓当前状态：**D14 最终验收已过**（门面整合 A9、真实服务切换 D9 均已接通）。
 > 引擎（A4/A6/A7）、逻辑诊断（A8）、AI 通道（B1~B12）、界面六页与存档（C1~C8）均已连通，
 > 默认服务是「真实门面 + 失败降级」，降级会在侧边栏计数显示。
-> 全量测试 1029 passed / 3 skipped，覆盖率 88.33%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
+> 全量测试 1159 passed / 3 skipped，覆盖率 88.49%；26 例畸变矩阵已进 CI。演示彩排：`python main.py demo --check`。
 > 分工与接口契约见《Sketch2World_三人分工与接口契约.md》。
 > **这套系统现在做不到什么、为什么刻意不做**：见 [`docs/已知边界.md`](docs/已知边界.md)
-> （41 条：17 条已修留档 + 22 条刻意不做 + 2 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
+> （58 条：17 条已修留档 + 39 条刻意不做 + 2 条等 IR v2，每条都给验证命令 —— 别信文档，去跑一遍）。
 
 ## 快速开始
 
@@ -181,6 +181,71 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 `int a[3] = {1, 2, 3}` / `int a = 1, b = 2` 这类本来就在子集里的写法，也顺手补齐了
 （花括号初始化翻成列表字面量 `arr = [1, 2, 3]`，读下标本来就支持）。
 
+### 出代码：五种语言，每一种都编译运行过
+
+进得来也得出得去。同一张图，报告页的「目标语言」下拉可选 **Python / C / C++ / Java / JavaScript**，
+生成的每一份都当场 `gcc` / `g++` / `javac` / `node` 编译并运行过——不是"看着像 C"，是
+**五份产物跑出同一个答案**：
+
+| 图 | Python | C | C++ | Java | JavaScript |
+|---|---|---|---|---|---|
+| 累加 1..n（n=10） | `55` | `55` | `55` | `55` | `55` |
+| 圆的面积（r=3） | `28.259999999999998` | 同 | 同 | 同 | 同 |
+| 判断素数（n=7） | `True` | `true` | `true` | `true` | `true` |
+| 判断奇偶（n=7） | `奇数` | `奇数` | `奇数` | `奇数` | `奇数` |
+| 求阶乘（n=5） | `120` | `120` | `120` | `120` | `120` |
+
+**为什么只有五种？** 判据不是"好不好写"，是**交付前能不能自己跑一遍**。本机装了
+gcc / g++ / javac / node，所以这五种敢生成；Go / C# / Rust / Kotlin / Swift / 仓颉
+本机没有编译器，生成出来的东西自己没跑过就交出去，等于把风险原样转给用户。
+`tests/test_code_targets.py` 就是这条纪律的执法者：五门语言 × 五张图，**真编译、真运行、
+和 Python 版逐字对答案**；机器上缺哪个工具链，对应用例显式 `skip`，而不是假装通过。
+
+**结构只有一份**。控制流展开（分支怎么合、循环怎么收、`END` 在循环体里怎么处理）全在
+`engines/code_generator.py` 里写一遍，各语言的差异——占位符、布尔字面量、`Math.` 前缀、
+`System.out.println` 还是 `console.log`、`public class Main` 还是 `function main`——收进
+`engines/code_targets.py` 的 Target 子类。**加一门语言 = 加一个子类**，不用碰发射器。
+反过来（每门语言各写一份生成器）看着省事，但"抄错一份就是看着能画、跑出来是错的"，
+这个项目已经在这类静默出错上栽过一次（`circle_area` 在 C 里打出 `1546188226`——
+3.14 的 IEEE 位模式被当成 `%d` 打了）。
+
+**该拒绝的当场拒绝**。图里有列表 / 字典 / 下标 / 切片 / f-string 时，选 C 会直接报
+「列表 / 字典 `['(', '(']` 没法生成 C：C 没有动态容器，请改用 Python 生成（见已知边界 #35）」；
+workflow 编排图选任何非 Python 也会被拒（它要 import 本项目的执行器）。硬翻一份出来
+能编译、能跑、结果是错的——那比报错难查一百倍。
+
+```python
+from ir.flow_ir import load_graph
+from engines.code_generator import generate
+
+graph = load_graph("tests/fixtures/ir/sum_to_n.flow.json")
+for language in ("python", "c", "cpp", "java", "javascript"):
+    print(generate(graph, language))   # 默认还是 python，老调用一字不改
+```
+
+### 流程图怎么画：线不压框，也没有斜线
+
+原先的连线是两点直连，跨层的边会从中间的框上横穿过去（`A → C` 直接从 `B` 上压过去）。
+现在是**分层 + 正交折线**：
+
+- 每层节点的顺序按邻居重心的均值排（Sugiyama 重心法，下扫 6 轮，交叉数压到最少）；
+- 错层的边走 **Z 字**——出右 → 在层间空隙里竖直走 → 进左，拐点全落在**层间空隙**，
+  那里本来就没有框；同层上下相邻的框之间就是一根竖线；
+- `while` 的回头线不走中间，而是从右边出去、沿全图最右侧的专用竖通道下行、再从循环头
+  **底下**进来，跟主干边抢不到位置；多条回边各占一条窄车道，不然会重合成"边框"；
+- `True` / `False` 标签挂在**靠近目标框的那段水平线**上（挂中点会撞框，挂最长段会被线
+  穿过，挂共用的起始小尾巴会让两条分支的标签叠成一坨——三种错法都真踩过）。
+
+位置**一律由分层布局算**：IR 里的 `position` 只表达"True 往上、False 往下"，同层的两个
+框 y 不同，直连就成了斜线——那正是"交叉挡住"的根因。
+
+两条回归锁，都不靠肉眼：
+
+- `test_no_edge_passes_through_an_unrelated_box`：每条边的每段采样 24 个点，逐个查是否
+  落进**无关**的框里。第一次跑就抓到 `out → end` 压住 `end`；
+- `test_no_edge_is_drawn_as_a_diagonal`：七张样例图的每条边必须是纯水平或纯竖直。
+  它抓到 `prime` 一次出现 5 条斜线——当时人眼看截图只觉得"有点乱"。
+
 ## 目录结构
 
 ```text
@@ -217,7 +282,8 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── dispatch.py             # ★ 按 domain 分派解释器或调度器
 │   ├── subflow.py              # ★ 子流程递归执行（深度上限 10）
 │   ├── logic_validator.py      # ★ 逻辑诊断 A8：Exxx 编码，只返回 Issue 不抛异常
-│   ├── code_generator.py       # ★ 代码生成 B5：flowchart 结构化 / workflow 编排脚本
+│   ├── code_generator.py       # ★ 代码生成 B5/B15：唯一的控制流发射器（结构只写一遍）
+│   ├── code_targets.py         # ★ 出代码 B15：Python/C/C++/Java/JS 的 Target 子类（加语言=加子类）
 │   ├── statement_parser.py     # ★ 框里的字 → 语句 B13：伪代码直认，散文不猜
 │   ├── implementer.py          # ★ 补全实现 B13：规则先吃 + 模型兜底 + 白名单卡口
 │   ├── test_generator.py       # ★ 测试生成 B7：边界值用例 + 与解释器交叉验证
@@ -283,6 +349,9 @@ headless 版 opencv 就够。CI 里有独立的 `sketch-chain` 作业跑这批�
 │   ├── test_statement_parser.py      # ★ 框里文字 → 语句：伪代码直认、散文不猜
 │   ├── test_implementer.py           # ★ 补全实现：规则先吃 / 模型兜底 / 白名单卡口
 │   ├── test_codegen_cli.py           # ★ 生成的脚本能命令行跑：传参 / -h / bool / 终值打印
+│   ├── test_code_targets.py          # ★ 多语言出代码：五门真编译真运行，和 Python 版对答案
+│   ├── test_layout.py                # ★ 分层布局：层序 / 重心排序 / True 在上
+│   ├── test_code_brace.py            # ★ 十门语言读进来：方言表 + 一次报全的边界报告
 │   ├── test_sketch_refine.py         # ★ 识别后处理：三处「结束」不再互相接边
 │   ├── test_execution_limits.py      # ★ D10 配额与事件流截断
 │   ├── test_demo_cases.py            # ★ D11 演示案例：清单契约 + 四关全过 + CLI 门禁
@@ -766,8 +835,9 @@ python main.py validate logs/broken.flow.json --json                  # 给界�
 
 ## 测试与覆盖率（A10）
 
-**当前**（2026-11-23，代码转图补「一次报全」后）：收集 1032 条（1029 passed / 3 skipped），覆盖率 **88.33%**（阈值 70%，写在 `pyproject.toml`）。
-两个 skip 是设计内跳过：活体模型用例（`E2E_LLM=1` 才跑）与 Paddle OCR 真模型用例（`RUN_OCR_TESTS=1` 才跑）。
+**当前**（2026-11-24，多语言生成 + 连线路由后）：收集 1162 条（1159 passed / 3 skipped），覆盖率 **88.49%**（阈值 70%，写在 `pyproject.toml`）。
+三个 skip 是设计内跳过：活体模型用例（`E2E_LLM=1` 才跑）、Paddle OCR 真模型用例（`RUN_OCR_TESTS=1` 才跑），
+以及**缺工具链的多语言用例**——本机没装 gcc / javac / node 时，`test_code_targets.py` 的对应用例显式 skip 而不是假装通过。
 
 > A10 交付时是"369 条 / 93%"——那时只统计引擎与 IR。后来界面层、AI 通道、
 > 存档都进了同一个分母，数字下降是**统计范围变大**，不是质量变差：
