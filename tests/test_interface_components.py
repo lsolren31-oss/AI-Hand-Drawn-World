@@ -247,12 +247,30 @@ def test_graph_svg_can_hide_internal_ids() -> None:
 
 
 def test_layout_scale_expands_tight_spacing() -> None:
-    """sum_to_n 的坐标间距只有 160，配 156 宽的框 —— 必须拉开或缩框。"""
+    """间距只有 160、框宽 156 —— 必须拉开或缩框，否则框会连成一片。
+
+    这里直接喂坐标给 ``_layout_scale``，不经过 ``_positions``：渲染已经一律走
+    分层布局（间距 250），再拿夹具坐标去测就是在测一条不再存在的路径。
+    这条函数仍要单独守着 —— 它服务的对象是"别处传进来的任意坐标"。
+    """
     graph = _fixture("sum_to_n")
-    spread, shrink = _layout_scale(_positions(graph), graph.edges)
+    # 按夹具原来的 160px 间距铺一遍（键必须是真实的节点 id，否则连边关系对不上）
+    tight = {n.id: (i * 160.0, 0.0) for i, n in enumerate(graph.nodes)}
+    spread, shrink = _layout_scale(tight, graph.edges)
     assert 1.0 <= spread <= 1.2
     assert 0.78 <= shrink <= 1.0
     assert spread > 1.0 or shrink < 1.0, "贴太近的图必须被调整，否则框会连成一片"
+
+
+def test_layered_positions_are_already_roomy() -> None:
+    """分层布局给出的间距不该再需要缩放 —— 需要缩放说明布局本身排得太挤。
+
+    这是上面那条的"另一半"：以前夹具的 160px 坐标必须靠 ``_layout_scale`` 救，
+    现在布局直接按 250px 排，救火的那一步就不该再被触发。
+    """
+    graph = _fixture("sum_to_n")
+    spread, shrink = _layout_scale(_positions(graph), graph.edges)
+    assert (spread, shrink) == (1.0, 1.0)
 
 
 def test_layout_scale_keeps_roomy_graph_untouched() -> None:
@@ -445,3 +463,237 @@ def test_working_markup_escapes_and_omits_empty_parts() -> None:
     assert "&lt;img" in html
     assert "s2w-work-hint" not in html
     assert "s2w-work-steps" not in html
+
+
+# ---------------------------------------------------------------- 走线：别压住内容
+
+#: 用户截图里那张图：没有坐标，有个 while 循环，还有一个同层的"置假 → 加一"。
+#: 这类图以前每条边都是"两个框中心的直连"，于是斜线从别的框上穿过去、
+#: 两条线交叉，`False` 标签直接压在节点 id 上 —— 看着像渲染坏了。
+_ROUTING_PAYLOAD: dict = {
+    "schema_version": "1.0",
+    "domain": "flowchart",
+    "name": "判断素数",
+    "provenance": {"source": "text", "confidence": 0.8, "needs_review": False},
+    "nodes": [
+        {"id": "start", "kind": "START", "label": "开始"},
+        {"id": "in_n", "kind": "INPUT", "label": "输入 n", "params": {"var": "n"}},
+        {"id": "init_i", "kind": "PROCESS", "label": "i = 2", "params": {"assign": "i = 2"}},
+        {
+            "id": "loop",
+            "kind": "WHILE",
+            "label": "i * i <= n ?",
+            "params": {"expr": "i * i <= n"},
+        },
+        {
+            "id": "cond_early",
+            "kind": "CONDITION",
+            "label": "n % i == 0 ?",
+            "params": {"expr": "n % i == 0"},
+        },
+        {
+            "id": "set_false2",
+            "kind": "PROCESS",
+            "label": "is_prime = False",
+            "params": {"assign": "is_prime = False"},
+        },
+        {
+            "id": "inc_i",
+            "kind": "PROCESS",
+            "label": "i = i + 1",
+            "params": {"assign": "i = i + 1"},
+        },
+        {"id": "out", "kind": "OUTPUT", "label": "输出 is_prime", "params": {"expr": "is_prime"}},
+        {"id": "end", "kind": "END", "label": "结束"},
+    ],
+    "edges": [
+        {"from": "start", "to": "in_n"},
+        {"from": "in_n", "to": "init_i"},
+        {"from": "init_i", "to": "loop"},
+        {"from": "loop", "to": "cond_early", "label": "True", "type": "conditional"},
+        {"from": "loop", "to": "out", "label": "False", "type": "conditional"},
+        {"from": "cond_early", "to": "set_false2", "label": "True", "type": "conditional"},
+        {"from": "cond_early", "to": "inc_i", "label": "False", "type": "conditional"},
+        {"from": "set_false2", "to": "inc_i"},
+        {"from": "inc_i", "to": "loop"},
+        {"from": "out", "to": "end"},
+    ],
+    "variables": {"n": {"type": "int"}, "i": {"type": "int"}},
+}
+
+
+def _routing_graph():
+    return parse_graph(_ROUTING_PAYLOAD)
+
+
+def _segment_hits_box(
+    x1: float, y1: float, x2: float, y2: float, cx: float, cy: float, hw: float, hh: float
+) -> bool:
+    """线段是否穿过这个框：沿线段采 24 个点，逐个判是否落在框内。
+
+    采样而不是精确求交，是因为要回答的问题很粗暴——"眼睛会不会觉得它压过去了"，
+    而眼睛看的是线段经过的那一片区域。采样少了两条线贴边时容易漏判，
+    多了全是无用计算，24 段是拿 `prime` 那张密集图试出来的。
+    """
+    for step in range(1, 24):
+        t = step / 24.0
+        if abs(x1 + (x2 - x1) * t - cx) <= hw and abs(y1 + (y2 - y1) * t - cy) <= hh:
+            return True
+    return False
+
+
+def _edge_hits(graph) -> list[tuple[int, str]]:
+    """哪几条边从"和自己无关的框"上压过去了。"""
+    frame = c._frame(graph)
+    hits: list[tuple[int, str]] = []
+    for index, edge in enumerate(graph.edges):
+        points = c._edge_points(frame, edge, index)
+        for node in graph.nodes:
+            if node.id in {edge.from_, edge.to}:
+                continue
+            cx, cy = frame.pos[node.id]
+            hw, hh = frame.sizes[node.id][0] / 2, frame.sizes[node.id][1] / 2
+            if any(
+                _segment_hits_box(x1, y1, x2, y2, cx, cy, hw, hh)
+                for (x1, y1), (x2, y2) in zip(points, points[1:], strict=False)
+            ):
+                hits.append((index, node.id))
+                break
+    return hits
+
+
+def test_no_edge_passes_through_an_unrelated_box() -> None:
+    """**这条是用户报的那个问题**：线条不许从别的框上穿过去。
+
+    以前是"两个框中心的直连"，斜线必然压框；现在长边绕、回边走图下方，
+    这条断言就是把"不许压框"钉死在几何上（不是靠肉眼看截图）。
+    """
+    assert _edge_hits(_routing_graph()) == []
+
+
+def test_loop_back_edge_is_routed_under_every_node() -> None:
+    """循环回到循环头那条线：从右边出、绕到全图右侧、再从底下回到循环头下方。
+
+    直接往正下方出会被"同一列、排在自己下面的兄弟节点"挡住 —— 这正是截图里
+    那条斜线穿框的成因之一。这里同时锁方向和"确实低过所有框"。
+    """
+    graph = _routing_graph()
+    frame = c._frame(graph)
+    index = next(
+        i for i, e in enumerate(graph.edges) if e.from_ == "inc_i" and e.to == "loop"
+    )
+    route = frame.routes[index]
+    assert route.exit_side == "right" and route.entry_side == "bottom"
+
+    dip = max(y for _x, y in route.points)
+    bottoms = [frame.pos[n.id][1] + frame.sizes[n.id][1] / 2 for n in graph.nodes]
+    assert dip > max(bottoms), f"回边走得太高（{dip}），会压到框"
+
+    channel = route.points[0][0]
+    assert channel > max(x for x, _y in frame.pos.values()), "回边没绕出最右侧的框"
+
+
+def test_same_level_edge_is_a_straight_vertical_drop() -> None:
+    """同层两节点（置假 → 加一）之间是一条竖直直连。
+
+    分层布局里一层占一列，所以同层的两个框必然上下对齐——直连就是一根竖线。
+    早先给它们绕了一条"缝里的走线"，画出来是个多余的小方框，看着像凭空多了
+    一个框；这条测试就是防止那个绕路被重新加回来。
+    """
+    graph = _routing_graph()
+    frame = c._frame(graph)
+    index = next(
+        i for i, e in enumerate(graph.edges) if e.from_ == "set_false2" and e.to == "inc_i"
+    )
+    route = frame.routes[index]
+    assert route.points == (), f"同层直连不该有拐点：{route.points}"
+    assert (route.exit_side, route.entry_side) == ("bottom", "top")
+
+    points = c._edge_points(frame, graph.edges[index], index)
+    assert len(points) == 2
+    (x1, _y1), (x2, _y2) = points
+    assert abs(x1 - x2) < 0.01, "同层边应该是一根竖线"
+
+
+def test_crossing_reduction_keeps_true_branch_above_false() -> None:
+    """重心迭代会重排同层，但**不许**把 True / False 的上下关系弄反。"""
+    odd_even = _fixture("odd_even")
+    positions = _positions(odd_even)
+    conditional = next(n for n in odd_even.nodes if n.kind.value == "CONDITION")
+    outgoing = {e.label: e.to for e in odd_even.edges if e.from_ == conditional.id}
+    assert positions[outgoing["True"]][1] < positions[outgoing["False"]][1]
+
+
+@pytest.mark.parametrize(
+    "name", ["circle_area", "factorial", "odd_even", "prime", "sum_to_n", "stack_bracket", "linked_max"]
+)
+def test_no_edge_is_drawn_as_a_diagonal(name: str) -> None:
+    """**所有边都必须是水平或竖直的**，一条斜线都不许有。
+
+    斜线才是"线条交叉、挡住"的真正来源：一条斜线要横穿好几个通道，
+    和谁相交全靠运气，读的人也没法顺着走。分支错层（True 往上、False 往下）
+    尤其容易退化成斜线 —— 那正是 ``prime`` 图上一次出现 5 条斜线的原因。
+
+    这个断言扫的是**画出来的几何**而不是 route 数据，所以连"没给 route 的边"
+    也一起管住：只要折线上出现一段既非水平也非竖直，就红。
+    """
+    graph = _fixture(name)
+    frame = c._frame(graph)
+    for index, edge in enumerate(graph.edges):
+        points = c._edge_points(frame, edge, index)
+        for (x1, y1), (x2, y2) in zip(points, points[1:], strict=False):
+            assert abs(x1 - x2) < 0.01 or abs(y1 - y2) < 0.01, (
+                f"{name} 的边 {edge.from_} → {edge.to} 有一段斜线："
+                f"({x1:.1f},{y1:.1f}) → ({x2:.1f},{y2:.1f})"
+            )
+
+
+def test_branch_labels_do_not_pile_up_on_the_shared_stub() -> None:
+    """两条分支边的标签不许叠在同一个位置 —— 这是 `True`/`False` 撞车的真实现场。
+
+    `cond → 偶数` 和 `cond → 奇数` 从同一个菱形出发，头一段水平线几乎是共用的：
+    一条 51px、一条 67px。按"最长水平段"挑，两个都挑中那段共用的小尾巴，
+    标签只差 8px，也就叠成一坨（图上看只剩一个 `False`）。
+    规则因此改成"靠目标框的那段水平线"，这里按当时的真实坐标钉住。
+    """
+    true_edge = [(574.0, 0.0), (625.0, 0.0), (625.0, -59.0), (672.0, -59.0)]
+    false_edge = [(574.0, 0.0), (641.0, 0.0), (641.0, 59.0), (672.0, 59.0)]
+
+    _d, tx, ty = c._polyline(true_edge)
+    _d, fx, fy = c._polyline(false_edge)
+
+    assert (tx, ty) == (648.5, -59.0)
+    assert (fx, fy) == (656.5, 59.0)
+    assert abs(ty - fy) > 80.0, "两个标签的纵向距离不够，会叠在一起"
+
+
+def test_a_short_last_segment_falls_back_to_the_longest_one() -> None:
+    """最后那段短到放不下字（< 12px）时退回最长的一段，别把标签挤到框边上。"""
+    points = [(0.0, 0.0), (200.0, 0.0), (200.0, 100.0), (205.0, 100.0)]
+    _d, mx, my = c._polyline(points)
+    assert (mx, my) == (100.0, 0.0)
+
+
+def test_labels_prefer_a_horizontal_segment() -> None:
+    """标签挂**水平**段，哪怕它不是最长的那段。
+
+    标签是横排文字放进一个横向胶囊里。挂在竖线上等于让线从文字中间穿过去，
+    还会和线糊在一起——`prime` 图上两个 `False` 就是这么叠在一条竖线上的。
+    所以：有水平段就挂水平段（取最长的），完全没有水平段才退回竖段并向右让开。
+    """
+    points = [(0.0, 0.0), (0.0, 200.0), (10.0, 200.0)]
+    _d, mx, my = c._polyline(points)
+    assert (mx, my) == (5.0, 200.0)
+
+
+def test_labels_step_aside_when_the_whole_run_is_vertical() -> None:
+    """整条边全是竖的（同层竖直通道）：标签向右让开半个胶囊，不压线。"""
+    _d, mx, my = c._polyline([(100.0, 0.0), (100.0, 200.0), (100.0, 260.0)])
+    assert my == 100.0  # 最长竖段（0→200）的中点
+    assert mx > 100.0 + 20.0  # 让开的距离足够放下文字胶囊
+
+
+def test_a_plain_two_point_edge_keeps_its_midpoint() -> None:
+    """两个点直连的边没有别的落脚点，标签就跨在线上，不为了"整齐"挪偏。"""
+    _d, mx, my = c._polyline([(0.0, 0.0), (0.0, 200.0)])
+    assert (mx, my) == (0.0, 100.0)

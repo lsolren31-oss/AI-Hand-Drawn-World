@@ -29,6 +29,7 @@ from typing import Any, NamedTuple
 import streamlit as st
 
 from interface import theme
+from ir.layout import Route, layered_routes
 
 __all__ = [
     "ascii_slug",
@@ -317,97 +318,28 @@ def _size_of(kind: str, scale: float = 1.0) -> tuple[float, float]:
     return w * scale, h * scale
 
 
-#: 坐标离群判据：任一坐标超过 ``_OUTLIER_ABS``，或偏离中位数 ``_OUTLIER_MAD_K`` 倍 MAD，
-#: 就认为这张图混入了"哨兵坐标"（占位值而不是真实像素），整图改用层次布局。
-#: 踩过的坑：sketch 通道补出来的 END 曾用 ``y=1e6`` 当"排最后"的标记，画布被拉成
-#: 112 万像素高，整张图缩成一条缝 —— 看起来像"识别彻底失败"。
-_OUTLIER_ABS = 50_000.0
-_OUTLIER_MAD_K = 20.0
+def _layout_of(graph: Any) -> tuple[dict[str, tuple[float, float]], dict[int, Any]]:
+    """坐标 + 走线，**一律**由 ``ir.layout.layered_routes`` 算。
 
+    以前有个"照用户坐标画"的分支：坐标看着正常就直接连直线。那个分支是斜线的
+    产地——IR 里的 ``position`` 只表达了"True 往上、False 往下"，同一层的两个框
+    y 不同，直连就是一条斜线；而斜线要横穿好几个横向通道，和谁相交全靠运气，
+    正是用户说的"线条交叉、挡住"。于是三件事一起解决：
 
-def _has_sentinel_coord(values: list[float]) -> bool:
-    """坐标里是否混进了哨兵值（1e6 这类占位，而不是像素坐标）。"""
-    if any(abs(v) > _OUTLIER_ABS for v in values):
-        return True
-    if len(values) < 4:  # 点太少时 MAD 不可靠，只信上面的绝对阈值
-        return False
-    ordered = sorted(values)
-    mid = ordered[len(ordered) // 2]
-    devs = sorted(abs(v - mid) for v in values)
-    mad = devs[len(devs) // 2]
-    if mad <= 0:  # 一半以上的点重合：不是离群，是"挤在一起"，另有判据处理
-        return False
-    limit = _OUTLIER_MAD_K * 1.4826 * mad
-    return any(abs(v - mid) > limit for v in values)
+    * 坐标：分层布局重排（画布页自己有编辑面，不依赖这里的 ``position``）；
+    * 走线：每条边给正交拐点，拐点落在层间空隙里（那里没有框）；
+    * 交叉：同层顺序按邻居重心排过，交叉数最小。
+
+    ``position`` 仍然留在 IR 里（契约字段），只是不再决定这张图怎么排 ——
+    它能表达的"视觉意图"，分层 + 重心排序一样表达得出来，而且可读。
+    """
+    lay = layered_routes(graph)
+    return lay.positions, lay.routes
 
 
 def _positions(graph: Any) -> dict[str, tuple[float, float]]:
-    """取坐标；退化（全 0 / 全同一点 / 混入哨兵值）时按拓扑层次重排。
-
-    手绘识别出的图 ``position`` 常常全是 0 —— 直接画会叠成一坨，
-    所以这里必须有兜底，而不是"让用户自己发现图糊了"。
-
-    三种情况都重排：
-    - 全部挤在 30px 以内（等于没坐标）；
-    - 混入哨兵值（某个轴跨度大到不可能是像素坐标）；
-    - 单点离群（一个坐标偏离中位数几十倍 MAD）—— 单个假坐标就够毁掉整张图。
-    """
-    raw = {
-        n.id: (float(n.position.get("x", 0.0)), float(n.position.get("y", 0.0)))
-        for n in graph.nodes
-    }
-    xs = [p[0] for p in raw.values()]
-    ys = [p[1] for p in raw.values()]
-    spread_x = (max(xs) - min(xs)) if xs else 0.0
-    spread_y = (max(ys) - min(ys)) if ys else 0.0
-    if len(raw) < 2 or (spread_x <= 30 and spread_y <= 30):
-        return _layered(graph)
-    if _has_sentinel_coord(xs) or _has_sentinel_coord(ys):
-        return _layered(graph)
-    return raw
-
-
-def _layered(graph: Any) -> dict[str, tuple[float, float]]:
-    """按 BFS 层次布局：入口在最左，逐层向右，同层向下排。"""
-    succ: dict[str, list[str]] = {}
-    pred_count: dict[str, int] = {n.id: 0 for n in graph.nodes}
-    for edge in graph.edges:
-        succ.setdefault(edge.from_, []).append(edge.to)
-        if edge.to in pred_count:
-            pred_count[edge.to] += 1
-
-    starts = [n.id for n in graph.nodes if n.kind.value == "START"] or [
-        nid for nid, cnt in pred_count.items() if cnt == 0
-    ]
-    if not starts and graph.nodes:
-        starts = [graph.nodes[0].id]
-
-    level: dict[str, int] = {}
-    queue: list[tuple[str, int]] = [(sid, 0) for sid in starts]
-    while queue:
-        node_id, depth = queue.pop(0)
-        if node_id in level:
-            continue
-        level[node_id] = depth
-        for nxt in succ.get(node_id, []):
-            queue.append((nxt, depth + 1))
-
-    # 环外孤立节点（不可达）单独排到最后一层，别丢
-    orphan_level = (max(level.values()) + 1) if level else 0
-    for node in graph.nodes:
-        level.setdefault(node.id, orphan_level)
-
-    buckets: dict[int, list[str]] = {}
-    for node in graph.nodes:
-        buckets.setdefault(level.get(node.id, 0), []).append(node.id)
-
-    x_gap, y_gap = 232.0, 118.0
-    out: dict[str, tuple[float, float]] = {}
-    for depth, ids in buckets.items():
-        offset = -(len(ids) - 1) * y_gap / 2
-        for idx, node_id in enumerate(ids):
-            out[node_id] = (depth * x_gap, offset + idx * y_gap)
-    return out
+    """只要坐标（大多数调用方只需要这个）。"""
+    return _layout_of(graph)[0]
 
 
 def _layout_scale(pos: dict[str, tuple[float, float]], edges) -> tuple[float, float]:
@@ -521,16 +453,102 @@ def _exit_point(
     return ax + dx * t * 1.02, ay + dy * t * 1.02
 
 
-def _segment(x1: float, y1: float, x2: float, y2: float) -> tuple[str, float, float]:
-    """返回 (直线 path d, 线段中点 x, 线段中点 y)。
+def _anchor(
+    cx: float, cy: float, size: tuple[float, float], side: str
+) -> tuple[float, float]:
+    """节点某个边上的锚点：``right`` / ``left`` / ``bottom`` / ``top``。"""
+    hw, hh = size[0] / 2, size[1] / 2
+    if side == "bottom":
+        return cx, cy + hh
+    if side == "top":
+        return cx, cy - hh
+    if side == "left":
+        return cx - hw, cy
+    return cx + hw, cy
 
-    以前这里画的是三次贝塞尔曲线：看着"柔"，但两条边挨得近时曲线会互相
-    穿插、绕出一团看不出谁接谁的花；改直线后"上→下"的方向感一眼就成立。
-    代价是 A→C 的长边可能从中间的 C 框上压过去 —— 认了：分层布局下这种
-    边本来就少，而"看不清走向"比"偶尔压一格"更耽误事。
+
+#: 标签挂在竖线上时向右让出的距离：够放下一个文字胶囊（最宽的 "False" 约 55px）
+_VERTICAL_LABEL_SHIFT = 30.0
+#: 水平段短到这个程度就放不下标签（约一个字的宽度），改用最长的那段
+_MIN_LABEL_SEGMENT = 12.0
+
+
+def _polyline(points: list[tuple[float, float]]) -> tuple[str, float, float]:
+    """一串点连成折线；标签挂在**靠近目标框的那段水平线**上。
+
+    三轮纠错，都出在标签位置：
+
+    * 放两点的几何中点上会撞别的框（截图里的 `False` 就压在节点头上）；
+    * 放"最长段"的中点会挂在**竖线**上——标签是横排文字，居中挂在竖线上等于
+      让线从文字中间穿过去；
+    * 于是改成"最长的**水平**段"，结果 `True` / `False` 两条分支又叠在一起了：
+      它们从同一个菱形出发，**头一段水平线几乎是共用的**（长度只差十几像素），
+      最长的那段正好是这段共用的小尾巴。
+
+    最终规则：取**最后一段水平线**，也就是紧贴目标框、标注"走这条分支"的那一段。
+    两条分支的目标框不同，标签自然分开，位置也正是读图的人想找的地方。
+    只有最后那段短到放不下字（< 12px）时才退回最长的那段。
+
+    完全没有水平段（纯竖直走线）时退回竖段，并向右让开半个标签的距离。
     """
-    d = f"M {x1:.1f},{y1:.1f} L {x2:.1f},{y2:.1f}"
-    return d, (x1 + x2) / 2, (y1 + y2) / 2
+    d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in points)
+    best_h, mid_h = -1.0, points[0]
+    last_h = -1.0
+    mid_last = points[0]
+    best_v, mid_v = -1.0, points[0]
+    for (x1, y1), (x2, y2) in zip(points, points[1:], strict=False):
+        length = math.hypot(x2 - x1, y2 - y1)
+        mid = ((x1 + x2) / 2, (y1 + y2) / 2)
+        if abs(y2 - y1) <= 0.01:
+            if length > best_h:
+                best_h, mid_h = length, mid
+            last_h, mid_last = length, mid
+        elif length > best_v:
+            best_v, mid_v = length, mid
+    if last_h >= _MIN_LABEL_SEGMENT:
+        return d, mid_last[0], mid_last[1]
+    if best_h >= 0:
+        return d, mid_h[0], mid_h[1]
+    if len(points) > 2:
+        # 走线出来的边可以整体是竖的（同层竖直通道），标签向右让开，别被线穿过。
+        return d, mid_v[0] + _VERTICAL_LABEL_SHIFT, mid_v[1]
+    # 两个点直连的边没有别的落脚点，就让标签跨在线上——挪开反而偏得没道理。
+    return d, mid_v[0], mid_v[1]
+
+
+def _routed_points(
+    route: Route,
+    ax: float,
+    ay: float,
+    asize: tuple[float, float],
+    bx: float,
+    by: float,
+    bsize: tuple[float, float],
+) -> list[tuple[float, float]]:
+    """把 ``Route`` 展开成一串点：出点 → 拐点 → 入点。"""
+    start = _anchor(ax, ay, asize, route.exit_side)
+    end = _anchor(bx, by, bsize, route.entry_side)
+    return [start, *route.points, end]
+
+
+def _edge_points(frame: _Frame, edge: Any, index: int) -> list[tuple[float, float]]:
+    """一条边画出来的折点。有走线就照着拐点走，没有就是两个端点连直线。
+
+    抽成函数是为了让"线到底压没压框"可被测试直接问到 —— 这是用户报的那类
+    "线条交叉、挡住内容"的唯一可靠回归方式。
+    """
+    ax, ay = frame.pos[edge.from_]
+    bx, by = frame.pos[edge.to]
+    route = frame.routes.get(index)
+    if route is not None:
+        return _routed_points(
+            route, ax, ay, frame.sizes[edge.from_], bx, by, frame.sizes[edge.to]
+        )
+    aw, ah = frame.sizes[edge.from_]
+    bw, bh = frame.sizes[edge.to]
+    x1, y1 = _exit_point(ax, ay, bx, by, aw / 2, ah / 2)
+    x2, y2 = _exit_point(bx, by, ax, ay, bw / 2, bh / 2)
+    return [(x1, y1), (x2, y2)]
 
 
 class _Frame(NamedTuple):
@@ -543,6 +561,7 @@ class _Frame(NamedTuple):
     vb_w: float
     vb_h: float
     shrink: float
+    routes: dict[int, Route] = {}
 
 
 def _frame(graph: Any) -> _Frame:
@@ -551,14 +570,25 @@ def _frame(graph: Any) -> _Frame:
     抽出来是为了让"这张图有多宽"能被别处问到 —— 图比容器宽的时候要提示
     "左右拖动查看"，不然右侧节点被裁一半，看着像渲染坏了。
     """
-    pos = _positions(graph)
+    pos, routes = _layout_of(graph)
     spread, shrink = _layout_scale(pos, graph.edges)
     if spread != 1.0:
         pos = {nid: (x * spread, y * spread) for nid, (x, y) in pos.items()}
+        routes = {
+            index: Route(
+                route.exit_side,
+                route.entry_side,
+                tuple((x * spread, y * spread) for x, y in route.points),
+            )
+            for index, route in routes.items()
+        }
     sizes = {n.id: _size_of(n.kind.value, shrink) for n in graph.nodes}
 
     xs = [pos[n.id][0] for n in graph.nodes]
     ys = [pos[n.id][1] for n in graph.nodes]
+    # 绕行的拐点（回边会走到图下方）也算进画布，否则线被裁在边界外
+    xs += [x for route in routes.values() for x, _y in route.points]
+    ys += [y for route in routes.values() for _x, y in route.points]
     # 上下留白够放节点 id 标签即可，留太多会把图压成一条细线
     pad_x, pad_y = NODE_W * shrink * 0.7, NODE_H * shrink * 0.95
     min_x, max_x = min(xs) - pad_x, max(xs) + pad_x
@@ -571,6 +601,7 @@ def _frame(graph: Any) -> _Frame:
         vb_w=max(max_x - min_x, 320.0),
         vb_h=max(max_y - min_y, 200.0),
         shrink=shrink,
+        routes=routes,
     )
 
 
@@ -666,16 +697,10 @@ def graph_svg(
     ]
 
     # ---- 边 ----
-    for edge in graph.edges:
+    for index, edge in enumerate(graph.edges):
         if edge.from_ not in pos or edge.to not in pos:
             continue  # 悬空边：结构校验会拦，但草稿态可能出现，渲染时直接跳过
-        ax, ay = pos[edge.from_]
-        bx, by = pos[edge.to]
-        aw, ah = sizes[edge.from_]
-        bw, bh = sizes[edge.to]
-        x1, y1 = _exit_point(ax, ay, bx, by, aw / 2, ah / 2)
-        x2, y2 = _exit_point(bx, by, ax, ay, bw / 2, bh / 2)
-        d, mx, my = _segment(x1, y1, x2, y2)
+        d, mx, my = _polyline(_edge_points(frame, edge, index))
 
         guessed = bool(getattr(edge, "inferred", None))
         touches_current = highlight in {edge.from_, edge.to} if highlight else False
