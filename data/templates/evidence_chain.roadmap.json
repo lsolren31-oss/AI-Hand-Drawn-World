@@ -1,0 +1,40 @@
+{
+  "title": "证据链图",
+  "subtitle": "样本 → 实验 → 数据 → 结论",
+  "footnote": "每一步都留下可追溯的证据与参数",
+  "width": 1680,
+  "print_cm": 17.0,
+  "style": "slate-band-block-numeral",
+  "panels": [
+    {"title": "质量控制", "subtitle": "QC", "kind": "case", "accent": "orange",
+     "bullets": ["空白对照", "平行样", "内参"]},
+    {"title": "归档要求", "subtitle": "Archive", "kind": "list", "accent": "blue",
+     "bullets": ["原始图", "统计表", "分析代码"]}
+  ],
+  "columns": [
+    {"title": "证据链", "subtitle": "Evidence", "accent": "blue"}
+  ],
+  "rows": [
+    {"number": 1, "title": "样本获取", "subtitle": "Sample",
+     "cells": [{"steps": [{"icon": "tube", "label": "采样"}, {"icon": "freezer", "label": "保存"}], "chips": ["来源可追溯"]}],
+     "note": {"title": "记录", "items": ["编号", "时间", "批次"], "accent": "blue"}},
+    {"number": 2, "title": "前处理", "subtitle": "Prepare",
+     "cells": [{"steps": [{"icon": "balance", "label": "称量"}, {"icon": "vortex", "label": "混匀"}], "chips": ["统一条件"]}],
+     "note": {"title": "参数", "items": ["温度", "转速"], "accent": "blue"}},
+    {"number": 3, "title": "核心实验", "subtitle": "Assay",
+     "cells": [{"steps": [{"icon": "flask", "label": "反应"}, {"icon": "incubator", "label": "孵育"}], "chips": ["主实验"]}],
+     "note": {"title": "参数", "items": ["浓度", "时长", "重复数"], "accent": "blue"}},
+    {"number": 4, "title": "检测分析", "subtitle": "Measure",
+     "cells": [{"steps": [{"icon": "spectro", "label": "检测"}, {"icon": "graph_line", "label": "分析"}], "chips": ["原始数据"]}],
+     "note": {"title": "导出", "items": ["曲线", "统计表"], "accent": "blue"}},
+    {"number": 5, "title": "结论输出", "subtitle": "Conclude",
+     "cells": [{"steps": [{"icon": "computer", "label": "汇总"}, {"icon": "graph_bar", "label": "结论"}], "chips": ["可复核"]}],
+     "note": {"title": "归档", "items": ["图", "表", "代码"], "accent": "blue"}}
+  ],
+  "footer": {
+    "left_title": "质控", "left_bullets": ["空白", "重复", "内参"],
+    "center": "证据闭环",
+    "right_title": "产出", "right_bullets": ["图", "表", "报告"],
+    "accent": "blue"
+  }
+}

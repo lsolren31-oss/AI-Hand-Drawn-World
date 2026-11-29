@@ -18,6 +18,7 @@ import re
 from itertools import combinations
 from typing import Any
 
+from config import get_settings
 from inputs.edge_detector import _LABEL_MAP, detect_edges
 from inputs.image_processor import ImageProcessError, _cv2, preprocess
 from inputs.shape_detector import (
@@ -599,6 +600,11 @@ def _augment_with_text(
     geometry_nodes = sum(1 for shape in shapes if shape.kind != "arrow")
     if recognizer is None or geometry_nodes >= _MIN_GEOMETRY_NODES:
         return binary, shapes, False
+    if get_settings().vlm_ready:
+        # 配了 VLM 就不在这里跑 OCR：CV 拓扑救不回来时反正要换 VLM 通道，
+        # OCR 补的节点会连 CV 结果一起被丢掉——而纯 CPU paddle 跑整图 OCR
+        # 的那几分钟是实打实计在「读图」步骤头上的。VLM 不可用才回退到补节点。
+        return binary, shapes, False
     try:
         regions = recognizer.recognize_regions(processed.corrected)
     except OCRError as exc:
@@ -994,25 +1000,38 @@ def _reading_to_payload(reading: Any, positions: list[tuple[int, int, int, int]]
 
 
 def _to_graph_from_reading(
-    reading: Any, processed: Any, recognizer: TextRecognizer | None, domain: Domain
+    reading: Any,
+    processed: Any,
+    recognizer: TextRecognizer | None,
+    domain: Domain,
+    report: dict[str, Any] | None = None,
 ) -> FlowGraph:
     """VLM 通道：读数 → 对齐位置 → IR。结构不合法就报错，不硬凑。"""
-    from inputs.vlm_reader import align_positions
+    from inputs.vlm_reader import align_positions, best_similarity
 
+    _binary, shapes = _select_binary(processed)
+    hints = _text_hint_boxes(getattr(processed, "binary", None))
+    # OCR 只是位置参照，而纯 CPU paddle 跑一次整图 OCR 以分钟计：CV 的墨迹证据
+    # （真实轮廓 + 文字块）够给节点定位时就不跑它，证据太少才回退整图 OCR。
+    free_evidence = [s for s in shapes if getattr(s, "contour", None) is not None]
     regions: list[Any] = []
-    if recognizer is not None:
+    if recognizer is not None and len(free_evidence) + len(hints) < max(4, len(reading.nodes) // 2):
         try:
             regions = recognizer.recognize_regions(processed.corrected)
         except OCRError as exc:  # OCR 只是位置参照，失败不影响主流程
             logger.warning("OCR 位置参照不可用：%s", exc)
-    _binary, shapes = _select_binary(processed)
+    else:
+        logger.info(
+            "位置证据足够（%d 轮廓 + %d 文字块），跳过整图 OCR",
+            len(free_evidence), len(hints),
+        )
 
     positions, aligned = align_positions(
         reading,
         regions,
         shapes,
         processed.corrected.shape,
-        hints=_text_hint_boxes(getattr(processed, "binary", None)),
+        hints=hints,
     )
     payload = _reading_to_payload(reading, positions, domain)
 
@@ -1066,7 +1085,67 @@ def _to_graph_from_reading(
         len(graph.nodes), len(graph.edges), fabricated, tails,
         split_nodes, split_edges, sum(aligned), len(aligned),
     )
+    _fill_report(report, reading, regions, fabricated, confidence, best_similarity)
     return graph
+
+
+#: 模型自评分低于这个值的节点算"这一格没看清"，值得让人核对。
+#: 0.7 不是拍出来的：读对的中文标签普遍报 0.85~0.98，读错的报 0.3~0.6；
+#: 阈值再高会把正常标签也列进来，清单就没人看了。
+_LOW_CONFIDENCE = 0.7
+
+#: 与 OCR 的最佳相似度低于这个值时，认为"两条路读法不一致"。
+#: 手写连笔时 OCR 常把整串读花（实测「是否安装校验」→「星否安装控验」，相似度 0.5），
+#: 所以这个数只用来**挑可疑格子**，不用来判对错 —— 定论始终是人在校正页下。
+_DISAGREE = 0.55
+
+
+def _fill_report(
+    report: dict[str, Any] | None,
+    reading: Any,
+    regions: list[Any],
+    fabricated: int,
+    confidence: float,
+    best_similarity: Any,
+) -> None:
+    """把"这次读得有多可靠"写进调用方给的 dict（不传就什么都不做）。
+
+    为什么要这份东西：识别结果本身只有一条 ``needs_review=True``，用户点进校正页
+    面对二三十个框，不知道该看哪几格。这里把**最可疑的几格**点名出来 ——
+    模型自己没把握的、以及 OCR 与模型读法差得远的 —— 复核就从"全都看一遍"
+    变成"看这 3 个"。
+
+    ``report`` 是调用方的可变 dict，不是返回值：这条链路的返回值冻结在
+    ``FlowGraph`` 上（A9 契约），多出来的诊断信息只能走侧信道。
+    """
+    if report is None:
+        return
+
+    texts = [str(getattr(region, "text", "")) for region in regions or []]
+    low: list[dict[str, Any]] = []
+    disagree: list[dict[str, Any]] = []
+    for node in reading.nodes:
+        label = getattr(node, "label", "")
+        if getattr(node, "confidence", 1.0) < _LOW_CONFIDENCE:
+            low.append({"label": label, "confidence": round(float(node.confidence), 2)})
+        if texts:
+            score = best_similarity(label, texts)
+            if score < _DISAGREE:
+                # 只记相似度最高的那条 OCR 读法，方便人对照"模型说 A、OCR 说 B"
+                closest = max(texts, key=lambda t: best_similarity(label, [t]))
+                disagree.append({"label": label, "ocr": closest, "score": round(score, 2)})
+
+    report.update(
+        {
+            "mode": "vlm",
+            "nodes": len(reading.nodes),
+            "edges": len(reading.edges),
+            "fabricated": fabricated,
+            "confidence": max(0.2, round(confidence, 2)),
+            "low": low,
+            "disagree": disagree,
+        }
+    )
 
 
 
@@ -1087,14 +1166,130 @@ def _relayout(graph: FlowGraph) -> FlowGraph:
             node.position["y"] = float(point[1])
     return graph
 
-def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
+
+#: 占位标签：`_build_node` 在"框认出来了、字没读到"时写的 `节点N`。
+_PLACEHOLDER_LABEL = re.compile(r"^节点\d+$")
+
+
+def _labels_are_placeholders(graph: FlowGraph) -> bool:
+    """整张图的文字是否全是 `节点N` 编号 —— 即**一个字都没读到**。
+
+    为什么要单独判：这种图"结构完全合法"，边的走向也对，一路校验全过。
+    唯一的症状就是标签全是编号，而标签恰恰是用户唯一想从图里拿回来的东西。
+    实测一张 22 框的电子流程图（缺 paddleocr）：CV 用 0.2 秒"成功"返回，
+    节点全叫 `节点0…节点19`，用户看到的是自己画的流程图被读成一张空表。
+
+    只统计中间节点：起止点的 `开始` / `结束` 是形状推出来的，不是读出来的字。
+    """
+    labels = [
+        node.label.strip()
+        for node in graph.nodes
+        if node.kind.value not in ("START", "END")
+    ]
+    return bool(labels) and all(_PLACEHOLDER_LABEL.match(label) for label in labels)
+
+
+def _retry_with_vlm_when_unlabeled(
+    graph: FlowGraph,
+    processed: Any,
+    recognizer: TextRecognizer | None,
+    domain: Domain,
+    report: dict[str, Any] | None = None,
+) -> FlowGraph:
+    """CV 交出"全编号标签"的图时，改用 VLM 重读一遍。
+
+    为什么值得多等几十秒：CV 那条路读不到字时**不会失败**（框和连线都在），
+    所以 VLM 永远轮不到。旧行为是直接返回编号图，等于把"我没读到字"说成了
+    "你的图就长这样"。宁可慢，也不能把空表当识别结果。
+
+    VLM 不可用 / 也读不出来时**不抛错**：手绘"只画框不写字"是合法输入，
+    此时编号标签是如实反映（框在、字没有）。但要把这件事说清——
+    置信度压到地板 + 一条 error 日志，别让它看起来像一次成功的识别。
+    """
+    if not _labels_are_placeholders(graph):
+        return graph
+
+    reading, why = _try_vlm(processed.corrected)
+    if reading is None:
+        logger.error(
+            "这张图一个字都没读到：%d 个框的标签全是编号，视觉模型也没接上（%s）。"
+            "常见原因：没装 OCR（pip install -r requirements-cv.txt）或图太小；"
+            "装上 OCR、或配好 VLM_API_KEY 后重试。",
+            len(graph.nodes), why,
+        )
+        graph.provenance = Provenance(source="sketch", confidence=0.15, needs_review=True)
+        return graph
+
+    try:
+        vlm_graph = _to_graph_from_reading(reading, processed, recognizer, domain, report)
+    except SketchAdapterError as exc:
+        logger.error(
+            "CV 只认出框、字一个没读到；VLM 读到了 %d 个节点但还原不成合法流程（%s）。"
+            "这张图的标签仍是编号，别当成识别结果用。",
+            len(reading.nodes), str(exc).splitlines()[0],
+        )
+        graph.provenance = Provenance(source="sketch", confidence=0.15, needs_review=True)
+        return graph
+
+    logger.warning(
+        "CV 认出 %d 个框但一个字都没读到（标签全是编号），已改用 VLM 读图：%d 节点 / %d 边",
+        len(graph.nodes), len(reading.nodes), len(reading.edges),
+    )
+    return vlm_graph
+
+
+def _read_mode() -> str:
+    """读图偏好：``fast``（本地 CV+OCR，默认）/ ``accurate``（直接交给 VLM）。
+
+    读不到配置时按 fast 处理——这条链路不该因为配置模块出问题就整条挂掉。
+    """
+    try:
+        from config import get_settings
+
+        return (get_settings().sketch_read_mode or "fast").strip().lower()
+    except Exception:  # noqa: BLE001
+        return "fast"
+
+
+def to_graph(
+    image_bytes: bytes, domain: Domain, *, report: dict[str, Any] | None = None
+) -> FlowGraph:
     """整幅手绘图 → FlowGraph（needs_review=True，走人工校正页）。
 
     降级链：**先走 CV**（不需要网络、可离线），CV 明确失败且配置了 VLM 时才走 VLM。
     两条都失败时，异常里同时带上两边的失败原因，便于判断是输入质量还是模型能力问题。
+
+    例外：``SKETCH_READ_MODE=accurate``（现在的默认）时**先**试 VLM
+    （见下方"为什么不能只复核低分节点"）。
+
+    ``report`` 是可选的**诊断出参**：传一个 dict 进来，会填上这次用哪条通道、
+    多少个节点、哪些格子的文字存疑（见 ``_fill_report``）。界面靠它说
+    "去看这 3 格"，而不是让人对着三十个框从头核一遍。
     """
     processed = preprocess(image_bytes)
     recognizer = _safe_recognizer()
+
+    # 为什么不是"只把 OCR 读得不确定的节点拿去复核"：试过，判不出来。
+    # 同一张 602×911 的图上，读错的「星否安装校验」置信度 0.94，读对的「登录」只有 0.91——
+    # 分数高低和读得对不对没有对应关系（OCR 对"像字的错字"一样自信）。
+    # 既然分不出哪些可疑，就只能二选一：全用本地 OCR（快），或全用 VLM（准）。
+    if _read_mode() == "accurate":
+        reading, why = _try_vlm(processed.corrected)
+        if reading is None:
+            logger.warning("读图偏好=accurate，但 VLM 不可用（%s），退回本地识别", why)
+        else:
+            try:
+                graph = _to_graph_from_reading(
+                    reading, processed, recognizer, domain, report
+                )
+            except SketchAdapterError as exc:
+                logger.warning(
+                    "读图偏好=accurate，但 VLM 结果还原不成合法流程（%s），退回本地识别",
+                    str(exc).splitlines()[0],
+                )
+            else:
+                return _relayout(graph)
+
     try:
         graph = _to_graph_cv(processed, domain, recognizer)
     except SketchAdapterError as cv_error:
@@ -1106,10 +1301,30 @@ def to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph:
             str(cv_error).splitlines()[0], len(reading.nodes), len(reading.edges),
         )
         try:
-            graph = _to_graph_from_reading(reading, processed, recognizer, domain)
+            graph = _to_graph_from_reading(reading, processed, recognizer, domain, report)
         except SketchAdapterError as vlm_error:
             raise SketchAdapterError(
                 "图像处理与 VLM 读图都没能还原这张流程图",
                 [f"CV：{cv_error}", f"VLM：{vlm_error}"],
             ) from vlm_error
-    return _relayout(graph)
+        return _relayout(graph)
+
+    # CV 没抛错 ≠ 读到了东西：框和连线都在、字一个没读到时它照样"成功"。
+    # 这一步把那种图交给 VLM 再读一次（见 _retry_with_vlm_when_unlabeled）。
+    graph = _relayout(
+        _retry_with_vlm_when_unlabeled(graph, processed, recognizer, domain, report)
+    )
+    if report is not None and "mode" not in report:
+        # 一路走完 CV、也没触发"全编号标签"重读：如实标成 CV 通道。
+        report.update(
+            {
+                "mode": "cv",
+                "nodes": len(graph.nodes),
+                "edges": len(graph.edges),
+                "fabricated": 0,
+                "confidence": graph.provenance.confidence,
+                "low": [],
+                "disagree": [],
+            }
+        )
+    return graph

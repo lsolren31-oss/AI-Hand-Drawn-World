@@ -3,18 +3,34 @@
 # 跑形状/连线/预处理只需 numpy + opencv（不装 paddle 也能跑，OCR 用例会自动 skip）：
 #   pip install "numpy<2" "opencv-python-headless>=4.9,<5"
 #
-# 要跑 OCR 真模型才需要 paddle。注意两条硬约束：
-#   1) paddle 只支持 numpy<2，而主 venv 常见是 numpy 2.x —— 别装进主 venv；
-#   2) 装 paddle 时 pip 可能顺手升级 numpy/opencv，把已装好的 cv2 搞坏
-#      （表现为 IndexError: too many indices 或 DLL 加载失败）。
-# 推荐单独建环境，与手绘环境隔离：
+# 要跑 OCR 真模型才需要 paddle。三条实测结论（Win10 / py3.13 / CPU，2026-11）：
+#   1) **已可装进主 venv**。paddle 3.x 支持 numpy 2.x（实测降到 2.3.5 后 cv2/pandas
+#      全部正常）；只有 2.x 才卡 numpy<2。原文"别装进主 venv"已过时。
+#   2) **opencv 会打架**。paddlex 硬性依赖 opencv-contrib-python，与 headless 是同一个
+#      cv2 模块，两个都装会版本错乱/ DLL 冲突。先卸 headless 再装 paddleocr，
+#      最终只保留 contrib（功能是 headless 的超集）。
+#   3) **装之前先停掉跑着的界面**。cv2.pyd 被 streamlit 进程占用时 pip 删不掉它，
+#      会以一条看不出所以然的 OSError 整批回滚（safe-delete 报 trash-failed）。
+#
+# 镜像源：pip 在本机对清华源解析不出任何包（连 httpx 都报 from versions: none，
+# 但 curl 打同一页面是 200），用阿里源装依赖；
+# 大文件（paddlepaddle 104 MB）反而用清华源 curl 直下更快（20 秒 vs 3 分钟以上）。
+#
+# 想隔离环境也可以（代价是主应用用不到它）：
 #   py -3.12 -m venv .venv-ocr && .venv-ocr\Scripts\python.exe -m pip install -r requirements-cv.txt
 # ---------------------------------------------------------------
 
-numpy>=1.24,<2            # paddle 要求 numpy<2
+numpy>=1.24,<3            # paddle 3.x 已支持 numpy 2.x（实测 2.3.5 可用）
 # 用 headless：本项目只做文件级图像处理，没有 cv2.imshow / waitKey 之类 GUI 调用，
-# 也避免在 CI/无桌面环境缺少 GUI 依赖。opencv-python 与 opencv-python-headless
-# 提供同一个 cv2 模块，**只能装一个**——两个都装会出现版本错乱与 DLL 冲突。
-opencv-python-headless>=4.9,<5   # 预处理 / 透视矫正（B8）
-paddlepaddle>=2.6,<3      # 推理引擎
-paddleocr>=2.8,<3         # 文字识别（B10）
+# 也避免在 CI/无桌面环境缺少 GUI 依赖。
+# **注意**：paddlex 硬性要求 opencv-contrib-python，与 headless 提供同一个 cv2 模块，
+# 两个都装会版本错乱/ DLL 冲突。装 paddleocr 时要么让它顶掉 headless，要么反过来。
+# 本项目实测做法：先 `pip uninstall -y opencv-python-headless`，再装 paddleocr
+# （它会带 opencv-contrib-python），最后 `pip install opencv-python-headless` 会冲突，
+# 所以**只保留 contrib**——代码只用到 imread/imwrite/resize 等，两者行为一致。
+opencv-python-headless>=4.9,<5   # 预处理 / 透视矫正（B8）；装完 paddle 后可能被 contrib 顶掉
+# Python 3.13 上只能装 3.x：2.x 没有 cp313 的 wheel。代码两套 API 都兼容（见 text_recognizer）。
+# 实测（Win10 / CPU / py3.13）：paddlepaddle 3.3.1 + paddleocr 3.7.0 可用，
+# 模型 PP-OCRv6_medium 首次自动下载到 ~/.paddlex/official_models，之后离线可用。
+paddlepaddle>=3.0,<4      # 推理引擎
+paddleocr>=3.0,<4         # 文字识别（B10）；依赖 paddlex，走阿里源装得快

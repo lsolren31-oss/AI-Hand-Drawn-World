@@ -33,7 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "ui_mode": "dark",          # 配色：dark / light
     "service": None,            # 默认 MockAppService（= 真实门面 + 兜底），由 app.py 注入
     "graph": None,              # 当前编辑/预览的 FlowGraph
-    "graph_origin": "empty",    # text / image / code / manual / project / draft / builder
+    "graph_origin": "empty",    # text / image / code / manual / project / draft
     "issues": None,             # list[Issue]，None 表示还没校验过
     "result": None,             # ExecutionResult
     "cursor": 0,                # 回放游标（0 基）
@@ -43,16 +43,18 @@ DEFAULTS: dict[str, Any] = {
     "editor_nodes": [],         # 校正页节点表的原始数据
     "editor_edges": [],         # 校正页边表的原始数据
     "editor_dirty": False,      # 表格改过但还没重建图
-    "builder_nodes": [],        # 搭建器累积的节点 dict
-    "builder_edges": [],        # 搭建器累积的边 dict
-    "builder_name": "",         # 搭建器里的工作流名
     "play_speed": "中",         # 回放速度：慢 / 中 / 快
     "test_report": None,        # TestReport（报告页生成后缓存）
-    "code": "",                 # 生成的 Python 代码
+    "code": "",                 # 生成的代码（语言见 code_lang）
+    "code_lang": "",            # 上面那段代码是哪个目标语言（python / c / cpp / …）
     "impl_report": None,        # 补全实现的报告（engines.implementer.ImplementReport）
+    "quiz": None,               # 自动出的卷子（engines.quiz.Quiz）
+    "quiz_answers": {},         # 卷子里的作答：qid → 用户填的字符串
     "flash": "",                # 一次性提示（页面切换后展示）
     "board_stamp": 0,           # 画板最近一次「生成」的时间戳（用于去重）
     "board_warnings": [],       # 画板转 IR 时的自动补齐说明
+    "settings_rev": 0,          # 设置页输入框的"代"：保存后 +1，让输入框按新配置重建
+    "settings_probe": None,     # 「测试连接」的结果 (tone, detail)
 }
 
 
@@ -92,6 +94,14 @@ def set_graph(graph_obj: FlowGraph | None, *, origin: str = "manual") -> None:
     """
     st.session_state["graph"] = graph_obj
     st.session_state["graph_origin"] = origin
+    # 后台任务也跟着图走：换图时还留着一个跑在旧图上的任务，它跑完会把
+    # "上一张图的回放"写进会话，页面却拿新图去高亮 —— 比不跑更糟。
+    from interface import runner  # 延迟 import：runner 会反向 import state（跳转用）
+
+    runner.cancel("exec")
+    runner.clear("exec")
+    runner.clear("read")
+    runner.clear("gen")
     st.session_state["issues"] = None
     st.session_state["result"] = None
     st.session_state["cursor"] = 0
@@ -99,8 +109,12 @@ def set_graph(graph_obj: FlowGraph | None, *, origin: str = "manual") -> None:
     st.session_state["editor_dirty"] = False
     # 生成的代码 / 测试报告同样绑在"这张图"上：换图不清理，报告页会拿旧图的结果冒充新图
     st.session_state["code"] = ""
+    st.session_state["code_lang"] = ""
     st.session_state["test_report"] = None
     st.session_state["impl_report"] = None
+    # 卷子同样绑在"这张图"上：换图还留着旧题，判分就会拿新图去跑旧条件，答案对不上
+    st.session_state["quiz"] = None
+    st.session_state["quiz_answers"] = {}
     if graph_obj is None:
         st.session_state["project_id"] = ""
         st.session_state["project_name"] = ""
@@ -110,8 +124,6 @@ def clear_graph() -> None:
     set_graph(None, origin="empty")
     st.session_state["editor_nodes"] = []
     st.session_state["editor_edges"] = []
-    st.session_state["builder_nodes"] = []
-    st.session_state["builder_edges"] = []
 
 
 def goto(url_path: str) -> None:

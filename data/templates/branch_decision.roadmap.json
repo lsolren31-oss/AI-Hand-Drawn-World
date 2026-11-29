@@ -1,0 +1,47 @@
+{
+  "title": "分支决策图",
+  "subtitle": "筛查 · 鉴别 · 确认",
+  "footnote": "主诉 → 分层判断 → 分流 → 结论",
+  "width": 1680,
+  "print_cm": 17.0,
+  "style": "paper-matrix-pill-chip",
+  "panels": [
+    {"title": "入口条件", "subtitle": "Inputs", "kind": "case", "accent": "blue",
+     "bullets": ["主诉 / 样本", "基线检查"]},
+    {"title": "判断依据", "subtitle": "Criteria", "kind": "list", "accent": "orange",
+     "bullets": ["阈值", "影像", "标志物"]}
+  ],
+  "columns": [
+    {"title": "筛查", "subtitle": "Screen", "accent": "blue"},
+    {"title": "鉴别", "subtitle": "Differentiate", "accent": "orange"},
+    {"title": "确认", "subtitle": "Confirm", "accent": "green"}
+  ],
+  "rows": [
+    {"number": 1, "title": "初筛", "subtitle": "Step 1",
+     "cells": [
+       {"bullets": ["症状 / 样本采集"], "chips": ["入口"]},
+       {"bullets": ["快速检测"], "chips": ["分流"]},
+       {"bullets": ["阳性复核"], "chips": ["确认"]}
+     ],
+     "note": {"title": "入口标准", "items": ["主诉", "样本合格", "基线检查"], "accent": "blue"}},
+    {"number": 2, "title": "分流判断", "subtitle": "Step 2",
+     "cells": [
+       {"branch": {"question": "是否异常？", "yes": "进入鉴别", "no": "常规随访"}},
+       {"branch": {"question": "类别 A？", "yes": "路径 A", "no": "路径 B"}},
+       {"bullets": ["金标准验证"], "chips": ["确诊"]}
+     ]},
+    {"number": 3, "title": "处置", "subtitle": "Step 3",
+     "cells": [
+       {"bullets": ["随访计划"], "chips": ["阴性"]},
+       {"bullets": ["分层治疗"], "chips": ["阳性"]},
+       {"bullets": ["方案落地"], "chips": ["结论"]}
+     ],
+     "note": {"title": "闭环", "items": ["随访", "复评", "归档"], "accent": "green"}}
+  ],
+  "footer": {
+    "left_title": "排除条件", "left_bullets": ["禁忌", "样本不足"],
+    "center": "决策闭环",
+    "right_title": "产出", "right_bullets": ["诊断", "处置方案"],
+    "accent": "purple"
+  }
+}

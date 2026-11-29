@@ -385,3 +385,74 @@ def test_app_service_execute_is_wired() -> None:
     assert result.success
     assert result.outputs == {"out_total": 15}
     assert len(result.events) == result.steps > 0
+
+
+# ==================== 进度回调（后台执行 / 界面进度条） ====================
+
+
+def test_on_event_pushes_every_failure_and_the_last_step() -> None:
+    """短图（步数少、跑得比节流窗口还快）也必须把每一步推出来。
+
+    节流是为了长循环省开销，不能顺手把"整个运行只有 6 步"也吃掉 ——
+    那样进度条会一直停在"第 1 步"，用户以为卡住了。
+    """
+    seen: list[int] = []
+    result = execute_graph(sum_to_n(), {"n": 5}, on_event=lambda event: seen.append(event.step))
+
+    assert seen, "既然给了回调就必须被调用"
+    assert seen[-1] == result.steps
+    assert seen == sorted(seen)
+
+
+def test_on_event_is_throttled_on_long_loops() -> None:
+    """长循环里回调次数必须远小于步数：每步跨线程一次比执行本身还贵。"""
+    seen = 0
+
+    def count(_event) -> None:
+        nonlocal seen
+        seen += 1
+
+    result = execute_graph(for_sum_graph(), {"n": 3000}, on_event=count)
+    assert result.success
+    assert result.steps > 5000, "这张图要真的跑出几千步，否则节流测不出来"
+    assert seen < result.steps / 4, f"回调 {seen} 次 / {result.steps} 步，节流没生效"
+
+
+def test_on_event_receives_the_failed_step_immediately() -> None:
+    """出错那一步不受节流限制：用户最需要第一时间看到"卡在哪"。"""
+    from ir.flow_ir import parse_graph as _parse
+
+    broken = _parse(
+        {
+            "domain": "flowchart",
+            "name": "除零",
+            "nodes": [
+                {"id": "s", "kind": "START"},
+                {"id": "nin", "kind": "INPUT", "params": {"var": "n"}},
+                {"id": "boom", "kind": "PROCESS", "params": {"assign": "x = 10 / n"}},
+                {"id": "out", "kind": "OUTPUT", "params": {"expr": "x"}},
+                {"id": "e", "kind": "END"},
+            ],
+            "edges": [
+                {"from": "s", "to": "nin"},
+                {"from": "nin", "to": "boom"},
+                {"from": "boom", "to": "out"},
+                {"from": "out", "to": "e"},
+            ],
+            "variables": {"n": {"type": "int", "default": 0}, "x": {"type": "int", "default": 0}},
+            "provenance": {"source": "text", "confidence": 1.0},
+        }
+    )
+
+    seen: list[str] = []
+    result = execute_graph(broken, {"n": 0}, on_event=lambda event: seen.append(event.status))
+
+    assert result.success is False
+    assert seen[-1] == "failed", "失败事件必须推出去，不能等下一个节流窗口"
+    assert "boom" in (result.error or "")
+
+
+def test_on_event_is_optional_and_old_calls_still_work() -> None:
+    """不传回调时行为与之前完全一致（CLI / 测试里大量这种调用）。"""
+    result = AppService().execute(sum_to_n(), {"n": 5})
+    assert result.success and result.steps == len(result.events)

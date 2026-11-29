@@ -180,7 +180,15 @@ class TextRecognizer:
         return sorted(regions, key=lambda r: (r.bbox[1], r.bbox[0]))
 
     def recognize_region(self, image: Any, bbox: tuple[int, int, int, int], pad: int = 4) -> str:
-        """识别指定包围盒内的文字（节点内文字提取）。"""
+        """识别指定包围盒内的文字（节点内文字提取）。
+
+        **刻意不放大**。试过把 60×80 的菱形框放大到短边 96px：同一块区域原尺寸直读
+        是「手机号校验」（全对），放大后变成「手机号校装」（错一个字）；另一个菱形
+        从「是否安装校验」直接变成空串。原因是插值把笔画糊了，检测框反而切歪。
+
+        小区域单独送 OCR 本来就比整页识别准——没有旁边几十个字干扰。要提升
+        小字识别率，正确方向是让用户给更大的图，而不是在这层做超分。
+        """
         x, y, w, h = bbox
         height, width = image.shape[:2]
         x0, y0 = max(0, x - pad), max(0, y - pad)

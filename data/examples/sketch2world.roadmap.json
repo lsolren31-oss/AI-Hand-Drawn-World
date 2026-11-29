@@ -1,0 +1,179 @@
+{
+  "title": "Sketch2World：从手绘逻辑到可执行程序",
+  "subtitle": "多通道解析 · 统一 IR · 逻辑门禁 · 可复现产物",
+  "width": 1680,
+  "print_cm": 17,
+  "style": "auto",
+  "panels": [
+    {
+      "kind": "case",
+      "accent": "blue",
+      "icon": "image",
+      "title": "输入与约束",
+      "subtitle": "Inputs",
+      "weight": 1.15,
+      "bullets": [
+        "手绘 · 纸笔草图拍照",
+        "文字 · 一句任意描述",
+        "代码 · 十门语言源码"
+      ]
+    },
+    {
+      "kind": "agent",
+      "accent": "blue",
+      "icon": "image",
+      "title": "手绘解析",
+      "subtitle": "Sketch → IR",
+      "bullets": [
+        "连通块聚类定位每格文字区域，再整图读结构与标签；两条读写通道谁认得多用谁。"
+      ],
+      "chips": ["笔画聚类", "视觉模型"]
+    },
+    {
+      "kind": "agent",
+      "accent": "green",
+      "icon": "doc",
+      "title": "语义解析",
+      "subtitle": "Text → IR",
+      "bullets": [
+        "模板与关键词先命中常见说法，未覆盖的再交给模型补全条件与循环边界。"
+      ],
+      "chips": ["模板库", "关键词", "模型补全"]
+    },
+    {
+      "kind": "agent",
+      "accent": "orange",
+      "icon": "gear",
+      "title": "代码反解析",
+      "subtitle": "Code → IR",
+      "bullets": [
+        "标准库 AST 与自写子集文法，只认控制流骨架；读不懂就报错并指到行号。"
+      ],
+      "chips": ["AST", "子集文法"]
+    },
+    {
+      "kind": "list",
+      "accent": "blue",
+      "icon": "db",
+      "title": "统一中间表示",
+      "subtitle": "FlowGraph",
+      "bullets": [
+        "节点 / 边 / 类型三角色",
+        "JSON Schema 强校验",
+        "拓扑重布局：入口在左",
+        "方言差异收进一张表"
+      ]
+    }
+  ],
+  "columns": [
+    { "title": "手绘通道", "accent": "blue", "subtitle": "Sketch" },
+    { "title": "文字通道", "accent": "green", "subtitle": "Text" },
+    { "title": "代码通道", "accent": "orange", "subtitle": "Code" }
+  ],
+  "rows": [
+    {
+      "number": 1,
+      "title": "感知解析",
+      "subtitle": "Perception",
+      "cells": [
+        {
+          "header": "手绘：",
+          "paragraphs": ["按节点尺寸上限聚类笔画连通块，先定位文字区域，不依赖 OCR 逐格认字。"],
+          "chips": ["阅读序配对", "OCR 兜底"]
+        },
+        {
+          "header": "文字：",
+          "paragraphs": ["模板与关键词先命中，未覆盖的说法再让模型切出有序步骤与条件分支。"],
+          "chips": ["模板命中", "意图补全"]
+        },
+        {
+          "header": "代码：",
+          "paragraphs": ["标准库 AST 加自写子集文法，只保留声明、分支、循环与输入输出。"],
+          "chips": ["10 门语言", "行号绑定"]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "结构归一",
+      "subtitle": "Normalization",
+      "cells": [
+        {
+          "header": "手绘：",
+          "paragraphs": ["不复刻稿纸坐标：一律按拓扑重布局，入口在左逐层向右，True 分支在上。"],
+          "chips": ["拓扑布局", "缺出口就近配对"]
+        },
+        {
+          "header": "文字：",
+          "paragraphs": ["描述切成有序步骤，再补全判定条件与循环上下界，缺的标成推断节点。"],
+          "chips": ["步骤序列", "边界补全"]
+        },
+        {
+          "header": "代码：",
+          "paragraphs": ["if / while / for 落到 CONDITION 与 LOOP 节点，每个节点保留源码行号。"],
+          "chips": ["骨架映射", "可回溯"]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "逻辑门禁",
+      "subtitle": "Validation",
+      "cells": [
+        {
+          "header": "手绘：",
+          "paragraphs": ["箭头判错会让图自相矛盾：按拓扑自洽性纠正，纠不回来直接报错。"],
+          "chips": ["可达性", "出边唯一"]
+        },
+        {
+          "header": "文字：",
+          "paragraphs": ["缺出口、多出边、分支未覆盖，逐条定位到具体节点与边，报告可引用。"],
+          "chips": ["节点级定位", "不静默降级"]
+        },
+        {
+          "header": "代码：",
+          "paragraphs": ["流程图表达不了的写法一次报全，并区分源码问题与表达能力边界。"],
+          "chips": ["责任划分", "一次报全"]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "执行产出",
+      "subtitle": "Execution",
+      "cells": [
+        {
+          "header": "手绘：",
+          "paragraphs": ["同一张图生成 Python 程序，逐步执行并回放，输入输出可复算。"],
+          "chips": ["代码生成", "执行回放"]
+        },
+        {
+          "header": "文字：",
+          "paragraphs": ["生成程序同时出自动用例，执行轨迹与原始描述逐句对齐。"],
+          "chips": ["用例生成", "轨迹对齐"]
+        },
+        {
+          "header": "代码：",
+          "paragraphs": ["多种语言画出同一张图、跑出同一个结果，往返一致性进 CI 门禁。"],
+          "chips": ["往返一致", "跨语言同图"]
+        }
+      ]
+    }
+  ],
+  "footer": {
+    "accent": "purple",
+    "left_title": "统一 IR 与诊断闭环",
+    "left_bullets": [
+      "三通道收敛到同一 FlowGraph，下游与输入通道无关",
+      "诊断按节点定位，失败一律报错，绝不静默降级",
+      "1512 条回归用例与 26 例畸变矩阵锁住边界"
+    ],
+    "center": "FlowGraph IR",
+    "right_title": "论文级可复现产物",
+    "right_bullets": [
+      "可执行程序 · 执行轨迹 · 诊断报告",
+      "矢量插图与实测数据，同一条命令复现"
+    ]
+  },
+  "footnote": "多通道输入 → 统一 IR → 逻辑门禁 → 执行回放 → 可复现产物"
+}

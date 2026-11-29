@@ -5,7 +5,7 @@
     python main.py ui
     # 等价于：streamlit run interface/app.py
 
-本文件只干四件事：**配置页面 → 注入主题 → 初始化服务与状态 → 挂六页路由**。
+本文件只干四件事：**配置页面 → 注入主题 → 初始化服务与状态 → 挂页面路由**。
 业务代码全在各自的页面文件里，这里不写任何识别 / 执行逻辑。
 
 ### 默认服务：真实引擎 + 兜底（D9 已切换）
@@ -34,15 +34,16 @@ st.set_page_config(
 
 from config import get_settings  # noqa: E402
 from interface import components as c  # noqa: E402
-from interface import state, theme  # noqa: E402
+from interface import runner, state, theme  # noqa: E402
 from interface.board_page import render as render_board  # noqa: E402
 from interface.editor_page import render as render_editor  # noqa: E402
 from interface.execution_page import render as render_execution  # noqa: E402
 from interface.mock_service import MockAppService  # noqa: E402
 from interface.project_io import OpenProjectError, open_project  # noqa: E402
 from interface.report_page import render as render_report  # noqa: E402
+from interface.roadmap_page import render as render_roadmap  # noqa: E402
+from interface.settings_page import render as render_settings  # noqa: E402
 from interface.upload_page import render as render_upload  # noqa: E402
-from interface.workflow_builder import render as render_builder  # noqa: E402
 from storage import project_store as store  # noqa: E402
 
 # ---------------------------------------------------------------- 服务选择
@@ -59,12 +60,16 @@ if st.session_state.get("service") is None:
 theme.inject(theme.current_mode())
 
 PAGES = [
+    # 技术路线图排第一、也是默认页：这是这套工具的主交付物（论文插图），
+    # 打开就在这里，不需要先穿过流程图那条链路。
+    ("技术路线图", "roadmap", ":material/schema:", render_roadmap, True),
+    ("上传 / 识别", "upload", ":material/upload_file:", render_upload, False),
     ("画板", "board", ":material/draw:", render_board, False),
-    ("上传 / 识别", "upload", ":material/upload_file:", render_upload, True),
     ("人工校正", "editor", ":material/edit_note:", render_editor, False),
-    ("工作流搭建", "builder", ":material/account_tree:", render_builder, False),
     ("执行回放", "execution", ":material/play_circle:", render_execution, False),
     ("诊断与报告", "report", ":material/description:", render_report, False),
+    # 设置放最后：它不进任何一条主链路，位置本身就在说"平时不用来"。
+    ("设置", "settings", ":material/settings:", render_settings, False),
 ]
 
 
@@ -75,8 +80,7 @@ def _sidebar_brand() -> None:
     c.render_html(
         '<div class="s2w-brand">'
         '<div class="s2w-mark">S2W</div>'
-        '<div><div class="s2w-brand-name">Sketch2World</div>'
-        '<div class="s2w-brand-sub">Hand-drawn → Logic</div></div>'
+        '<div class="s2w-brand-name">Sketch2World</div>'
         "</div>"
     )
 
@@ -94,50 +98,26 @@ def _sidebar_status() -> None:
     if fallback_count:
         service_cell += f" · 兜底 {fallback_count} 次"
 
+    # 只留三行：引擎与 LLM 一行、当前图一行、存档一行。置信度、待校正这些
+    # 各页自己会显示，侧栏再抄一遍就是重复信息 —— 也是"乱"的一半来源。
     rows = [
-        f"服务　 {service_cell}",
-        f"LLM　 <b>{'已配置' if settings.llm_ready else '未配置'}</b>",
+        f"{service_cell} · LLM {'已配置' if settings.llm_ready else '未配置'}",
     ]
-    if degradations:
-        # 只显示最近一次：演示时要能当场说出"刚才那次为什么退回了脚本"
-        rows.append(f"最近　 {c.esc(degradations[-1])}")
     if graph is None:
-        rows.append("当前图 <b>空</b>")
+        rows.append("当前图　<b>空</b>")
     else:
         review = " · 待校正" if graph.provenance.needs_review else ""
-        rows.append(f"当前图 <b>{c.esc(graph.name)}</b>")
-        rows.append(f"规模　 {len(graph.nodes)} 节点 / {len(graph.edges)} 边{review}")
-        rows.append(f"置信度 <b>{graph.provenance.confidence:.0%}</b>")
+        rows.append(f"<b>{c.esc(graph.name)}</b>{review}")
+        rows.append(f"{len(graph.nodes)} 节点 / {len(graph.edges)} 边")
     if st.session_state.get("project_id"):
-        rows.append(f"存档　 <b>{c.esc(st.session_state['project_id'])}</b>")
+        rows.append(f"存档　{c.esc(st.session_state['project_id'])}")
+    if not settings.llm_ready:
+        # 没 key 时指一下路：设置页是这件事唯一的入口，侧栏不提就没人知道
+        rows.append('没配 key　→ 左侧「设置」')
+    if degradations:
+        rows.append(f"最近　{c.esc(degradations[-1])}")
 
-    c.render_html(
-        '<div class="s2w-side-label">运行状态</div>'
-        f'<div class="s2w-side-card">{"<br>".join(rows)}</div>'
-    )
-
-
-def _sidebar_samples() -> None:
-    with st.expander("载入样例", expanded=state.graph() is None):
-        samples = {
-            "判断奇偶数（有分支）": "odd_even",
-            "累加 1 到 n（有循环）": "sum_to_n",
-            "判断素数（循环 + 嵌套分支）": "prime",
-            "求阶乘（连乘）": "factorial",
-            # 这三张专门用来看「数据结构」视图：执行回放时会画出栈 / 堆 / 链表
-            "括号匹配（栈 · 看结构）": "stack_bracket",
-            "大顶堆插入（堆 · 看结构）": "heap_insert",
-            "链表遍历（链表 · 看结构）": "linked_max",
-            "并行审批（工作流）": "diamond_parallel",
-        }
-        choice = st.selectbox("样例图", list(samples), label_visibility="collapsed")
-        if st.button("载入这份样例", width="stretch"):
-            from interface.mock_service import _load_fixture  # noqa: PLC0415 - 仅演示用
-
-            graph = _load_fixture(samples[choice])
-            state.set_graph(graph, origin="project")
-            st.toast(f"已载入「{graph.name}」", icon="✅")
-            st.rerun()
+    c.render_html(f'<div class="s2w-side-card">{"<br>".join(rows)}</div>')
 
 
 def _open_project(project_id: str) -> None:
@@ -181,20 +161,19 @@ def _sidebar_history() -> None:
 
 
 def _sidebar_footer() -> None:
-    c.render_html('<div class="s2w-side-label" style="margin-top:14px">快捷操作</div>')
     if st.button("清空当前图", width="stretch"):
         state.clear_graph()
         st.toast("已清空", icon="🧹")
         st.rerun()
-
-    st.caption("演示脚本：上传 → 校正 → 执行回放 → 报告导出")
 
 
 def build_sidebar() -> None:
     with st.sidebar:
         _sidebar_brand()
         _sidebar_status()
-        _sidebar_samples()
+        # 后台任务卡：正在跑的执行 / 读图。放在"当前图"下面、历史项目上面 ——
+        # 它答的是"现在有东西在跑吗"，属于状态，不属于操作。
+        runner.sidebar_status()
         _sidebar_history()
         _sidebar_footer()
 

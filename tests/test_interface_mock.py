@@ -29,6 +29,15 @@ PUBLIC_METHODS = (
     "implement",
     "generate_code",
     "generate_tests",
+    "check_roundtrip",
+    "minimize",
+    "build_quiz",
+    "grade_quiz",
+    "realize",
+    "prove",
+    "load_cases",
+    "save_cases",
+    "suggest_cases",
     "save_project",
     "load_project",
 )
@@ -72,6 +81,34 @@ def test_create_from_text_falls_back_to_minimal_graph() -> None:
     graph = MockAppService().create_from_text("随便说点什么", Domain.FLOWCHART)
     assert len(graph.nodes) >= 3
     assert graph.start_node is not None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("判断素数", "prime"),
+        ("累加 1 到 n", "sum_to_n"),
+        ("求阶乘", "factorial"),
+        # 下面三条是"数据结构视图"那几张图。侧栏的「载入样例」下拉撤掉之后，
+        # 文字通道是它们唯一的界面入口 —— 认不出来，回放页的栈/堆/链表就再也看不到了。
+        ("括号匹配", "stack_bracket"),
+        ("大顶堆插入", "heap_insert"),
+        ("链表遍历", "linked_max"),
+    ],
+)
+def test_text_recipes_reach_every_sample_graph(text: str, expected: str) -> None:
+    from interface.mock_service import _FLOWCHART_RECIPES, _match_recipe  # noqa: PLC0415
+
+    assert _match_recipe(text, _FLOWCHART_RECIPES) == expected
+
+
+def test_every_recipe_has_a_fixture_to_load() -> None:
+    """套路表里写了名字、fixtures 里没这张图 —— 那是"点了就报错"的定时炸弹。"""
+    from interface.mock_service import _TEXT_RECIPES, _load_fixture  # noqa: PLC0415
+
+    for recipe in _TEXT_RECIPES:
+        graph = _load_fixture(recipe.name)
+        assert graph.nodes, f"{recipe.name} 的样例图是空的"
 
 
 def test_create_from_workflow_domain_uses_workflow_nodes() -> None:
@@ -132,6 +169,89 @@ def test_generate_code_returns_text_without_raising() -> None:
     code = MockAppService().generate_code(graph)
     assert isinstance(code, str) and "def solve" in code
     assert "尚未就绪" not in code
+
+
+def test_check_roundtrip_delegates_to_real_gate() -> None:
+    """真门禁就绪时原样透传：默认服务下 ``sum_to_n`` 的往返必须真的通过。"""
+    service = MockAppService()
+    graph = service.create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    result = service.check_roundtrip(graph, "python")
+
+    assert result.status == "pass"
+    assert result.lines > 0 and result.skeleton
+    assert service.degradation_count == 0, "这条本来就是本地计算，不该走降级"
+
+
+def test_check_roundtrip_degrades_to_skipped_never_to_pass() -> None:
+    """后端炸了只能返回「没验成」。
+
+    给这条检查编一个 ``pass`` 比不检查更危险：页面会显示"一致"，
+    而实际上根本没人比过——这正是这门禁要防的那类静默错误。
+    """
+
+    class Broken(AppService):
+        def check_roundtrip(self, graph, language="python"):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    result = service.check_roundtrip(graph, "python")
+
+    assert result.status == "skipped"
+    assert "门面降级" in result.skip_reason
+    assert result.ok, "跳过不算红，但也不算验过（页面会显示「没验成」）"
+    assert service.degradation_count == 1
+
+
+def test_minimize_degrades_to_none_not_to_a_made_up_graph() -> None:
+    """缩图挂了只能说"没缩出来"。
+
+    这里编一张小图当结果是**有害**的：用户会拿这个子图去改代码，
+    编出来的图会把他带到与真正病灶无关的地方去。
+    """
+
+    class Broken(AppService):
+        def minimize(self, graph, inputs=None):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    assert service.minimize(graph) is None
+    assert service.degradation_count == 1
+
+
+def test_grade_quiz_degrades_to_not_graded_never_to_correct() -> None:
+    """判题器挂了不能算学生答对 —— 那等于骗人。"""
+
+    class Broken(AppService):
+        def grade_quiz(self, graph, question, answer):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    question = service.build_quiz(graph).questions[0]
+    verdict = service.grade_quiz(graph, question, "随便写")
+
+    assert verdict.ok is False
+    assert "门面降级" in verdict.detail
+    assert service.degradation_count == 1
+
+
+def test_build_quiz_degrades_by_raising_not_by_inventing_a_paper() -> None:
+    """出不了题就抛，不能编一份"看起来像题"的假卷子。
+
+    假卷子最坏：学生答对了判错、答错了判对，而且看上去一切正常。
+    """
+
+    class Broken(AppService):
+        def build_quiz(self, graph, *, count=3):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    with pytest.raises(RuntimeError):
+        service.build_quiz(graph)
+    assert service.degradation_count == 1
 
 
 def test_generate_tests_returns_structured_report() -> None:
@@ -244,3 +364,99 @@ def test_skeleton_code_is_honest_and_compiles() -> None:
     assert "骨架" in code
     assert "不是可执行结果" in code
     assert "请先看报告页的报错" in code
+
+
+def test_realize_degrades_to_none_not_to_a_fake_expansion() -> None:
+    """展开挂了只能说"没展开"，不能编一张图——用户会拿它去跑、去出码。"""
+
+    class Broken(AppService):
+        def realize(self, graph):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    assert service.realize(graph) is None
+    assert service.degradation_count == 1
+
+
+def test_prove_degrades_to_not_verified_never_to_realizable() -> None:
+    """编一个"可实现"是这条链路最坏的失败方式：用户会以为想法验过了。"""
+
+    class Broken(AppService):
+        def prove(self, graph, inputs=None):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    graph = MockAppService().create_from_text("累加 1 到 n", Domain.FLOWCHART)
+    proof = service.prove(graph)
+
+    assert proof.ok is False
+    assert proof.verdict == "没验成"
+    assert "门面降级" in proof.detail
+    assert service.degradation_count == 1
+
+
+def test_load_cases_degrades_by_raising_not_to_an_empty_list() -> None:
+    """空列表在调用方看来是"这个文件里没有用例"，而真实原因是后端挂了。
+
+    两者对用户的意义完全相反：一个让他去改文件，一个让他去查服务。
+    """
+
+    class Broken(AppService):
+        def load_cases(self, path):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    with pytest.raises(RuntimeError):
+        service.load_cases("x.cases.json")
+    assert service.degradation_count == 1
+
+
+def test_save_cases_degrades_by_raising_not_by_faking_a_path() -> None:
+    """返回一个假路径最坏：用户以为用例存下来了，关掉页面就没了。"""
+
+    class Broken(AppService):
+        def save_cases(self, path, cases, *, graph_name=""):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    with pytest.raises(RuntimeError):
+        service.save_cases("x.cases.json", [])
+    assert service.degradation_count == 1
+
+
+def test_suggest_cases_degrades_by_raising_not_to_an_empty_found() -> None:
+    """返回一个空的 ``Found`` 最坏：页面会写"每条分支都走过了"，而真相是后端没跑起来。
+
+    那不只是少给几条建议 —— 它把"没验过"说成了"不用验"，正是这条链路一直在防的事。
+    """
+
+    class Broken(AppService):
+        def suggest_cases(self, graph, cases=None, *, limit=60):  # noqa: ANN001, ANN201
+            raise RuntimeError("门面挂了")
+
+    service = MockAppService(backend=Broken())
+    with pytest.raises(RuntimeError):
+        service.suggest_cases(None)
+    assert service.degradation_count == 1
+
+
+def test_execute_lets_user_cancellation_through() -> None:
+    """用户点「■ 停止」不是故障：不许被兜底成"演示结果 + 一条降级记录"。
+
+    ``MockAppService.execute`` 的兜底是 ``except Exception``，而取消就是个 Exception ——
+    不显式放行的话，界面会收到一份"执行失败：ExecutionCancelled"的假结果，
+    还会把降级计数 +1，看起来像引擎坏了。
+    """
+    from engines.errors import ExecutionCancelled
+    from ir.flow_ir import load_graph
+
+    service = MockAppService(backend=AppService())
+    graph = load_graph("tests/fixtures/ir/sum_to_n.flow.json")
+
+    def stop(event):  # noqa: ANN001, ARG001
+        raise ExecutionCancelled("用户已停止")
+
+    with pytest.raises(ExecutionCancelled):
+        service.execute(graph, {"n": 3}, on_event=stop)
+    assert service.degradation_count == 0

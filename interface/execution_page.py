@@ -19,7 +19,7 @@ from typing import Any
 import streamlit as st
 
 from interface import components as c
-from interface import ds_view, state
+from interface import ds_view, runner, state
 from ir.flow_ir import FlowGraph
 
 __all__ = ["render"]
@@ -35,17 +35,22 @@ def render() -> None:
 
     c.hero(
         "执行回放",
-        "填好输入点执行，然后一步一步看它怎么走：当前节点在图上高亮，"
-        "变量是「执行后」的快照，不是增量。",
-        eyebrow="Step 03 · 执行",
-        grad="一步一步",
-        badges=[("逐步回放", "info"), ("失败会定位到那一步", "mute")],
+        "填好输入点执行，逐步看它怎么走：当前节点在图上高亮，变量是执行后的快照。",
+        meta=[("逐步回放", "mute"), ("失败定位到那一步", "mute")],
     )
 
     if graph is None:
-        c.empty_state("还没有可执行的图", "先到「上传 / 识别」或「工作流搭建」生成一张图")
+        c.empty_state("还没有可执行的图", "先到「上传 / 识别」生成一张图")
         if st.button("去上传页 →", type="primary"):
             state.goto("upload")
+        return
+
+    # 跑完的结果先收进来（在别的页面跑完、刚切回来的情形就走这条）
+    _consume()
+    # 还在跑就只画进度卡（watch_cards 自带轮询：跑完整页重画去收结果，
+    # 卡片不会定格在旧时间）。控制条上的"开始执行"此时点了也不会有第二个进程，
+    # 但摆出来会让人以为可以重来一次。
+    if runner.watch_cards("exec"):
         return
 
     _control_bar(svc, graph)
@@ -194,24 +199,54 @@ def _internal_variables(graph: FlowGraph, names: list[str]) -> None:
 
 
 def _execute(svc, graph: FlowGraph, values: dict[str, Any]) -> None:
-    """真正跑图。有 error 级问题只提示、不硬拦 —— 手绘试错阶段允许硬跑。"""
+    """真正跑图。有 error 级问题只提示、不硬拦 —— 手绘试错阶段允许硬跑。
+
+    **跑在后台线程里**（``runner``），原因写在那个模块的开头：脚本线程里一阻塞，
+    用户一切页就把这次运行打断，表现成"我跑的东西不见了"。
+    ``on_event=job.progress`` 让引擎每步推一次进度，侧栏与页内都能显示第几步。
+    """
     try:
         issues = svc.validate(graph)
     except Exception:  # noqa: BLE001 - 诊断失败不该挡住执行
         issues = []
     hard = [i for i in issues if getattr(i, "severity", "") == "error"]
+    st.session_state["exec_warning"] = f"执行前诊断到 {len(hard)} 个 error 级问题" if hard else ""
 
-    with c.working("正在跑这张图", "步数多时要几秒", steps=["填参数", "逐节点执行", "收事件流"]):
-        try:
-            result = svc.execute(graph, values)
-        except Exception as exc:  # noqa: BLE001 - 结构性错误也要给可读提示
-            st.error(f"执行失败：{type(exc).__name__}: {exc}")
-            return
+    runner.submit(
+        "exec",
+        runner.KIND_EXECUTE,
+        graph.name,
+        lambda job: svc.execute(graph, values, on_event=job.progress),
+    )
+    st.rerun()
 
+
+def _consume() -> None:
+    """把后台跑完的结果收进会话；没跑完就什么都不做。
+
+    这里必须判断``status``：取消和失败都不该把一份旧结果留在页面上，
+    否则用户看到的是"上一步的回放 + 这一句报错"，比没有更误导。
+    """
+    job = runner.take("exec")
+    if job is None:
+        return
+
+    view = job.snapshot()
+    if view.status == "cancelled":
+        st.session_state["result"] = None
+        st.warning("执行已停止（停在下一个节点前），本次没有结果。", icon="■")
+        return
+    if view.status == "failed":
+        st.session_state["result"] = None
+        st.error(f"执行失败：{view.error}", icon="🛑")
+        return
+
+    result = job.peek()
+    if result is None:
+        return
     st.session_state["result"] = result
     st.session_state["playing"] = False
     st.session_state["cursor"] = _initial_cursor(result)
-    st.session_state["exec_warning"] = f"执行前诊断到 {len(hard)} 个 error 级问题" if hard else ""
     st.rerun()
 
 
@@ -342,8 +377,9 @@ def _playback_body(graph: FlowGraph, result) -> None:
             label_visibility="collapsed",
         )
 
-    # 图整行铺开：这是演示时最该看清的东西
-    c.graph_canvas(graph, highlight=getattr(current, "node_id", None))
+    # 图整行铺开：这是演示时最该看清的东西。这里留着内部 id —— 回放时要和
+    # 下面的事件流对着认节点，框底下那行 cond / out_even 就是锚点。
+    c.graph_canvas(graph, highlight=getattr(current, "node_id", None), show_ids=True)
 
     # 栈 / 堆 / 链表也占整行：塞进右栏 1/3 宽会被压成一团方框
     _structures(graph, events, cursor)

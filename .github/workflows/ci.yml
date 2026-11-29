@@ -39,6 +39,12 @@ jobs:
         # 低于阈值 pytest 以非零码退出，CI 直接红。
         run: pytest -q --cov --cov-report=term-missing
 
+      - name: 往返一致性门禁（图 → 代码 → 图'）
+        # 单侧测试看不到的东西：生成器少一条边、读入器多补一个分支、目标语言把 <= 写成 <，
+        # 两边各自"没错"，错的是往返。任一「不一致」即非零退出；跳过会打印原因，
+        # 且必须与 tests/test_roundtrip.py 的白名单逐格对应（多一格少一格都红）。
+        run: python main.py roundtrip
+
       - name: 密钥泄露检查
         # 只拦高置信度特征：OpenAI/GitHub token 形态。命中即失败。
         # 注意：不要在这里用 grep 扫 .env.example，它本来就要展示变量名。

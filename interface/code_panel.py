@@ -25,10 +25,19 @@ from engines.code_targets import TARGETS, get_target
 from interface import components, run_panel, state
 from interface.components import ascii_slug
 
-__all__ = ["render"]
+__all__ = ["language_targets", "render"]
 
 #: 下拉里能选的目标语言（顺序 = 推荐顺序，Python 打头）
 _LANGUAGES = [target.name for target in TARGETS.values()]
+
+
+def language_targets() -> list:
+    """目标语言清单（``Target`` 对象，顺序 = 推荐顺序）。
+
+    报告页也要这一份 —— 两处各写一份清单，迟早出现"面板里有 JavaScript、
+    报告页里没有"。清单只在这里定义一次，界面层不必再去 import 引擎包。
+    """
+    return list(TARGETS.values())
 
 
 def _implement(svc, graph, key: str) -> object:

@@ -82,7 +82,7 @@
 - [x] D2 · C3 上传页（`upload_page.py`：图片 / 文字 / 手动建图三条入口；实时拍照入口已按需求移除）
 - [x] D3 · C4 人工校正页（`editor_page.py`：节点 / 边 / 变量三表 + 实时预览 + 结构体检）
 - [x] D4 · C6 执行可视化页（`execution_page.py`：单步 / 自动播放 / 失败事件定位）
-- [x] D5 · C5 表单式工作流搭建器（`workflow_builder.py`：加节点 + 连边 + 预览）
+- [x] D5 · C5 表单式工作流搭建器（~~`workflow_builder.py`~~；2026-11-29 该功能已整体移除，仅留历史记录）
 - [x] D6 · C7 诊断报告页 + 测试报告页（`report_page.py` 四页签）
 - [x] D7 · C9 三个案例素材收集（`assets/examples/cases.json` + `tests/fixtures/ir/`）
 - [x] D8 · C8 项目保存 / 加载（`storage/project_store.py`，修掉"刚存的排第二"）

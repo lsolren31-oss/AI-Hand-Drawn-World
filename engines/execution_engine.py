@@ -40,7 +40,9 @@ print(result.outputs, result.steps, len(result.events))
 
 from __future__ import annotations
 
+import time
 from collections import deque
+from collections.abc import Callable
 from typing import Any, Literal
 
 from engines.context import INTERNAL_PREFIX, StateContext
@@ -54,6 +56,10 @@ _BRANCH_KINDS = frozenset({NodeKind.CONDITION, NodeKind.WHILE, NodeKind.FOR})
 
 #: 触发 max_steps 时在报错里回显的最近节点数
 _TRACE_LIMIT = 20
+
+#: 进度回调的最小间隔（秒）。见 ``ProgramInterpreter.run`` 的说明：
+#: 每步跨线程推一次，在长循环里比执行本身还贵；50ms 是人眼看不出差别的下限。
+_PROGRESS_INTERVAL = 0.05
 
 _FOR_KEY_PREFIX = f"{INTERNAL_PREFIX}for_"
 
@@ -77,8 +83,27 @@ class ProgramInterpreter:
         self.max_events = max_events
 
     # ---------- 主流程 ----------
-    def run(self, inputs: dict[str, Any] | None = None) -> ExecutionResult:
-        """执行整张图。结构性错误抛异常，运行期错误进 ``ExecutionResult``。"""
+    def run(
+        self,
+        inputs: dict[str, Any] | None = None,
+        *,
+        on_event: Callable[[StepEvent], None] | None = None,
+    ) -> ExecutionResult:
+        """执行整张图。结构性错误抛异常，运行期错误进 ``ExecutionResult``。
+
+        ``on_event`` 是**逐步进度回调**，给"执行放到后台线程、界面从另一个线程
+        读进度"这种用法准备（见 ``interface/runner.py``）。不传就是原来的行为。
+
+        实现上两点必须守住：
+
+        1. **按时间节流**（50ms），不是每步都推。长循环 15 万步时，每步跨线程
+           一次比执行本身还贵；而人眼在 50ms 内看不出差别。
+        2. **失败步不节流**：``status != "success"`` 的事件立刻推出去。用户最需要
+           第一时间看到的就是"卡在哪一步"，让他多等一个节流窗口就是白等。
+
+        回调里抛出的异常会原样冒泡 —— 取消执行就是靠这个（回调 raise，引擎收尾，
+        调用方把状态记成"已取消"），不要在这里 try/except 吞掉。
+        """
         self._prepare()
 
         from config import get_settings  # 延迟到执行期，避免 import 时读 .env
@@ -94,6 +119,8 @@ class ProgramInterpreter:
         events: list[StepEvent] = []
         trace: deque[str] = deque(maxlen=_TRACE_LIMIT)
         truncated = False
+        #: 上一次推进度回调的时间戳（monotonic 秒），用于 ``emit`` 里的节流。
+        last_push = 0.0
 
         def emit(event: StepEvent) -> None:
             """记录一步。超过 ``max_events`` 后只计数不记录 —— 执行照常跑完。
@@ -102,11 +129,17 @@ class ProgramInterpreter:
             光事件就吃掉 69 MB，而且存活容器一多，GC 分代回收把总耗时从
             1.8s 拖到 12.7s（实测），页面会像卡死。
             """
-            nonlocal truncated
+            nonlocal truncated, last_push
             if len(events) < max_events:
                 events.append(event)
             elif not truncated:
                 truncated = True
+            if on_event is None:
+                return
+            now = time.monotonic()
+            if event.status != "success" or now - last_push >= _PROGRESS_INTERVAL:
+                last_push = now
+                on_event(event)
 
         current: Node | None = self.graph.start_node
         steps = 0
@@ -151,6 +184,12 @@ class ProgramInterpreter:
 
             emit(self._event(steps, current, ctx, produced=produced, next_id=next_id))
             current = None if next_id is None else self._node(next_id)
+
+        if on_event is not None and events:
+            # 收尾必推一次：整张图跑得比 50ms 节流窗口还快时，上面只在第一步推了
+            # 一次，界面会停在"第 1 步"然后直接跳成已完成 —— 看起来像进度条坏了。
+            # 重复推同一步对观察者无害（步数按 event.step 记，不是自增计数）。
+            on_event(events[-1])
 
         return ExecutionResult(
             success=True,
@@ -323,9 +362,12 @@ def execute_graph(
     *,
     registry: NodeRegistry | None = None,
     max_steps: int | None = None,
+    on_event: Callable[[StepEvent], None] | None = None,
 ) -> ExecutionResult:
     """便捷函数：``ProgramInterpreter(graph).run(inputs)`` 的等价写法。"""
-    return ProgramInterpreter(graph, registry=registry, max_steps=max_steps).run(inputs)
+    return ProgramInterpreter(graph, registry=registry, max_steps=max_steps).run(
+        inputs, on_event=on_event
+    )
 
 
 __all__ = ["ProgramInterpreter", "execute_graph"]

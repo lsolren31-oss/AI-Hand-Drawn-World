@@ -332,3 +332,167 @@ def test_text_hint_boxes_cluster_one_region_per_label() -> None:
     assert len(boxes) == 4, f"应认出 4 个节点文字区域，实际 {len(boxes)}：{boxes}"
     xs = [box[0] + box[2] / 2 for box in boxes]
     assert xs == sorted(xs), "必须按阅读顺序（从左到右）返回"
+
+
+#: 一张"读到字"的小图，用来验 VLM 通道把编号图换掉。
+_LABELLED = {
+    "schema_version": "1.0",
+    "domain": "flowchart",
+    "name": "vlm",
+    "nodes": [
+        {"id": "n0", "kind": "START", "label": "开始"},
+        {"id": "n1", "kind": "PROCESS", "label": "注册", "params": {"assign": "msg = 'ok'"}},
+        {"id": "n2", "kind": "END", "label": "结束"},
+    ],
+    "edges": [{"from": "n0", "to": "n1"}, {"from": "n1", "to": "n2"}],
+    "variables": {},
+    "provenance": {"source": "sketch", "confidence": 0.5, "needs_review": True},
+}
+
+
+def test_placeholder_labels_only_when_every_middle_node_is_numbered() -> None:
+    """`节点N` 是"没读到字"的唯一证据，起止点的"开始/结束"不算数。
+
+    判错的两种代价都要避免：把有字的图当没字（白等一次 VLM），
+    或把没字的图当有字（交出一张空表，用户以为识别成功了）。
+    """
+    from inputs.sketch_adapter import _labels_are_placeholders
+    from ir import parse_graph
+
+    def _graph(nodes: list[dict]) -> object:
+        payload = dict(_LABELLED, nodes=nodes)
+        payload["edges"] = []
+        return parse_graph(payload)
+
+    numbered = _graph(
+        [
+            {"id": "n0", "kind": "START", "label": "开始"},
+            {"id": "n1", "kind": "PROCESS", "label": "节点1", "params": {"assign": "msg = 'a'"}},
+            {"id": "n2", "kind": "END", "label": "结束"},
+        ]
+    )
+    assert _labels_are_placeholders(numbered) is True
+
+    one_real = _graph(
+        [
+            {"id": "n0", "kind": "START", "label": "开始"},
+            {"id": "n1", "kind": "PROCESS", "label": "节点1", "params": {"assign": "a = 1"}},
+            {"id": "n2", "kind": "PROCESS", "label": "注册", "params": {"assign": "b = 2"}},
+            {"id": "n3", "kind": "END", "label": "结束"},
+        ]
+    )
+    assert _labels_are_placeholders(one_real) is False, "只要有一个真标签就不算没读到"
+
+    only_ends = _graph(
+        [
+            {"id": "n0", "kind": "START", "label": "开始"},
+            {"id": "n1", "kind": "END", "label": "结束"},
+        ]
+    )
+    assert _labels_are_placeholders(only_ends) is False, "没有中间节点就谈不上「没读到字」"
+
+
+def test_cv_that_read_no_text_hands_over_to_vlm(monkeypatch) -> None:
+    """框和连线都在、字一个没读到 → 换 VLM 再读，不能交一张编号表。
+
+    实测（B19 用户报的）：一张 22 框的电子流程图，缺 paddleocr 时 CV 用 0.2 秒
+    "成功"返回，节点全叫 `节点0…节点19`。用户画的是字，拿回去的是一张空表——
+    而且 CV 成功了就永远走不到 VLM，模型明明能读出来也轮不上。
+    """
+    pytest.importorskip("cv2")
+    from types import SimpleNamespace
+
+    import inputs.sketch_adapter as adapter
+    from ir import Domain, parse_graph
+
+    called: list[object] = []
+
+    def _fake_vlm(image: object) -> tuple[object, str]:
+        called.append(image)
+        return SimpleNamespace(nodes=[1, 2, 3], edges=[1, 2]), ""
+
+    monkeypatch.setattr(adapter, "_try_vlm", _fake_vlm)
+    monkeypatch.setattr(
+        adapter, "_to_graph_from_reading", lambda *a, **k: parse_graph(_LABELLED)
+    )
+
+    graph = adapter.to_graph(_render_row(), Domain.FLOWCHART)
+
+    assert called, "标签全是编号时必须去问 VLM，不能直接返回"
+    labels = [node.label for node in graph.nodes]
+    assert "注册" in labels, f"返回的应是 VLM 读到的图，实际标签 {labels}"
+
+
+def test_unlabeled_sketch_says_so_when_vlm_is_off(monkeypatch) -> None:
+    """VLM 也没接上时不抛错（只画框不写字是合法输入），但不能装作识别成功。
+
+    表现就是置信度压到地板 —— 侧栏会显示出来，人工校正页也会标 needs_review。
+    """
+    pytest.importorskip("cv2")
+    import inputs.sketch_adapter as adapter
+    from ir import Domain
+
+    monkeypatch.setattr(adapter, "_try_vlm", lambda image: (None, "未配置 VLM"))
+    graph = adapter.to_graph(_render_row(), Domain.FLOWCHART)
+
+    assert graph.provenance.needs_review is True
+    assert graph.provenance.confidence <= 0.2, "没读到字的图不能挂着 0.5 的置信度"
+
+
+def test_accurate_mode_asks_vlm_before_local_ocr(monkeypatch) -> None:
+    """`SKETCH_READ_MODE=accurate` 时不走本地 OCR，直接问 VLM。
+
+    为什么只能整体二选一、不能"只复核读得不确定的节点"：同一张图上，
+    读错的「是否安装校验」置信度 0.94，读对的「登录」只有 0.91 ——
+    分数高低和读得对不对没有对应关系（OCR 对"像字的错字"一样自信）。
+    既然挑不出可疑节点，就只能让用户选快（OCR）还是准（VLM）。
+    """
+    pytest.importorskip("cv2")
+    from types import SimpleNamespace
+
+    import inputs.sketch_adapter as adapter
+    from ir import Domain, parse_graph
+
+    called: list[object] = []
+
+    def _fake_vlm(image: object) -> tuple[object, str]:
+        called.append(image)
+        return SimpleNamespace(nodes=[1, 2, 3], edges=[1, 2]), ""
+
+    monkeypatch.setattr(adapter, "_try_vlm", _fake_vlm)
+    monkeypatch.setattr(
+        adapter, "_to_graph_from_reading", lambda *a, **k: parse_graph(_LABELLED)
+    )
+    monkeypatch.setattr(adapter, "_read_mode", lambda: "accurate")
+
+    graph = adapter.to_graph(_render_row(), Domain.FLOWCHART)
+
+    assert called, "accurate 模式必须先问 VLM，而不是先跑本地 OCR"
+    assert "注册" in [node.label for node in graph.nodes]
+
+
+def test_fast_mode_does_not_pay_for_vlm_when_local_ocr_reads_text(monkeypatch) -> None:
+    """默认的 fast 模式：本地读到字就不再花钱问 VLM（40 秒 vs 12 秒）。
+
+    反过来的错误也要防：把"读到字"的图也送去 VLM，等于每次识别都多等半分钟。
+    """
+    pytest.importorskip("cv2")
+
+    import inputs.sketch_adapter as adapter
+    from ir import Domain, parse_graph
+
+    monkeypatch.setattr(adapter, "_read_mode", lambda: "fast")
+    monkeypatch.setattr(
+        adapter, "_to_graph_cv", lambda *a, **k: parse_graph(_LABELLED)
+    )
+    called: list[object] = []
+
+    def _fake_vlm(image: object) -> tuple[None, str]:
+        called.append(image)
+        return None, "不该被调用"
+
+    monkeypatch.setattr(adapter, "_try_vlm", _fake_vlm)
+
+    adapter.to_graph(_render_row(), Domain.FLOWCHART)
+
+    assert not called, "本地已经读到字，不该再去等 VLM"

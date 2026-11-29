@@ -1,8 +1,12 @@
 """视觉主题层（C 的私有资产，不碰后端）。
 
 定位：Streamlit 原生样式是"能看"，答辩时需要的是"想点"。本模块用**纯 CSS**
-把 Streamlit 的壳改造成一套深色玻璃拟态视觉，效果对标 MagicUI 的那批动效
-（aurora 背景 / 渐变描边卡片 / bento 网格 / shimmer 按钮 / 渐变标题）。
+把 Streamlit 的壳改造成一套深色玻璃视觉。
+
+**为什么不堆动效**：这套样式最初对着 MagicUI 那批效果做（aurora 光斑、bento 网格、
+shimmer 扫光、渐变标题），结果是"一眼惊艳、读起来累"——背景在呼吸、主按钮一直在
+扫光、每页首屏四层装饰，内容还没读，眼睛先被抢走。现在只保留三样：一张玻璃卡、
+一条渐变主按钮、一个等待卡进度条。**动效服务于"正在发生什么"，不做气氛。**
 
 三条硬规矩（都在 ``成员C.md`` 里）：
 
@@ -160,42 +164,15 @@ _CSS = Template(
   --mono: "JetBrains Mono", "Cascadia Code", "Consolas", "Courier New", monospace;
 }
 
-/* ============ 底色 + aurora 光斑 ============ */
+/* ============ 底色 ============ */
+/* 只有一层极淡的顶部光，加一块纯底色。以前的 aurora 三光斑 + 64px 网格 + 26s
+   呼吸动画，在深底上就是一层雾：内容还没读，眼睛先被背景拽走。 */
 [data-testid="stAppViewContainer"] {
-  background: var(--bg);
+  background:
+    radial-gradient(52% 34% at 50% 0%, rgba(139, 92, 246, 0.10), transparent 72%),
+    var(--bg);
   color: var(--text);
   font-family: var(--font);
-}
-[data-testid="stAppViewContainer"]::before {
-  content: "";
-  position: fixed;
-  inset: -20% -10% auto -10%;
-  height: 120vh;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(38% 38% at 18% 8%, $aurora1 0%, transparent 62%),
-    radial-gradient(34% 34% at 82% 4%, $aurora2 0%, transparent 60%),
-    radial-gradient(30% 30% at 58% 34%, $aurora3 0%, transparent 66%);
-  filter: blur(38px) saturate(118%);
-  animation: s2w-aurora 26s ease-in-out infinite alternate;
-}
-[data-testid="stAppViewContainer"]::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: 64px 64px;
-  mask-image: radial-gradient(120% 90% at 50% 0%, #000 0%, transparent 78%);
-}
-@keyframes s2w-aurora {
-  0%   { transform: translate3d(0, 0, 0) scale(1); }
-  50%  { transform: translate3d(-3%, 2%, 0) scale(1.08); }
-  100% { transform: translate3d(3%, -2%, 0) scale(1.04); }
 }
 
 /* 内容层压在光斑之上 */
@@ -230,6 +207,52 @@ _CSS = Template(
    那会把 Material 图标字体的 font-family 一起改掉，expander 的箭头、
    下拉框的三角都会退化成裸文字（"keyboard_arrow_down"）压在标题上。 */
 
+/* ---- 折叠：原生按钮在这个版本里是 visibility:hidden，等于没给入口 ----
+   Streamlit 1.67 会把侧栏折叠按钮渲染进 DOM，但挂 visibility:hidden（只在它认为
+   合适的布局下才亮）。深色玻璃上一片空白的侧栏顶部，谁都看不出这儿能收。
+   这里强制显形并给个看得见的外形：30×28 的玻璃药丸，悬停变紫。
+   点下去是 Streamlit 自己的收起逻辑 —— 状态、横向宽度、localStorage 记忆都归它，
+   我们只负责"让人看得见、点得着"，不自己造一套。 */
+[data-testid="stSidebarCollapseButton"] {
+  visibility: visible !important;
+  display: inline-flex !important;
+  align-items: center;
+}
+/* 注意这俩不是同一种结构：收起是「div 包 button」，展开的那个 testid 直接挂在
+   button 上。写成后代选择器 `[stExpandSidebarButton] button` 是选不中的 —— 试过。 */
+[data-testid="stSidebarCollapseButton"] button,
+[data-testid="stExpandSidebarButton"] {
+  width: 32px; height: 28px;
+  display: grid; place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color .16s ease, border-color .16s ease, background .16s ease,
+              box-shadow .16s ease;
+}
+[data-testid="stSidebarCollapseButton"] button:hover,
+[data-testid="stExpandSidebarButton"]:hover {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.16);
+}
+/* 收起后主区左上角那个展开按钮：贴屏幕边太近，往外挪一点 */
+[data-testid="stExpandSidebarButton"] { margin: 0 0 0 2px; }
+
+/* 侧栏内容比屏幕高时要滚，一滚折叠按钮就跟着走了 —— 钉住表头，
+   让人任何位置都能一键收回。底色用渐变淡出，免得硬切一条横边。 */
+[data-testid="stSidebarHeader"] {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  padding-top: 6px;
+  background: linear-gradient(180deg, $sidebar_bg 62%, transparent 100%);
+}
+
 .s2w-brand {
   display: flex; align-items: center; gap: 12px;
   padding: 4px 2px 16px;
@@ -243,11 +266,6 @@ _CSS = Template(
   flex: 0 0 auto;
 }
 .s2w-brand-name { font-size: 16px; font-weight: 700; color: var(--text); line-height: 1.2; }
-.s2w-brand-sub {
-  font-size: 11px; color: var(--text-faint);
-  letter-spacing: 0.08em; text-transform: uppercase; margin-top: 2px;
-}
-
 /* 侧边栏状态卡 */
 .s2w-side-card {
   border: 1px solid var(--border);
@@ -260,11 +278,18 @@ _CSS = Template(
   line-height: 1.85;
 }
 .s2w-side-card b { color: var(--text); font-weight: 600; }
-.s2w-side-label {
-  font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase;
-  color: var(--text-faint); margin: 2px 0 6px;
+/* 后台任务行（侧栏）：正在跑的执行 / 读图，切到任何页面都看得见 */
+.s2w-side-job {
+  display: flex; gap: 8px; align-items: flex-start;
+  padding: 2px 0; line-height: 1.6;
 }
-
+.s2w-side-job + .s2w-side-job { margin-top: 8px; }
+.s2w-side-job-mark { flex: 0 0 auto; font-size: 10px; line-height: 1.9; color: var(--text-dim); }
+.s2w-side-job.live .s2w-side-job-mark { color: var(--accent); animation: s2w-pulse 1.7s ease-in-out infinite; }
+.s2w-side-job.ok   .s2w-side-job-mark { color: var(--ok); }
+.s2w-side-job.err  .s2w-side-job-mark { color: var(--err); }
+.s2w-side-job-text { font-size: 12px; color: var(--text-dim); }
+.s2w-side-job.live .s2w-side-job-text b { color: var(--accent); }
 /* ============ 按钮 ============ */
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
   position: relative;
@@ -286,7 +311,9 @@ _CSS = Template(
 }
 .stButton > button:active, .stDownloadButton > button:active { transform: translateY(0); }
 
-/* 主按钮：渐变 + 扫光（shimmer） */
+/* 主按钮：渐变底 + 一圈紫光。原先还有一道 3.6s 循环的白色扫光（shimmer），
+   它让每个主按钮**一直**在动 —— 一页上有两个主按钮时，视线会跟着光来回跑。
+   静态渐变已经能表达"这是主操作"，动效只留悬停时的一次轻微抬升。 */
 .stButton > button[kind="primary"],
 .stDownloadButton > button[kind="primary"],
 .stFormSubmitButton > button[kind="primary"] {
@@ -294,19 +321,6 @@ _CSS = Template(
   border: 1px solid transparent;
   color: #fff;
   box-shadow: 0 10px 26px rgba(124, 92, 255, 0.34);
-}
-.stButton > button[kind="primary"]::after,
-.stDownloadButton > button[kind="primary"]::after {
-  content: "";
-  position: absolute; top: 0; bottom: 0; width: 45%;
-  left: -60%;
-  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.55), transparent);
-  transform: skewX(-18deg);
-  animation: s2w-shimmer 3.6s ease-in-out infinite;
-}
-@keyframes s2w-shimmer {
-  0%, 55%  { left: -60%; }
-  85%, 100% { left: 130%; }
 }
 
 /* ============ 表单控件 ============ */
@@ -333,6 +347,39 @@ _CSS = Template(
   border-radius: 14px !important;
 }
 [data-testid="stFileUploaderDropzone"]:hover { border-color: var(--accent) !important; }
+
+/* 分段控件：原生的选中态是一块近白色的胶囊，放在深底上像贴了块膏药。
+   这里统一成玻璃药丸，选中才用紫色。
+   选择器按实测 DOM 写：容器是 ``stButtonGroup``，里面每个按钮带
+   ``data-variant="segmented_control"``，选中项是 ``data-selected="true"``。
+   （没有 ``stSegmentedControl`` 这个 testid —— 猜的写法一条都没命中。）
+
+   当前界面**已经没有分段控件**了（上传页那个「流程图 / 工作流」随工作流画布
+   上线撤掉，见已知边界 #43）。这段留着当备忘：删掉不省什么事，下次谁再引入
+   ``st.segmented_control`` 又得重新量一遍 DOM；它不命中任何元素，没有运行开销。 */
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"] {
+  font-family: var(--font) !important;
+  font-size: 12.5px !important;
+  font-weight: 560 !important;
+  color: var(--text-dim) !important;
+  background: var(--panel) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 9px !important;
+}
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"] p {
+  color: inherit !important;
+}
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {
+  color: var(--text) !important;
+  border-color: var(--accent) !important;
+}
+[data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected="true"] {
+  color: var(--text) !important;
+  /* 用实色的低透明度紫，不直接用 --accent-bg（16% 叠在深底上偏灰，
+     看起来像"被按下去了"而不是"选中了"）。描边给到实色，选中态才立得住。 */
+  background: color-mix(in srgb, var(--accent) 26%, transparent) !important;
+  border-color: var(--accent) !important;
+}
 
 /* ============ 标签页 ============ */
 .stTabs [data-baseweb="tab-list"] {
@@ -393,83 +440,52 @@ _CSS = Template(
 }
 
 /* ============ 自定义组件：hero ============ */
-.s2w-hero { padding: 4px 0 20px; }
-.s2w-eyebrow {
-  display: inline-flex; align-items: center; gap: 7px;
-  font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
-  color: var(--text-faint); margin-bottom: 10px;
-}
-.s2w-eyebrow::before {
-  content: ""; width: 22px; height: 1px;
-  background: linear-gradient(90deg, var(--accent), transparent);
-}
+/* 一页一个标题、一句说明、一行元信息。装饰层（eyebrow 小标签、渐变词、
+   徽章堆叠）已移除：四层信息压首屏，翻页时视线全被装饰吃掉。 */
+.s2w-hero { padding: 0 0 14px; }
 .s2w-h1 {
-  font-size: 33px; font-weight: 760; letter-spacing: -0.6px;
-  line-height: 1.18; margin: 0 0 8px; color: var(--text);
+  font-size: 24px; font-weight: 620; letter-spacing: -0.2px;
+  line-height: 1.32; margin: 0 0 6px; color: var(--text);
 }
-.s2w-grad {
-  background: linear-gradient(100deg, var(--accent) 10%, var(--accent3) 50%, var(--accent2) 92%);
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent;
+.s2w-sub { font-size: 13px; color: var(--text-dim); line-height: 1.65; max-width: 70ch; margin: 0; }
+.s2w-meta {
+  display: flex; flex-wrap: wrap; gap: 14px;
+  margin-top: 8px; font-size: 11.5px; color: var(--text-faint);
 }
-.s2w-sub { font-size: 14px; color: var(--text-dim); line-height: 1.72; max-width: 76ch; margin: 0; }
+.s2w-meta-item.ok   { color: var(--ok); }
+.s2w-meta-item.warn { color: var(--warn); }
+.s2w-meta-item.mute { color: var(--text-faint); }
 
 /* ============ 自定义组件：卡片 ============ */
 .s2w-card {
   position: relative;
-  border-radius: var(--radius);
-  padding: 16px 18px;
+  border-radius: 12px;
+  padding: 14px 16px;
   background: var(--panel);
   border: 1px solid var(--border);
-  backdrop-filter: blur(12px) saturate(120%);
-  box-shadow: var(--shadow);
-  transition: transform 0.18s ease, border-color 0.18s ease;
 }
-.s2w-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
 .s2w-card-title {
-  font-size: 13px; font-weight: 640; color: var(--text);
+  font-size: 13px; font-weight: 620; color: var(--text);
   margin: 0 0 4px; display: flex; align-items: center; gap: 8px;
 }
-.s2w-card-body { font-size: 12.5px; color: var(--text-dim); line-height: 1.7; margin: 0; }
+.s2w-card-body { font-size: 12.5px; color: var(--text-dim); line-height: 1.65; margin: 0; }
 
-/* ============ 自定义组件：指标卡（bento） ============ */
-.s2w-bento {
-  display: grid;
-  /* 170 是四张卡在 490px 宽里排成 2×2 的经验值；150 会排成 3+1，最后一张孤零零 */
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
-  margin: 4px 0 16px;
+/* ============ 自定义组件：统计条 ============ */
+/* 四个数字用一行文字表达：`6 节点 · 6 连线 · 0 错误`。以前是四张带渐变顶边的
+   bento 卡，占 100px 高度却只装四个数；现在不占版面，也不抢图的位置。 */
+.s2w-stats {
+  display: flex; flex-wrap: wrap; align-items: baseline;
+  gap: 18px; margin: 2px 0 16px;
+  font-size: 12.5px; color: var(--text-faint);
 }
-.s2w-metric {
-  border-radius: 15px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  padding: 14px 15px 13px;
-  position: relative;
-  overflow: hidden;
-}
-.s2w-metric::before {
-  content: ""; position: absolute; inset: 0 auto auto 0;
-  width: 100%; height: 2px;
-  background: linear-gradient(90deg, var(--accent), transparent 70%);
-  opacity: 0.8;
-}
-.s2w-metric.tone-ok::before   { background: linear-gradient(90deg, var(--ok), transparent 70%); }
-.s2w-metric.tone-warn::before { background: linear-gradient(90deg, var(--warn), transparent 70%); }
-.s2w-metric.tone-err::before  { background: linear-gradient(90deg, var(--err), transparent 70%); }
-.s2w-metric-label {
-  font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--text-faint); margin-bottom: 7px;
-}
-.s2w-metric-value {
-  font-size: 27px; font-weight: 740; color: var(--text);
-  line-height: 1.05; letter-spacing: -0.5px;
+.s2w-stat { display: inline-flex; align-items: baseline; gap: 5px; }
+.s2w-stat b {
+  font-size: 15px; font-weight: 600; color: var(--text);
   font-variant-numeric: tabular-nums;
 }
-.s2w-metric-value.ok   { color: var(--ok); }
-.s2w-metric-value.warn { color: var(--warn); }
-.s2w-metric-value.err  { color: var(--err); }
-.s2w-metric-hint { font-size: 11.5px; color: var(--text-faint); margin-top: 6px; }
+.s2w-stat b.ok   { color: var(--ok); }
+.s2w-stat b.warn { color: var(--warn); }
+.s2w-stat b.err  { color: var(--err); }
 
 /* ============ 自定义组件：徽章 / 药丸 ============ */
 .s2w-badge {
@@ -554,42 +570,11 @@ _CSS = Template(
 }
 .s2w-section-desc { font-size: 12px; color: var(--text-faint); }
 
-/* ============ 自定义组件：跑马灯提示条 ============ */
-.s2w-marquee {
-  overflow: hidden; border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  margin-bottom: 16px;
-  mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent);
-}
-.s2w-marquee-track {
-  display: inline-flex; gap: 40px; white-space: nowrap;
-  padding: 7px 0; font-size: 12px; color: var(--text-dim);
-  animation: s2w-marquee 34s linear infinite;
-}
-@keyframes s2w-marquee {
-  from { transform: translateX(0); }
-  to   { transform: translateX(-50%); }
-}
+/* ============ 图卡片 ============ */
 
-/* 图预览卡：窄栏（490px 左右）里 SVG 保持最小可读宽度，超出部分横向滚动，
-   而不是像以前那样把整张图压成一小条、字全糊 */
-.s2w-canvas-scroll {
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 2px;
-}
-
-/* 图预览卡 */
-.s2w-canvas {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background:
-    radial-gradient(60% 60% at 50% 0%, var(--accent-bg), transparent 70%),
-    var(--bg-soft);
-  padding: 6px;
-  overflow: hidden;
-}
+/* 图卡片的画布本体由 interface/graph_edit.py 的组件自带样式（边框、滚动条、
+   右下角缩放工具条都在组件内部隔离地写），这里只剩图例。以前那套
+   `.s2w-canvas` / `.s2w-canvas-scroll`（静态缩小 + 横向滚动）已经没人用了。 */
 .s2w-legend {
   display: flex; gap: 18px; flex-wrap: wrap; align-items: center;
   font-size: 12px; color: var(--text-faint); padding: 10px 8px 4px;

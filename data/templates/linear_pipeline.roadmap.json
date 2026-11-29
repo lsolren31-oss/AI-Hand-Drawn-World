@@ -1,0 +1,54 @@
+{
+  "title": "横向流程链",
+  "subtitle": "阶段一 · 阶段二 · 阶段三 · 阶段四",
+  "footnote": "输入 → 处理 → 处理 → 输出",
+  "width": 1680,
+  "print_cm": 17.0,
+  "style": "ocean-swimlane-bar-chip",
+  "panels": [
+    {"title": "输入条件", "subtitle": "Inputs", "kind": "case", "accent": "blue",
+     "bullets": ["样本来源", "批次与编号", "基线指标"]},
+    {"title": "验收标准", "subtitle": "Criteria", "kind": "list", "accent": "green",
+     "bullets": ["重复性", "回收率", "检出限"]}
+  ],
+  "columns": [
+    {"title": "阶段一", "subtitle": "Stage 1", "accent": "blue"},
+    {"title": "阶段二", "subtitle": "Stage 2", "accent": "green"},
+    {"title": "阶段三", "subtitle": "Stage 3", "accent": "orange"},
+    {"title": "阶段四", "subtitle": "Stage 4", "accent": "purple"}
+  ],
+  "rows": [
+    {
+      "number": 1,
+      "title": "主链路",
+      "subtitle": "Pipeline",
+      "cells": [
+        {"steps": [{"icon": "flask", "label": "样本准备"}, {"icon": "tube", "label": "上机"}], "chips": ["输入"]},
+        {"steps": [{"icon": "vortex", "label": "反应"}, {"icon": "timer", "label": "孵育"}], "chips": ["处理"]},
+        {"steps": [{"icon": "filter", "label": "分离"}, {"icon": "centrifuge", "label": "纯化"}], "chips": ["处理"]},
+        {"steps": [{"icon": "spectro", "label": "检测"}, {"icon": "graph_bar", "label": "输出"}], "chips": ["产出"]}
+      ],
+      "note": {"title": "全程质控", "items": ["空白对照", "平行样", "标准曲线"], "accent": "blue"}
+    },
+    {
+      "number": 2,
+      "title": "支撑条件",
+      "subtitle": "Enablers",
+      "cells": [
+        {"bullets": ["采样规范", "低温运输"], "chips": ["样本"]},
+        {"bullets": ["温度", "时间", "pH"], "chips": ["反应"]},
+        {"bullets": ["离心力", "洗涤次数"], "chips": ["纯化"]},
+        {"bullets": ["仪器校准", "重复数"], "chips": ["检测"]}
+      ],
+      "note": {"title": "记录", "items": ["批号", "操作人", "时间戳"], "accent": "orange"}
+    }
+  ],
+  "footer": {
+    "left_title": "输入",
+    "left_bullets": ["样本", "试剂"],
+    "center": "流程链",
+    "right_title": "产出",
+    "right_bullets": ["数据", "结论"],
+    "accent": "blue"
+  }
+}

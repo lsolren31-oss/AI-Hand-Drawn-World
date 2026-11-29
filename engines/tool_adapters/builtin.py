@@ -164,10 +164,19 @@ _ADAPTERS = {
 
 
 def install() -> None:
-    """把内置适配器登记到注册表（幂等，已存在则跳过）。"""
+    """把内置适配器登记到注册表（幂等，已存在则跳过）。
+
+    界面节点库里的 AI / 迭代类节点（LLM、Agent、知识检索、问题分类器、文档与参数
+    提取、迭代、循环）在 `engines/tool_adapters/studio.py`，一并在这里装上 ——
+    调用方只需要记住 "load_builtin_adapters() 一次就全有了"。
+    """
     for name, adapter in _ADAPTERS.items():
         if not has_adapter(name):
             register_adapter(name, adapter)
+
+    from engines.tool_adapters import studio  # noqa: PLC0415 - 延迟导入：studio 要用上面的注册表
+
+    studio.install()
 
 
 __all__ = [

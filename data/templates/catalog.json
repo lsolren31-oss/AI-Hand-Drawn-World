@@ -1,0 +1,58 @@
+[
+  {
+    "id": "linear_pipeline",
+    "name": "横向流程链",
+    "category": "流程",
+    "description": "一条主线、多段并列模块；适合系统链路、工艺步骤、单细胞分析流程。",
+    "file": "linear_pipeline.roadmap.json",
+    "suitable_for": "系统模块化链路、样本处理流水线"
+  },
+  {
+    "id": "matrix_mechanism",
+    "name": "矩阵机制图",
+    "category": "机制",
+    "description": "多通路 × 多阶段矩阵；适合信号通路、肿瘤微环境、多智能体协作机制。",
+    "file": "matrix_mechanism.roadmap.json",
+    "suitable_for": "多通路机制、多角色协作、多组学整合"
+  },
+  {
+    "id": "branch_decision",
+    "name": "分支决策图",
+    "category": "决策",
+    "description": "筛查 → 鉴别 → 确认三段式，格内分叉；适合诊断路径、算法判定流程。",
+    "file": "branch_decision.roadmap.json",
+    "suitable_for": "临床诊断、判别流程、多分支筛选"
+  },
+  {
+    "id": "compare_vs",
+    "name": "方案对比图",
+    "category": "对比",
+    "description": "两条路径并列、共同目标收口；适合 A/B 方案、IJ vs 常规方法对比。",
+    "file": "compare_vs.roadmap.json",
+    "suitable_for": "方案取舍、方法对比、技术路线 VS"
+  },
+  {
+    "id": "evidence_chain",
+    "name": "证据链图",
+    "category": "实证",
+    "description": "单列纵向步骤，每步带参数框；适合筛选流程、实验证据链、可追溯方法。",
+    "file": "evidence_chain.roadmap.json",
+    "suitable_for": "菌落筛选、实验方法、样品追踪"
+  },
+  {
+    "id": "illustrated_cards",
+    "name": "插画卡片图",
+    "category": "插画",
+    "description": "卡通人物配彩色说明卡，带判断分叉；适合临床路径、用户场景、科普与汇报插图。",
+    "file": "illustrated_cards.roadmap.json",
+    "suitable_for": "临床诊断、用户旅程、科普流程"
+  },
+  {
+    "id": "ai_20261129_152816_1960",
+    "name": "吸附材料制备-性能-再生",
+    "category": "AI 生成",
+    "description": "草稿是天然沸石改性→静态除氟→动态除氟→再生的单主线纵向流程，每步挂检测项、参数框与分叉，因此设计单列证据链骨架：主链步骤+每步参数/检测注记，保留造粒分叉与再",
+    "file": "generated/ai_20261129_152816_1960.roadmap.json",
+    "suitable_for": "本次内容专用"
+  }
+]

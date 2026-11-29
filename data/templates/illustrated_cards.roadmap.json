@@ -1,0 +1,62 @@
+{
+  "title": "插画卡片图",
+  "subtitle": "人物场景 · 彩色说明卡 · 结论收口",
+  "footnote": "对象 → 判断 → 处置 → 产出",
+  "width": 1680,
+  "print_cm": 17.0,
+  "style": "morandi-matrix-pill-chip",
+  "panels": [
+    {
+      "title": "对象与场景",
+      "subtitle": "Subjects",
+      "kind": "case",
+      "accent": "blue",
+      "bullets": ["人物插画", "彩色说明卡", "结论带收口"]
+    }
+  ],
+  "columns": [
+    {"title": "场景", "subtitle": "Scene", "accent": "blue"},
+    {"title": "要点", "subtitle": "Key points", "accent": "green"},
+    {"title": "判断 / 处置", "subtitle": "Decision", "accent": "orange"}
+  ],
+  "rows": [
+    {
+      "number": 1,
+      "title": "识别对象",
+      "subtitle": "Identify",
+      "cells": [
+        {"image": {"path": "assets/patient.png", "caption": "", "width": 0.92}},
+        {"header": "对象特征：", "bullets": ["主要表现", "危险因素"], "chips": ["输入"]},
+        {"header": "判断：", "branch": {"question": "是否需要深入检查？", "yes": "进入流程", "no": "常规处理"}}
+      ]
+    },
+    {
+      "number": 2,
+      "title": "专业介入",
+      "subtitle": "Intervene",
+      "cells": [
+        {"image": {"path": "assets/doctor.png", "caption": "", "width": 0.92}},
+        {"header": "评估内容：", "bullets": ["关键指标", "鉴别要点"], "chips": ["评估"]},
+        {"header": "处置：", "bullets": ["分层处理", "路径选择"], "chips": ["执行"]}
+      ]
+    },
+    {
+      "number": 3,
+      "title": "验证产出",
+      "subtitle": "Verify",
+      "cells": [
+        {"image": {"path": "assets/scientist.png", "caption": "", "width": 0.92}},
+        {"header": "验证方式：", "bullets": ["实验 / 数据", "复核标准"], "chips": ["证据"]},
+        {"header": "产出：", "bullets": ["结论", "后续建议"], "chips": ["收口"]}
+      ]
+    }
+  ],
+  "footer": {
+    "left_title": "前提",
+    "left_bullets": ["对象明确", "指标可测"],
+    "center": "判断闭环",
+    "right_title": "产出",
+    "right_bullets": ["结论", "建议"],
+    "accent": "purple"
+  }
+}

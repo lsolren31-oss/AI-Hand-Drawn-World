@@ -31,11 +31,34 @@ EXPECTED_SIGNATURES: dict[str, tuple[list[str], set[str]]] = {
     "create_from_image": (["self", "image_bytes", "domain"], set()),
     "create_from_code": (["self", "source", "domain", "language"], set()),
     "validate": (["self", "graph"], set()),
-    "execute": (["self", "graph", "inputs", "subflows"], {"subflows"}),
+    "execute": (["self", "graph", "inputs", "subflows", "on_event"],
+                {"subflows", "on_event"}),
     # B15：`language` 是后加的可选参数（默认 python），旧调用 `generate_code(graph)`
     # 仍然逐字可用，所以只追加名字、不动已有顺序。加语言的人只碰 code_targets。
     "generate_code": (["self", "graph", "language"], set()),
     "generate_tests": (["self", "graph"], set()),
+    # 往返一致性门禁（B15）：`language` 与 generate_code 同款，默认 python。
+    # 它验的是"两侧是否互为逆运算"，与 generate_code 的签名保持一致才好在页面上并排用。
+    "check_roundtrip": (["self", "graph", "language"], set()),
+    # 最小复现（B16）：`inputs` 可选 —— 只有"静态诊断干净、只有跑挂了"时才需要它。
+    # 不给也能用（诊断类问题占绝大多数），所以放在最后且带默认值。
+    "minimize": (["self", "graph", "inputs"], set()),
+    # 自动出题 / 判题（B17）：`count` 是 keyword-only —— 它是"出几道"这种调参，
+    # 不该让调用方靠位置去猜；`grade_quiz` 三个参数都是必需的。
+    "build_quiz": (["self", "graph", "count"], {"count"}),
+    "grade_quiz": (["self", "graph", "question", "answer"], set()),
+    # 功能块展开与可实现性验证（B18）：`inputs` 可选 —— 不给就自己挑试跑值。
+    # `cases` 是后加的多条验收用例，keyword-only 且排在最后：它是"多跑几组"这种
+    # 扩展用法，不该让单条调用（`prove(graph, inputs, expect)`）被迫多写一个 None。
+    "realize": (["self", "graph"], set()),
+    "prove": (["self", "graph", "inputs", "expect", "cases"], {"cases"}),
+    # 用例文件（B18 续）：`graph_name` 只进注释字段，keyword-only —— 它是"写给人看的
+    # 抬头"，不该挤在必填位置；读写两个方法都是路径第一参数，和 save_project 一族同形。
+    "load_cases": (["self", "path"], set()),
+    "save_cases": (["self", "path", "cases", "graph_name"], {"graph_name"}),
+    # 补用例骨架（B18 续 5）：`cases` 是"先拿已有用例算已走过的分支"，可选；
+    # `limit` keyword-only —— 它是"最多试多少组"这种调参，跟 build_quiz 的 `count` 同形。
+    "suggest_cases": (["self", "graph", "cases", "limit"], {"limit"}),
     "save_project": (["self", "graph", "name"], set()),
     "load_project": (["self", "project_id"], set()),
 }

@@ -46,9 +46,7 @@ def render() -> None:
     # 这一页不放徽章：编辑面板要能挤进首屏，比多两枚标签值钱
     c.hero(
         "人工校正",
-        "点图上哪个框，下面就改那一步 —— 它是什么、图上的字、它下一步去哪。",
-        eyebrow="Step 02 · 校正",
-        grad="哪个框",
+        "点图上哪个框，下面就改那一步：它是什么、图上的字、下一步去哪。",
     )
 
     if graph is None:
@@ -318,15 +316,13 @@ def _clickable_canvas(graph) -> None:
         selected = None
         st.session_state["editor_selected"] = None
 
-    # 图比容器宽时明说一句：右半截被切掉的样子像"画坏了"，其实是能拖的
-    wide = c.natural_width(graph) > 900
-    if wide:
-        st.caption("↔ 图比较宽，可以左右拖动看完整")
+    # 图自己会缩，尺寸不用再算；只把操作方式写在上面一行，省得有人不知道能放大
+    st.caption("滚轮缩放 · 空格+拖动平移 · 双击复位 · 点框直接改")
 
-    # 画布最多 300px 高：再高就把下面的编辑面板顶出屏幕，点完还得滚一下才看得见
-    height = min(300, max(120, round(c.natural_height(graph))) + (34 if wide else 0))
+    # 高度不再由这里算死：画布组件把图按容器宽度等比缩放，高度随之（height="content"）。
+    # 以前固定 300px + 自然像素宽，宽图就是双向滚动条 + 上下截断，像渲染坏了。
     picked = graph_edit.canvas(
-        graph_edit.svg_for_canvas(graph, selected), key="editor_canvas", height=height
+        graph_edit.svg_for_canvas(graph, selected), key="editor_canvas", stem=graph.name
     )
     chosen = graph_edit.selected_node(picked, selected, node_ids)
     if chosen != selected:

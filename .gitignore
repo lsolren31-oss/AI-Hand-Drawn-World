@@ -7,6 +7,9 @@ __pycache__/
 
 # ---- 本地配置与密钥 ----
 .env
+# 界面「设置」页保存的配置：里面有明文 api key，和 .env 同级敏感
+data/settings.json
+data/settings.json.tmp
 
 # ---- 运行产物 ----
 logs/
@@ -17,6 +20,9 @@ logs/
 .ruff_cache/
 .coverage
 .coverage.*
+# 本地预演覆盖率时用的自定义数据文件名（如 .coverage-check / .coverage-clean）
+.coverage-*
+.pytest-tmp-*/
 htmlcov/
 coverage.xml
 data/projects/*.flow.json
@@ -24,6 +30,10 @@ data/projects/*.json
 data/llm_cache/
 # 真实手绘样本：可能含个人书写/业务信息，只留在本地，不入库
 data/samples/
+# 界面上「按参数生成模板」产出的骨架：属于本机使用痕迹，和 samples 同理不入库。
+# catalog.json 里指向它的那一条在别处会被 list_templates() 自动跳过（文件不在就不列出），
+# 所以不必为了"目录里少一个文件"去改 catalog。
+data/templates/generated/*.json
 
 # ---- 工作区工具数据（非仓库内容）----
 .workbuddy/
@@ -35,3 +45,6 @@ data/samples/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# ---- 导出的图（demo / 临时出图，不入库）----
+/out/

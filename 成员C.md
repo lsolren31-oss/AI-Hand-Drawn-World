@@ -3,6 +3,8 @@
 > 适用：成员 C（界面与交付负责人）｜ 版本：v1.0（2026-11-17）
 > 配套必读：`README.md` 的「IR v1.0 冻结契约」、`BACKLOG.md`
 > 本文件是**独立可读**的：只拿到这一份也能开工；也是给 AI 助手的最完整上下文。
+> **状态更新（2026-11-29）**：文中的「工作流搭建器」（`workflow_builder.py` / D6 / 5.3 节）
+> 已整体移除，仅作为历史排期记录保留；当前页面清单以 `README.md` 与 `docs/界面说明.md` 为准。
 
 ---
 
@@ -26,7 +28,6 @@
 | `interface/mock_service.py` | 与 `AppService` 同签名的假实现 | D2（今日补 D1） |
 | `interface/upload_page.py` | 上传 / 拍摄页 | D3 |
 | `interface/editor_page.py` | 人工校正页（节点/边表格增删改） | D4 |
-| `interface/workflow_builder.py` | 表单式工作流搭建 + 静态预览图 | D6 |
 | `interface/execution_page.py` | 执行可视化（事件逐步回放） | D5 |
 | `interface/report_page.py` | 诊断报告 + 测试报告 | D7 |
 | `storage/project_store.py` | 项目保存 / 加载 / 历史列表 | D9 |

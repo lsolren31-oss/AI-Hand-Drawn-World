@@ -49,6 +49,7 @@ import logging
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from engines.errors import ExecutionCancelled
 from engines.types import ExecutionResult, Issue, StepEvent, TestReport
 from interface.text_plan import plan_from_text
 from ir.flow_ir import (
@@ -91,17 +92,31 @@ _TEXT_RECIPES: tuple[_Recipe, ...] = (
     _Recipe("prime", ("素数", "质数"), ("判断", "整除", "prime")),
     _Recipe("factorial", ("阶乘", "factorial"), ("连乘", "递归", "n!")),
     _Recipe("diamond_parallel", ("审批", "并行"), ("工作流", "工具", "调用接口")),
+    # 下面三条是"数据结构视图"的入口（回放页会画出栈 / 堆 / 链表）。
+    # 它们原来只能从侧栏的「载入样例」下拉里拿 —— 那个入口撤掉之后，文字通道
+    # 必须能认出来，否则这三张图在界面上就再也见不到了。
+    _Recipe("stack_bracket", ("括号", "栈"), ("匹配", "配对", "stack")),
+    _Recipe("heap_insert", ("大顶堆", "堆"), ("插入", "堆排序", "heap")),
+    _Recipe("linked_max", ("链表",), ("遍历", "节点", "最大值", "linked")),
 )
 
 #: 加权总分达到多少才承认用户想说的是这个套路
 _RECIPE_MIN_SCORE = 2
 
 #: 流程图能用的套路（工作流样例不给流程图用）
-_FLOWCHART_RECIPES = frozenset({"odd_even", "sum_to_n", "prime", "factorial"})
+_FLOWCHART_RECIPES = frozenset({
+    "odd_even", "sum_to_n", "prime", "factorial",
+    "stack_bracket", "heap_insert", "linked_max",
+})
 
 
 def fixture_names() -> list[str]:
-    """可用的样例图名（供侧边栏"载入样例"下拉）。"""
+    """内置套路的名字。
+
+    侧栏那个「载入样例」下拉已经撤掉了（见已知边界 #45），所以这个函数
+    现在只服务测试与脚本；界面上拿样例图的正路是"上传页写一句话"，见
+    ``_TEXT_RECIPES``。
+    """
     return [recipe.name for recipe in _TEXT_RECIPES]
 
 
@@ -153,6 +168,8 @@ class MockAppService:
         self._backend = backend or AppService()
         self._degradations: list[str] = []
         self._degradation_total = 0
+        #: 最近一次手绘识别的诊断摘要（真实后端填的，降级时清空）
+        self.last_read_report: dict | None = None
 
     # ------------------------------------------------------------ 降级记账
 
@@ -227,20 +244,27 @@ class MockAppService:
         )
 
     def create_from_image(self, image_bytes: bytes, domain: Domain) -> FlowGraph:
-        """先让真实链路试一次（CV → 可选 VLM），失败才给演示脚本。
+        """先让真实链路试一次（VLM → 可选 CV），失败才给演示脚本。
 
         手绘链路的真实形态是"能认出大概、细节要人补"，所以真实结果本身就带
         ``needs_review``；这里的脚本只是最后一道"绝不能白屏"的保险。
+
+        ``last_read_report`` 跟着后端走，但**降级时必须清空**：兜底脚本的图是编的，
+        如果还挂着上一次真实识别的"这几格没看清"，等于给假图配了一份真诊断。
         """
         if not image_bytes:
             raise ValueError("没有收到图片数据，请重新上传")
         try:
-            return self._backend.create_from_image(image_bytes, domain)
+            graph = self._backend.create_from_image(image_bytes, domain)
         except NotImplementedError as exc:
             self._record("手绘识别", exc)
         except Exception as exc:  # noqa: BLE001 - 识别失败要给用户看得懂的结果
             self._record("手绘识别", exc)
+        else:
+            self.last_read_report = getattr(self._backend, "last_read_report", None)
+            return graph
 
+        self.last_read_report = None
         if domain == Domain.WORKFLOW:
             base = _load_fixture("diamond_parallel")
             return self._with_provenance(base, "sketch", 0.45, needs_review=True)
@@ -280,13 +304,25 @@ class MockAppService:
         inputs: dict | None = None,
         *,
         subflows: dict[str, FlowGraph] | None = None,
+        on_event: Any = None,
     ) -> ExecutionResult:
-        """优先真实执行；失败时返回一段"演示事件流"，让页面不至于空着。"""
+        """优先真实执行；失败时返回一段"演示事件流"，让页面不至于空着。
+
+        ``on_event`` 原样传给后端：它是"进度观察者"，不是降级路径的一部分 ——
+        后端不接这个参数时（老接口/自造桩）会抛 TypeError，那属于**调用方用错**，
+        不该被吞成一段演示事件流让用户以为程序跑通了。所以这里只对
+        ``NotImplementedError`` / 运行期异常做兜底，签名错照样冒泡。
+        """
         try:
-            return self._backend.execute(graph, inputs or {}, subflows=subflows)
+            return self._backend.execute(
+                graph, inputs or {}, subflows=subflows, on_event=on_event
+            )
         except NotImplementedError as exc:
             self._record("执行回放", exc)
             return _scripted_execution(graph, inputs or {})
+        except ExecutionCancelled:
+            # 用户的主动停止不是故障：不降级、不记降级次数，原样冒泡让上层记成"已取消"。
+            raise
         except Exception as exc:  # noqa: BLE001 - 后端跑挂了要给用户看得懂的结果
             self._record("执行回放", exc)
             result = _scripted_execution(graph, inputs or {})
@@ -307,6 +343,143 @@ class MockAppService:
         except Exception as exc:  # noqa: BLE001
             self._record("代码生成", exc)
             return _skeleton_code(graph)
+
+    def check_roundtrip(self, graph: FlowGraph, language: str = "python"):
+        """往返一致性：**不降级成"通过"**。
+
+        这条检查本身就是"有没有静默出错"的探针，给它编一个 ``pass`` 等于把探针拔掉 ——
+        演示时会看到"一致"而代码其实已经跑偏。所以：
+        真跑了就原样返回（含 skipped 的原因）；只有后端起不来时才返回 skipped，
+        并在原因里写明"门面降级"，让页面显示成"没验"而不是"验过了"。
+        """
+        try:
+            return self._backend.check_roundtrip(graph, language)
+        except Exception as exc:  # noqa: BLE001
+            self._record("往返一致性", exc)
+            from engines.roundtrip import RoundTripResult  # 只取返回契约的类型，无逻辑
+
+            return RoundTripResult(
+                language=language,
+                status="skipped",
+                skip_reason=f"门面降级：往返检查没跑起来（{type(exc).__name__}: {exc}）",
+                skip_kind="generate",
+            )
+
+    def minimize(self, graph: FlowGraph, inputs: dict | None = None) -> object:
+        """最小复现：**不降级**。缩不出来就说缩不出来（``None``）。
+
+        这里绝不能"编一个小图"当结果——用户会拿这个子图去改代码，
+        编出来的图会把他带到完全无关的地方去。所以只兜异常、记一笔，然后如实返回 ``None``。
+        """
+        try:
+            return self._backend.minimize(graph, inputs)
+        except Exception as exc:  # noqa: BLE001
+            self._record("最小复现", exc)
+            return None
+
+    def build_quiz(self, graph: FlowGraph, *, count: int = 3):
+        """出题：**不降级**。出不了就抛，让页面显示能力边界。
+
+        编一份"看起来像题"的假卷子最坏：学生答对了、判分说错，或者反过来。
+        所以异常照抛，页面按 ``GenerationError`` 原话展示。
+        """
+        try:
+            return self._backend.build_quiz(graph, count=count)
+        except Exception as exc:  # noqa: BLE001
+            self._record("自动出题", exc)
+            raise
+
+    def grade_quiz(self, graph: FlowGraph, question, answer: str):
+        """判分：**永不降级成"对"**。
+
+        判题器本身就是"图能不能解释自己"的探针；给它编一个"答对了"等于骗人。
+        后端起不来时判"没判成"，并说明原因，而不是让学生以为自己做对了。
+        """
+        try:
+            return self._backend.grade_quiz(graph, question, answer)
+        except Exception as exc:  # noqa: BLE001
+            self._record("自动判题", exc)
+            from engines.quiz import Verdict  # 只取返回契约的类型，无逻辑
+
+            return Verdict(
+                ok=False,
+                detail=f"门面降级：判题没跑起来（{type(exc).__name__}: {exc}）",
+                answer=getattr(question, "answer", ""),
+            )
+
+    def realize(self, graph: FlowGraph):
+        """展开功能块：**不降级**。展不开就返回 ``None``（页面会说"没识别到功能块"）。
+
+        绝不能编一张"看起来展开了"的图：用户会拿它跑、拿它出码，
+        展开错了等于替他把想法改了一遍还不告诉他。
+        """
+        try:
+            return self._backend.realize(graph)
+        except Exception as exc:  # noqa: BLE001
+            self._record("功能展开", exc)
+            return None
+
+    def prove(
+        self,
+        graph: FlowGraph,
+        inputs: dict | None = None,
+        expect: str = "",
+        *,
+        cases: object = None,
+    ):
+        """可实现性验证：**不降级成"可实现"**。
+
+        编一个"可实现"的结论是这条链路最坏的失败方式——用户会以为想法验过了。
+        后端起不来时返回"没验成"，并把原因写进 ``detail``。
+        """
+        try:
+            return self._backend.prove(graph, inputs, expect, cases=cases)
+        except Exception as exc:  # noqa: BLE001
+            self._record("可实现性验证", exc)
+            from engines.blueprint import Proof, Realized  # 只取返回契约的类型，无逻辑
+
+            return Proof(
+                ok=False,
+                verdict="没验成",
+                detail=f"门面降级：验证没跑起来（{type(exc).__name__}: {exc}）",
+                realized=Realized(graph=graph, functions=()),
+                error=str(exc),
+            )
+
+    def load_cases(self, path):
+        """读用例文件：**不降级成空列表**。
+
+        空列表在调用方看来就是"这个文件没有用例"，而真实原因是后端挂了 ——
+        两者对用户的意义完全相反（一个是去改文件，一个是去查服务）。所以异常照抛。
+        """
+        try:
+            return self._backend.load_cases(path)
+        except Exception as exc:  # noqa: BLE001
+            self._record("读取用例文件", exc)
+            raise
+
+    def save_cases(self, path, cases, *, graph_name: str = ""):
+        """写用例文件：**不降级成"存好了"**。
+
+        返回一个假的路径最坏：用户以为用例存下来了，关掉页面就没了。
+        """
+        try:
+            return self._backend.save_cases(path, cases, graph_name=graph_name)
+        except Exception as exc:  # noqa: BLE001
+            self._record("保存用例文件", exc)
+            raise
+
+    def suggest_cases(self, graph, cases=None, *, limit: int = 60):
+        """补用例骨架：**不降级成"没有要补的分支"**。
+
+        返回一个空的 ``Found`` 是最坏的一种降级 —— 页面上写着"每条分支都走过了"，
+        而真相是后端没跑起来。异常照抛，页面按"这一步没做成"处理。
+        """
+        try:
+            return self._backend.suggest_cases(graph, cases, limit=limit)
+        except Exception as exc:  # noqa: BLE001
+            self._record("补用例骨架", exc)
+            raise
 
     def implement(self, graph: FlowGraph):
         """补全实现：**不降级**。

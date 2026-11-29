@@ -52,9 +52,14 @@ SYSTEM_PROMPT = """你是手绘流程图的结构化专家。用户给你一张�
 4. 边必须用节点 id 引用，不允许引用不存在的 id，不允许自环。
 5. 判断节点的两条出边必须带 label：图上写"是/否"就填"是"/"否"，写"Y/N"就填"Y"/"N"，
    没写就填 null。
-6. 手写字容易混淆（例："框"像"颗"、"辑"像"表"、"可触摸交互"被压扁成"可完"）。
-   请结合流程图语境推断合理的中文短语，而不是照抄像素形状。
-7. 箭头方向要看清：箭头指向的那个节点才是 to。
+6. 先**逐字照抄**，再判断——顺序不能反。手写字容易混淆（例："登录"像"登院"、
+   "注册"像"注题"、"是否安装校验"像"星否安装控验"），但正确做法是"看清每一笔，
+   再按语境否掉明显不成立的字"，**不是**"按语境猜一个通顺的词"。后者会把
+   "提示客户端未安装"改写成"提示客户端已安装"，意思正好相反而看着更顺。
+7. 拿不准的字不要糊过去：在 label 里写你有把握的部分，把两种可能写进 notes
+   （例：`n7 第三字疑为「码」或「蚂」`），并把该节点 confidence 压到 0.5 以下。
+   宁可标成不确定，也不要编一个读起来通顺的标签。
+8. 箭头方向要看清：箭头指向的那个节点才是 to。
 
 输出严格 JSON（不要任何解释、不要 markdown 围栏）：
 {
@@ -117,14 +122,19 @@ def _resolve_base_url(model: str, configured: str) -> str:
     )
 
 
-def encode_image(image: Any, max_side: int = 1400) -> str:
-    """BGR ndarray → data URL；长边压到 max_side 以内（手绘图信息量在 1200px 就到顶）。"""
+def encode_image(image: Any, max_side: int = 1800) -> str:
+    """BGR ndarray → data URL；长边压在 ``max_side`` 以内（<=0 表示原样送出）。
+
+    为什么默认从 1400 提到 1800：手写流程图的字普遍 15~25px 高，压到 1400 时
+    手机拍的整页图会把笔画糊在一起，"登录"被读成"登院"这类错误大多出在这一步。
+    再往上加（>2400）收益迅速衰减而 token 与耗时线性涨，实测 1800 是拐点。
+    """
     from inputs.image_processor import _cv2
 
     cv2 = _cv2()
     height, width = image.shape[:2]
     longest = max(height, width)
-    if longest > max_side:
+    if max_side and max_side > 0 and longest > max_side:
         scale = max_side / longest
         image = cv2.resize(
             image, (max(1, int(width * scale)), max(1, int(height * scale))),
@@ -198,16 +208,51 @@ def _drop_rejected_param(payload: dict[str, Any], error_text: str) -> str | None
             return key
     return None
 
-def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
-    """调用 VLM 读图，返回结构化读数。
+def encode_image_file(raw: bytes, max_side: int = 1800) -> str:
+    """整张图片的字节 → data URL（不要求 OpenCV）。
 
-    Args:
-        image: BGR ndarray（已做透视矫正的图即可）。
-        settings: 可选配置快照，缺省取全局配置。
+    ``encode_image`` 收的是 cv2 的 BGR ndarray，没装 CV 依赖就用不了；论文插图这条路
+    连 cv2 都不想引（渲染器本身零依赖），所以单独给一个吃 bytes 的版本。
+    缩图用 Pillow（装了就用），没装就原样送出——一张 4000px 的手机照会明显变慢，
+    但结果不会错，比"没装 Pillow 就报错"友好。
+    """
+    import io
 
-    Raises:
-        VLMNotConfiguredError: 没配 key 或模型名——调用方应回退到 CV 通道。
-        VLMError: 网络、HTTP、JSON 解析失败。
+    mime = "image/png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    if max_side and max_side > 0:
+        try:
+            from PIL import Image
+        except ImportError:
+            Image = None  # type: ignore[assignment]
+        if Image is not None:
+            try:
+                image = Image.open(io.BytesIO(raw))
+                if max(image.size) > max_side:
+                    ratio = max_side / max(image.size)
+                    image = image.resize(
+                        (max(1, int(image.width * ratio)), max(1, int(image.height * ratio))),
+                        Image.LANCZOS,
+                    )
+                buffer = io.BytesIO()
+                image.convert("RGB").save(buffer, format="PNG")
+                raw = buffer.getvalue()
+                mime = "image/png"
+            except (OSError, ValueError):
+                pass  # 读不明白就让模型自己去看原图
+    return f"data:{mime};base64," + base64.b64encode(raw).decode()
+
+
+def ask_json(
+    system_prompt: str,
+    user_text: str,
+    image_url: str,
+    settings: Any | None = None,
+) -> dict[str, Any]:
+    """问一次多模态模型，返回解析后的 JSON 对象。
+
+    抽出来的原因：读手绘流程图和读技术路线图草稿共用整条链路（配置检查、服务商地址
+    推断、模型拒收可选参数时的重试、JSON 提取），只有 system prompt 不同。放在一处
+    维护，免得那套 400 兜底逻辑在两条路上各自漂移。
     """
     conf = settings or get_settings()
     if not conf.vlm_ready:
@@ -215,17 +260,16 @@ def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
 
     model = conf.vlm_model
     base = _resolve_base_url(model, conf.vlm_base_url)
-    image_url = encode_image(image, getattr(conf, "vlm_max_side", 1400))
 
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {
                 "role": "user",
                 "content": [
                     {"type": "image_url", "image_url": {"url": image_url}},
-                    {"type": "text", "text": "请把这张手绘流程图读成 JSON。"},
+                    {"type": "text", "text": user_text},
                 ],
             },
         ],
@@ -249,7 +293,9 @@ def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
                 f"{base}/chat/completions",
                 json=body,
                 headers=headers,
-                timeout=conf.vlm_timeout,
+                # 连接与读取分开计时：服务商地址连不上（DNS 黑洞 / 防火墙丢包）时
+                # 10 秒就报错重试，而不是让页面转满 180 秒等一个 TCP 握手。
+                timeout=(10, conf.vlm_timeout),
             )
         except requests.RequestException as exc:
             raise VLMError(f"VLM 请求失败：{type(exc).__name__}: {exc}") from exc
@@ -278,13 +324,34 @@ def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
     from llm.client import LLMError, extract_json
 
     try:
-        data = extract_json(content)
+        return extract_json(content)
     except LLMError as exc:
         raise VLMError(f"VLM 输出不是合法 JSON：{exc}") from exc
 
+
+def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
+    """调用 VLM 读图，返回结构化读数。
+
+    Args:
+        image: BGR ndarray（已做透视矫正的图即可）。
+        settings: 可选配置快照，缺省取全局配置。
+
+    Raises:
+        VLMNotConfiguredError: 没配 key 或模型名——调用方应回退到 CV 通道。
+        VLMError: 网络、HTTP、JSON 解析失败。
+    """
+    conf = settings or get_settings()
+    # 先查配置再编码：没配 key 时调用方要能立刻回退到 CV 通道，不该先去
+    # 折腾一张它根本不会发出去的图（``image`` 甚至可能是 None）。
+    if not conf.vlm_ready:
+        raise VLMNotConfiguredError("未配置 VLM_API_KEY / VLM_MODEL，跳过 VLM 通道")
+    image_url = encode_image(image, getattr(conf, "vlm_max_side", 1400))
+    data = ask_json(SYSTEM_PROMPT, "请把这张手绘流程图读成 JSON。", image_url, conf)
+
     reading = parse_reading(data)
     logger.info(
-        "VLM 读图完成 model=%s 节点=%d 边=%d", model, len(reading.nodes), len(reading.edges)
+        "VLM 读图完成 model=%s 节点=%d 边=%d",
+        conf.vlm_model, len(reading.nodes), len(reading.edges),
     )
     return reading
 
@@ -298,6 +365,20 @@ def _similarity(a: str, b: str) -> float:
     if a == b:
         return 1.0
     return SequenceMatcher(None, a, b).ratio()
+
+
+def best_similarity(label: str, texts: list[str]) -> float:
+    """``label`` 与一组 OCR 文字里的**最佳**相似度；一个都对不上就是 0。
+
+    单独抽出来是因为它的用途是"给人工复核挑可疑格子"：VLM 与 OCR 读法差得远，
+    说明这一格至少有一条路读错了 —— 这正是值得人看一眼的地方。
+    """
+    best = 0.0
+    for text in texts:
+        best = max(best, _similarity(label, text))
+        if best >= 1.0:
+            return 1.0
+    return best
 
 
 def _monotonic_pairs(nodes: list[int], boxes: list[tuple[int, int, int, int]]) -> dict[int, tuple[int, int, int, int]]:
@@ -422,6 +503,7 @@ __all__ = [
     "VLMError",
     "VLMNotConfiguredError",
     "align_positions",
+    "best_similarity",
     "encode_image",
     "parse_reading",
     "read_sketch",

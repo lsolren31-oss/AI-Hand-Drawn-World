@@ -1,0 +1,173 @@
+{
+  "title": "重组蛋白的表达、纯化与活性验证",
+  "subtitle": "大肠杆菌 BL21(DE3) · 亲和层析 · 一步到位",
+  "footnote": "诱导表达 → 收菌裂解 → 离心分流 → 亲和纯化 → 透析浓缩 → 纯度与活性双验",
+  "width": 1680,
+  "print_cm": 17,
+  "style": "paper-matrix-pill-chip",
+  "columns": [
+    { "title": "操作流程", "accent": "blue", "subtitle": "每步的器材与关键参数" }
+  ],
+  "rows": [
+    {
+      "number": 1,
+      "title": "诱导表达",
+      "subtitle": "Induction",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "tube_rack", "label": "过夜菌 1:100 转接" },
+            { "icon": "shaker", "label": "37℃ 摇培至 OD600 0.6" },
+            { "icon": "spectro", "label": "测 OD600 定量" },
+            { "icon": "flask", "label": "加 IPTG 诱导 4 h" }
+          ]
+        }
+      ],
+      "note": {
+        "title": "培养条件",
+        "items": ["LB（含 50 μg/mL 卡那霉素）", "37℃ / 220 rpm", "IPTG 终浓度 0.5 mM", "诱导后降至 16℃ 过夜"]
+      }
+    },
+    {
+      "number": 2,
+      "title": "收菌",
+      "subtitle": "Harvest",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "centrifuge", "label": "4℃ 5000 g 离心 10 min" },
+            { "icon": "waste", "label": "弃上清" },
+            { "icon": "tube", "label": "菌体称重后冻存" }
+          ]
+        }
+      ],
+      "note": { "title": "称重", "items": ["湿重约 3.2 g / L", "-80℃ 可存 3 个月"] }
+    },
+    {
+      "number": 3,
+      "title": "重悬与裂解",
+      "subtitle": "Lysis",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "tube", "label": "裂解缓冲液重悬" },
+            { "icon": "ice_box", "label": "冰浴 10 min" },
+            { "icon": "vortex", "label": "超声破碎（间歇）" },
+            { "icon": "microscope", "label": "镜检确认破碎率 > 90%" }
+          ]
+        }
+      ],
+      "note": {
+        "title": "裂解缓冲液",
+        "items": ["50 mM Tris-HCl pH 8.0", "300 mM NaCl", "10 mM 咪唑", "1 mM PMSF（现用现加）"]
+      }
+    },
+    {
+      "number": 4,
+      "title": "离心分流",
+      "subtitle": "Fractionation",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "centrifuge", "label": "12000 g 离心 30 min" },
+            { "icon": "tube", "label": "得上清与沉淀" }
+          ],
+          "branch": {
+            "question": "目标蛋白可溶吗？",
+            "yes": "上清直接进亲和柱（第 5 步）",
+            "no": "沉淀用 8 M 尿素溶解后复性"
+          }
+        }
+      ]
+    },
+    {
+      "number": 5,
+      "title": "亲和纯化",
+      "subtitle": "Ni-NTA",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "column", "label": "柱平衡 5 倍体积" },
+            { "icon": "filter", "label": "上清过 0.22 μm 滤膜" },
+            { "icon": "tube_rack", "label": "梯度咪唑洗脱" },
+            { "icon": "graph_line", "label": "紫外监测收集峰" }
+          ]
+        }
+      ],
+      "note": {
+        "title": "洗脱梯度",
+        "items": ["20 / 40 / 80 / 250 mM 咪唑", "流速 1 mL/min", "峰值管合并后测浓度"]
+      }
+    },
+    {
+      "number": 6,
+      "title": "透析换液",
+      "subtitle": "Dialysis",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "membrane", "label": "装 10 kDa 透析袋" },
+            { "icon": "beaker", "label": "4℃ 换液 3 次" }
+          ]
+        }
+      ],
+      "note": { "title": "透析液", "items": ["20 mM Tris-HCl pH 8.0", "150 mM NaCl", "每次间隔 ≥ 4 h"] }
+    },
+    {
+      "number": 7,
+      "title": "浓缩与定量",
+      "subtitle": "Concentration",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "filter", "label": "超滤浓缩至 1 mg/mL" },
+            { "icon": "spectro", "label": "BCA 法测浓度" },
+            { "icon": "graph_bar", "label": "记录回收率" }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 8,
+      "title": "纯度鉴定",
+      "subtitle": "Purity",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "gel_tank", "label": "SDS-PAGE 电泳" },
+            { "icon": "gel_bands", "label": "考马斯亮蓝染色" }
+          ],
+          "image": {
+            "path": "assets/gel.png",
+            "caption": "纯化各步 SDS-PAGE（M：分子量标准）",
+            "width": 0.55
+          }
+        }
+      ],
+      "note": { "title": "判定", "items": ["目标条带单一", "纯度 > 95%（灰度扫描）"] }
+    },
+    {
+      "number": 9,
+      "title": "活性验证",
+      "subtitle": "Activity",
+      "cells": [
+        {
+          "steps": [
+            { "icon": "plate", "label": "接种指示菌" },
+            { "icon": "incubator", "label": "37℃ 培养 16 h" },
+            { "icon": "plate_streak", "label": "观察抑菌圈" },
+            { "icon": "computer", "label": "统计并作图" }
+          ]
+        }
+      ]
+    }
+  ],
+  "footer": {
+    "left_title": "质量控制",
+    "left_bullets": ["每步留样 20 μL", "浓度与纯度双记录"],
+    "center": "纯化蛋白",
+    "right_title": "交付",
+    "right_bullets": ["-80℃ 分装保存", "附完整纯化记录"],
+    "accent": "green"
+  }
+}

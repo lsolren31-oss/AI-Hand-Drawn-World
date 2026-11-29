@@ -40,7 +40,6 @@ __all__ = [
     "graph_canvas",
     "graph_svg",
     "hero",
-    "marquee",
     "metrics",
     "section",
     "svg_document",
@@ -77,25 +76,25 @@ def hero(
     title: str,
     subtitle: str = "",
     *,
-    eyebrow: str = "",
-    grad: str = "",
-    badges: Iterable[tuple[str, str]] = (),
+    meta: Iterable[tuple[str, str]] = (),
 ) -> None:
-    """页头：小标签 + 大标题（可指定渐变片段）+ 一句说明 + 状态徽章。"""
-    body = f'<div class="s2w-eyebrow">{esc(eyebrow)}</div>' if eyebrow else ""
-    heading = esc(title)
-    if grad and grad in title:
-        # 只给命中的片段上渐变，其余保持实色，避免整句都在发光
-        heading = (
-            esc(title).replace(esc(grad), f'<span class="s2w-grad">{esc(grad)}</span>', 1)
-        )
-    body += f'<h1 class="s2w-h1">{heading}</h1>'
+    """页头：一行标题 + 一句说明 + 一行元信息。
+
+    以前是「小标签 + 33px 大标题 + 渐变词 + 两枚徽章」，四层信息堆在首屏，
+    每页都像一张封面，翻页时视线全被装饰吃掉。现在只留标题和说明；
+    引擎状态、能力边界这些元信息缩成一行小字，扫得到、不抢戏。
+
+    ``meta`` 是 ``(文字, tone)`` 序列，tone ∈ ok / warn / mute。
+    """
+    parts = [f'<h1 class="s2w-h1">{esc(title)}</h1>']
     if subtitle:
-        body += f'<p class="s2w-sub">{esc(subtitle)}</p>'
-    chips = "".join(badge(text, tone) for text, tone in badges)
+        parts.append(f'<p class="s2w-sub">{esc(subtitle)}</p>')
+    chips = "".join(
+        f'<span class="s2w-meta-item {esc(tone)}">{esc(text)}</span>' for text, tone in meta
+    )
     if chips:
-        body += f'<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">{chips}</div>'
-    _render(f'<div class="s2w-hero">{body}</div>')
+        parts.append(f'<div class="s2w-meta">{chips}</div>')
+    _render(f'<div class="s2w-hero">{"".join(parts)}</div>')
 
 
 def section(title: str, desc: str = "") -> None:
@@ -159,19 +158,24 @@ def badge(text: str, tone: str = "info", *, dot: bool = False) -> str:
 
 
 def metrics(items: Iterable[dict[str, Any]]) -> None:
-    """bento 指标网格。每项：``{"label","value","hint","tone"}``。"""
+    """统计条：一行数字，不是四张卡。
+
+    每项 ``{"label","value","hint","tone"}``；``hint`` 退到 ``title`` 里当悬停说明。
+    以前是 4 张带渐变顶边的 bento 卡，一屏就占掉 100px 高度，而信息只有四个数。
+    """
     cells: list[str] = []
     for item in items:
         tone = item.get("tone") or ""
         hint = item.get("hint")
-        hint_html = f'<div class="s2w-metric-hint">{esc(hint)}</div>' if hint else ""
+        value = esc(item.get("value", "-"))
+        label = esc(item.get("label", ""))
+        tip = f' title="{esc(hint)}"' if hint else ""
         cells.append(
-            f'<div class="s2w-metric{" tone-" + tone if tone else ""}">'
-            f'<div class="s2w-metric-label">{esc(item.get("label", ""))}</div>'
-            f'<div class="s2w-metric-value {esc(tone)}">{esc(item.get("value", "-"))}</div>'
-            f"{hint_html}</div>"
+            f'<span class="s2w-stat"{tip}>'
+            f'<b class="{esc(tone)}">{value}</b>'
+            f"<span>{label}</span></span>"
         )
-    _render(f'<div class="s2w-bento">{"".join(cells)}</div>')
+    _render(f'<div class="s2w-stats">{"".join(cells)}</div>')
 
 
 def card(title: str, body: str, *, badge_html: str = "") -> None:
@@ -191,13 +195,6 @@ def empty_state(title: str, hint: str = "") -> None:
     )
 
 
-def marquee(items: Iterable[str]) -> None:
-    """顶部跑马灯（演示时当"正在发生什么"的氛围条）。内容重复一份实现无缝滚动。"""
-    texts = [esc(t) for t in items if t]
-    if not texts:
-        return
-    track = "".join(f"<span>{t}</span>" for t in texts)
-    _render(f'<div class="s2w-marquee"><div class="s2w-marquee-track">{track}{track}</div></div>')
 
 
 # ---------------------------------------------------------------- 时间线
@@ -612,17 +609,6 @@ def natural_width(graph: Any) -> float:
     return _frame(graph).vb_w
 
 
-def natural_height(graph: Any) -> float:
-    """这张图按自然尺寸画出来有多高（px）。
-
-    校正页用它决定画布给多高：小图不该留一大块空白，大图要能内部滚动，
-    否则一条长流程会把下面的编辑面板整个推到屏幕外面。
-    """
-    if graph is None or not graph.nodes:
-        return 0.0
-    return _frame(graph).vb_h
-
-
 def graph_svg(
     graph: Any,
     *,
@@ -633,6 +619,7 @@ def graph_svg(
     clickable: bool = False,
     show_ids: bool = True,
     standalone: bool = False,
+    fluid: bool = False,
 ) -> str:
     """把 ``FlowGraph`` 画成内联 SVG。
 
@@ -648,6 +635,8 @@ def graph_svg(
       ``width="100%"``，否则存下来的文件在别的软件里没有固有尺寸），
       并铺一层底色（不铺的话深色节点落在白底上、浅色主题的字落在黑底上，
       都会糊成一片）。下载走这条路径。
+    - ``fluid``：不自带像素宽度（去掉 ``min-width`` / ``max-width``），
+      给 ``graph_edit`` 的缩放画布用 —— 否则 JS 里设的缩放比例会被顶回去。
     """
     pal = theme.palette(mode or theme.current_mode())
     if graph is None or not graph.nodes:
@@ -664,6 +653,13 @@ def graph_svg(
             f'<svg xmlns="http://www.w3.org/2000/svg" '
             f'viewBox="{min_x:.1f} {min_y:.1f} {vb_w:.1f} {vb_h:.1f}" '
             f'width="{vb_w:.0f}" height="{vb_h:.0f}" role="img" '
+            f'aria-label="流程图：{esc(getattr(graph, "name", ""))}">'
+        )
+    elif fluid:
+        head = (
+            f'<svg viewBox="{min_x:.1f} {min_y:.1f} {vb_w:.1f} {vb_h:.1f}" '
+            f'width="100%" style="display:block;margin:0 auto" '
+            f'xmlns="http://www.w3.org/2000/svg" role="img" '
             f'aria-label="流程图：{esc(getattr(graph, "name", ""))}">'
         )
     else:
@@ -780,6 +776,8 @@ def graph_svg(
     return "".join(parts)
 
 
+
+
 def svg_document(
     graph: Any,
     *,
@@ -819,46 +817,86 @@ def graph_canvas(
     show_legend: bool = True,
     download: bool = True,
     download_key: str | None = None,
+    show_ids: bool = False,
 ) -> None:
-    """图预览卡：SVG + 图例 + 「下载图片」。无图时给空状态而不是空白。"""
+    """图预览卡：可缩放画布 + 图例 + 「下载 SVG」。无图时给空状态而不是空白。
+
+    **不是一张缩小的静态图**：和校正页共用 ``graph_edit`` 的画布组件，滚轮缩放、
+    空格+拖动平移、双击复位、工具条（含 PNG / JPG 导出）全都在。
+
+    ``show_ids`` 默认关：框下面那行 ``cond`` / ``out_even`` 是内部标识，
+    给人看、还要导进文档的图不该带它。执行回放页要对着事件流认节点时才传 True。
+    """
     if graph is None or not graph.nodes:
         empty_state("还没有图", "先在左侧上传图片 / 输入文字描述，或手动新建节点")
         return
-    svg = graph_svg(graph, highlight=highlight)
-    legend = ""
+
+    from interface import graph_edit  # noqa: PLC0415 - graph_edit 反过来依赖本模块
+
+    key = f"s2w-view-{_download_key(graph)}"
+    graph_edit.viewer(
+        graph_svg(graph, highlight=highlight, clickable=False, show_ids=show_ids, fluid=True),
+        key=key,
+        stem=graph.name,
+    )
+
     if show_legend:
-        # 图比容器宽的时候要说一声：横向溢出会被当成"渲染坏了 / 图没画完"，
-        # 而实际上滑一下就能看到。这里只能用固定阈值猜容器宽（服务端量不到），
-        # 所以取整页布局下的实际画布宽（约 1085）再留一点余量；宁可少提示，
-        # 也不要对着一张完全装得下的图喊"左右拖动"。
-        hint = ""
-        if natural_width(graph) > 1120:
-            hint = '<span class="scroll-hint">↔ 图较宽，可左右拖动查看</span>'
-        legend = (
+        _render(
             '<div class="s2w-legend">'
             '<span class="solid"><i></i>原始连线</span>'
             '<span class="dashed"><i></i>推断连线（算法补齐，请人工确认）</span>'
-            f"{hint}"
+            '<span class="scroll-hint">滚轮缩放 · 空格+拖动平移 · 双击复位</span>'
             "</div>"
         )
-    _render(
-        '<div class="s2w-canvas">'
-        f'<div class="s2w-canvas-scroll">{svg}</div>'
-        f"{legend}"
-        "</div>"
-    )
 
     if download:
-        file_text = svg_document(graph, highlight=highlight)
+        file_text = svg_document(graph, highlight=highlight, show_ids=show_ids)
         if file_text:
             st.download_button(
-                "下载图片",
+                "下载 SVG",
                 data=file_text.encode("utf-8"),
                 file_name=f"{ascii_slug(graph.name)}.svg",
                 mime="image/svg+xml",
                 key=download_key or _download_key(graph),
-                help="矢量图，插进 Word / PPT 放大不糊；要 PNG 就在浏览器里打开再另存",
+                help="矢量图，插进 Word / PPT 放大不糊；"
+                "要 PNG / JPG 就用图上工具条右侧那两个按钮（浏览器直接出图）",
             )
+
+
+def roadmap_canvas(graph: Any, *, download: bool = True, download_key: str | None = None) -> None:
+    """交付层预览卡：同一份 IR 投影成技术路线图（泳道式矢量图）。
+
+    和 ``graph_canvas`` 共用缩放画布与下载按钮，但画的是 ``diagram`` 渲染器
+    出的路线图 —— 对外交付的图统一长这样；要逐节点改正识别错误去校正页
+    （那里仍是节点画布）。
+    """
+    if graph is None or not graph.nodes:
+        empty_state("还没有图", "先在左侧上传图片 / 输入文字描述，或手动新建节点")
+        return
+
+    from diagram import from_ir  # noqa: PLC0415 - 界面层按需加载
+    from diagram import svg as diagram_svg
+    from interface import graph_edit  # noqa: PLC0415 - graph_edit 反过来依赖本模块
+
+    roadmap = from_ir.roadmap_from_graph(graph)
+    key = f"s2w-rmview-{_download_key(graph)}"
+    graph_edit.viewer(diagram_svg.render(roadmap), key=key, stem=graph.name)
+    _render(
+        '<div class="s2w-legend">'
+        '<span class="scroll-hint">列 = 分支泳道 · 行 = 先后顺序 · '
+        "滚轮缩放 · 空格+拖动平移 · 双击复位</span></div>"
+    )
+
+    if download:
+        st.download_button(
+            "下载 SVG",
+            data=diagram_svg.svg_document(roadmap).encode("utf-8"),
+            file_name=f"{ascii_slug(graph.name)}.svg",
+            mime="image/svg+xml",
+            key=download_key or _download_key(graph),
+            help="矢量技术路线图，插进 Word / PPT 放大不糊；"
+            "要 PNG / JPG 就用图上工具条右侧那两个按钮（浏览器直接出图）",
+        )
 
 
 # ---------------------------------------------------------------- 表格清洗

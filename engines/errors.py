@@ -97,9 +97,24 @@ class PendingApproval(EngineError):
         )
 
 
+class ExecutionCancelled(EngineError):
+    """用户主动中止（界面的「■ 停止」）。
+
+    为什么要一个专门的类型、而不是让回调随便抛个 ``RuntimeError``：
+    这条异常会**穿过**执行引擎和 ``MockAppService`` 的兜底逻辑。兜底那一层
+    ``except Exception`` 会把任何异常都翻译成"演示结果"，于是"我点了停止"
+    会变成"执行失败：Cancelled"—— 把用户的主动行为说成故障。
+    有类型之后，兜底逻辑可以显式 ``except ExecutionCancelled: raise``。
+
+    也不算 ``failed`` 事件：引擎不把它记成某一步失败，而是原样冒泡，
+    由调用方记成"已取消"（见 ``interface/runner.py``）。
+    """
+
+
 __all__ = [
     "AssignmentError",
     "EngineError",
+    "ExecutionCancelled",
     "ExpressionError",
     "GenerationError",
     "InputError",

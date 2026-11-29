@@ -26,14 +26,10 @@ def render() -> None:
 
     c.hero(
         "直接画，画完就是一张能跑的流程图",
-        "选图形 → 在画布上拖一下就放下 → 双击写字 → 用「连线」把框连起来，"
-        "点「生成流程图」就得到统一 IR。后面的校正、执行回放、报告导出，"
-        "和上传图片识别那条路走的是同一套代码。",
-        eyebrow="Step 01 · 画板",
-        grad="能跑的流程图",
-        badges=[
+        "选图形 → 拖到画布 → 双击写字 → 连线 → 生成流程图，产出和识别那条路同一套 IR。",
+        meta=[
             ("已降级 · 兜底数据" if degraded else "真实引擎", "warn" if degraded else "ok"),
-            ("纯前端绘制 · 不跑 CV", "mute"),
+            ("纯前端绘制", "mute"),
         ],
     )
 
@@ -48,16 +44,17 @@ def render() -> None:
 
 
 def _tips() -> None:
-    """三步说明。放在画板上面，而不是折叠面板里 —— 不会画的人第一眼就要看见。"""
-    cols = st.columns(3, gap="medium")
-    items = [
-        ("① 放图形", "工具栏选一个图形，在画布上拖一下"),
-        ("② 双击写字", "处理框写 `面积 = 3.14*r*r`，判断框写 `r > 0`"),
-        ("③ 连线再生成", "「连线」→ 点起点 → 点终点，再点右下角「生成流程图 →」"),
-    ]
-    for col, (title, body) in zip(cols, items, strict=False):
-        with col:
-            c.card(title, body)
+    """一行"填空规则"，不再复述操作步骤。
+
+    原先是三张并排的玻璃卡（① 放图形 / ② 双击写字 / ③ 连线再生成），首屏
+    被它们占了 90px。压成一行之后仍然在复述 hero 和画布空状态里已经说过的
+    步骤 —— 同一件事说三遍也是"乱"。现在只留一条别处没有的信息：
+    **框里到底能写什么**。
+    """
+    st.caption(
+        "框里写什么就生成什么：处理框填赋值（面积 = 3.14*r*r），"
+        "判断框填条件（r > 0），写「计算面积」这样的句子会被当成常量文本。"
+    )
 
 
 def _handle(payload: dict) -> None:
@@ -117,7 +114,7 @@ def _result() -> None:
         ]
     )
 
-    c.graph_canvas(graph)
+    c.roadmap_canvas(graph)
 
     col_edit, col_run, col_clear, _ = st.columns([1, 1, 1, 2.2])
     if col_edit.button("去人工校正 →", type="primary", width="stretch"):

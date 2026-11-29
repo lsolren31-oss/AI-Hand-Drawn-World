@@ -1,6 +1,6 @@
 """命令行入口（main.py）测试 —— A10 回归测试的一部分。
 
-七个子命令都要有一条"能跑通"的断言。理由是这些路径没有任何其它测试能覆盖：
+每个子命令都要有一条"能跑通"的断言。理由是这些路径没有任何其它测试能覆盖：
 它们只在人敲命令时才执行，一旦 `services` 换了签名、`config` 改了字段名，
 CI 依然全绿，而演示现场第一条命令就炸。
 
@@ -293,3 +293,165 @@ def test_display_helpers_count_cjk_as_two_columns() -> None:
     assert cli._display_width("中文") == 4
     assert cli._pad("中", 5) == "中   "
     assert cli._pad("abcdef", 3) == "abcdef"  # 超宽不截断
+
+
+# ==================== roadmap ====================
+
+from diagram import LOOKS  # noqa: E402  （放在这一节下面，读起来才知道是给谁用的）
+
+EXAMPLE_ROADMAP = Path(__file__).resolve().parent.parent / "data" / "examples" / "sketch2world.roadmap.json"
+
+
+def test_roadmap_writes_svg_next_to_spec(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """默认输出路径 = 同名的 .svg；顺带把"印出来多大"报给用户。"""
+    spec = tmp_path / "route.roadmap.json"
+    spec.write_text(EXAMPLE_ROADMAP.read_text(encoding="utf-8"), encoding="utf-8")
+
+    assert cli.main(["roadmap", str(spec)]) == 0
+
+    out = capsys.readouterr().out
+    svg = tmp_path / "route.svg"
+    assert svg.exists()
+    assert svg.read_text(encoding="utf-8").startswith("<?xml")
+    assert "已生成" in out
+    assert "正文约" in out
+
+
+def test_roadmap_reports_bad_spec_and_returns_2(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """spec 不合法返回 2（与"图读不进来"同一档），并把位置打出来。"""
+    bad = tmp_path / "bad.roadmap.json"
+    bad.write_text('{"title": "标题"}', encoding="utf-8")
+
+    assert cli.main(["roadmap", str(bad)]) == 2
+    assert "缺少必填字段：columns" in capsys.readouterr().out
+
+
+def test_roadmap_cm_override_changes_declared_size(tmp_path: Path) -> None:
+    out = tmp_path / "fig.svg"
+    assert cli.main(["roadmap", str(EXAMPLE_ROADMAP), "-o", str(out), "--cm", "24"]) == 0
+    head = out.read_text(encoding="utf-8")[:400]
+    assert 'width="24cm"' in head
+
+
+def test_roadmap_json_mode_is_parseable(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    out = tmp_path / "fig.svg"
+    assert cli.main(["roadmap", str(EXAMPLE_ROADMAP), "-o", str(out), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["columns"] == 3
+    assert payload["rows"] == 4
+    assert payload["body_pt"] > 0
+
+
+def test_roadmap_warns_when_text_would_be_too_small(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    assert cli.main(["roadmap", str(EXAMPLE_ROADMAP), "-o", str(tmp_path / "a.svg"), "--cm", "8.4"]) == 0
+    assert "不足 6pt" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("a.roadmap.json", "a.svg"), ("b.json", "b.svg"), ("c.roadmap", "c.svg")],
+)
+def test_default_svg_path_strips_the_roadmap_marker(
+    tmp_path: Path, name: str, expected: str
+) -> None:
+    """默认输出名：``x.roadmap.json`` → ``x.svg``，不留两层后缀。"""
+    assert cli._default_svg_path(tmp_path / name) == tmp_path / expected
+
+
+def test_roadmap_json_mode_reports_the_chosen_style(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """出图要能报出用了哪套外观——论文里换一次外观，前后两张得能对上号。"""
+    out = tmp_path / "fig.svg"
+    assert cli.main(["roadmap", str(EXAMPLE_ROADMAP), "-o", str(out), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["style"] in {look.name for look in LOOKS}
+    assert payload["layout"] in {"matrix", "swimlane", "band"}
+
+
+def test_roadmap_style_flag_pins_one_look(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    out = tmp_path / "fig.svg"
+    assert cli.main(["roadmap", str(EXAMPLE_ROADMAP), "-o", str(out), "--style", "forest"]) == 0
+    assert "forest-" in capsys.readouterr().out
+    assert 'aria-label' in out.read_text(encoding="utf-8")
+
+
+def test_roadmap_rejects_an_unknown_style(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    out = tmp_path / "fig.svg"
+    assert cli.main(["roadmap", str(EXAMPLE_ROADMAP), "-o", str(out), "--style", "warm"]) == 2
+    assert "可选主题" in capsys.readouterr().out
+    assert not out.exists(), "风格不合法就不该留下半张图"
+
+
+def test_roadmap_list_styles_needs_no_spec_file(capsys: pytest.CaptureFixture[str]) -> None:
+    """``--list-styles`` 是用来"挑一套"的，不该逼用户先有 spec。"""
+    assert cli.main(["roadmap", "--list-styles"]) == 0
+    out = capsys.readouterr().out
+    assert all(look.name in out for look in LOOKS)
+    assert "矩阵式" in out and "泳道式" in out and "阶段带式" in out
+
+
+def test_roadmap_without_a_file_says_how_to_list_styles(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert cli.main(["roadmap"]) == 2
+    assert "--list-styles" in capsys.readouterr().out
+
+
+def test_roadmap_list_icons_needs_no_spec_file(capsys: pytest.CaptureFixture[str]) -> None:
+    """图标名是手写的，没有清单就只能猜；而猜错不报错，只变成一个圆点。"""
+    from diagram.glyphs import glyph_names
+
+    assert cli.main(["roadmap", "--list-icons"]) == 0
+    out = capsys.readouterr().out
+    for name in glyph_names():
+        assert name in out
+    assert "person" in out, "老的 8 个线框图标也得列出来（它们还能用）"
+
+
+# ---------------------------------------------------------------- roadmap --from-text
+
+
+def test_roadmap_from_text_writes_svg_and_spec(tmp_path, monkeypatch, capsys) -> None:
+    """「一段话 → 一张图」必须两个产物都落：SVG 看效果，spec 留着改。
+
+    只出 SVG 不出 spec 的话，"换个措辞重出"就得从头再写一遍 —— 那正是
+    这个子命令要消灭的事。
+    """
+    monkeypatch.setenv("LLM_API_KEY", "")  # 走骨架：这条用例不许碰网络
+    note = tmp_path / "note.txt"
+    note.write_text(
+        "示波器标定\n第一步、预热：开机 30 min\n第二步、自检：跑内建自检\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "fig.svg"
+
+    code = cli.main(["roadmap", "--from-text", str(note), "--out", str(out)])
+    text = capsys.readouterr().out
+
+    assert code == 0, text
+    assert "已排一版" in text
+    assert "骨架" in text, "没配 key 就必须说是骨架，不能装作模型排的"
+    spec = out.with_suffix("").with_suffix(".roadmap.json")
+    assert spec.exists(), "生成的稿子必须同时落一份 spec"
+    assert "示波器标定" in spec.read_text(encoding="utf-8")
+    assert out.read_text(encoding="utf-8").lstrip().startswith(("<?xml", "<svg"))
+    assert "预热" in out.read_text(encoding="utf-8")
+
+
+def test_roadmap_from_text_bad_file_reports_and_returns_2(tmp_path, capsys) -> None:
+    code = cli.main(["roadmap", "--from-text", str(tmp_path / "nope.txt")])
+    assert code == 2
+    assert "读不了" in capsys.readouterr().out

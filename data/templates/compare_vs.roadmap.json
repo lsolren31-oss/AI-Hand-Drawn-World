@@ -1,0 +1,44 @@
+{
+  "title": "方案对比图",
+  "subtitle": "方案 A · 方案 B · 取舍",
+  "footnote": "同一目标 → 两条路径 → 关键差异 → 推荐",
+  "width": 1680,
+  "print_cm": 17.0,
+  "style": "forest-band-block-chip",
+  "panels": [
+    {"title": "共同目标", "subtitle": "Goal", "kind": "case", "accent": "blue",
+     "bullets": ["同一输入", "同一评价指标", "同一验收口径"]},
+    {"title": "评价维度", "subtitle": "Metrics", "kind": "list", "accent": "orange",
+     "bullets": ["成本", "效率", "精度", "可及性"]}
+  ],
+  "columns": [
+    {"title": "方案 A", "subtitle": "Approach A", "accent": "blue"},
+    {"title": "方案 B", "subtitle": "Approach B", "accent": "orange"}
+  ],
+  "rows": [
+    {"number": 1, "title": "构建", "subtitle": "Build",
+     "cells": [
+       {"steps": [{"icon": "flask", "label": "路线 A 制备"}, {"icon": "tube", "label": "样品 A"}], "chips": ["起点"]},
+       {"steps": [{"icon": "flask", "label": "路线 B 制备"}, {"icon": "tube", "label": "样品 B"}], "chips": ["起点"]}
+     ],
+     "note": {"title": "前置条件", "items": ["原料", "设备", "人员"], "accent": "blue"}},
+    {"number": 2, "title": "验证", "subtitle": "Validate",
+     "cells": [
+       {"bullets": ["指标一", "指标二"], "chips": ["A 优势"]},
+       {"bullets": ["指标一", "指标二"], "chips": ["B 优势"]}
+     ],
+     "note": {"title": "重复与统计", "items": ["三次重复", "置信区间"], "accent": "orange"}},
+    {"number": 3, "title": "对比", "subtitle": "Compare",
+     "cells": [
+       {"paragraphs": ["优势与限制并列呈现。"], "chips": ["成本", "效率"]},
+       {"paragraphs": ["优势与限制并列呈现。"], "chips": ["精度", "可及性"]}
+     ],
+     "note": {"title": "决策口径", "items": ["优先级", "约束条件"], "accent": "green"}}
+  ],
+  "footer": {
+    "left_title": "A 适用", "left_bullets": ["场景一", "场景二"],
+    "center": "取舍结论",
+    "right_title": "B 适用", "right_bullets": ["场景三", "场景四"],
+    "accent": "green"
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "title": "矩阵机制图",
+  "subtitle": "通路一 · 通路二 · 通路三",
+  "footnote": "刺激 → 响应 → 效应 → 读出",
+  "width": 1680,
+  "print_cm": 17.0,
+  "style": "sunset-matrix-block-numeral",
+  "panels": [
+    {"title": "共同刺激", "subtitle": "Triggers", "kind": "case", "accent": "orange",
+     "bullets": ["微环境改变", "遗传背景", "外源干预"]},
+    {"title": "读出手段", "subtitle": "Assays", "kind": "list", "accent": "blue",
+     "bullets": ["WB / qPCR", "流式 / 测序", "功能实验"]}
+  ],
+  "columns": [
+    {"title": "通路一", "subtitle": "Path A", "accent": "blue"},
+    {"title": "通路二", "subtitle": "Path B", "accent": "green"},
+    {"title": "通路三", "subtitle": "Path C", "accent": "orange"}
+  ],
+  "rows": [
+    {"number": 1, "title": "刺激", "subtitle": "Stimulus",
+     "cells": [
+       {"bullets": ["配体结合", "受体激活"], "chips": ["上游"]},
+       {"bullets": ["应激信号", "环境变化"], "chips": ["上游"]},
+       {"bullets": ["药物处理", "基因编辑"], "chips": ["上游"]}
+     ],
+     "note": {"title": "剂量 / 时点", "items": ["低 / 中 / 高", "0 / 6 / 24 h"], "accent": "orange"}},
+    {"number": 2, "title": "转导", "subtitle": "Signaling",
+     "cells": [
+       {"bullets": ["激酶级联", "第二信使"], "chips": ["传递"]},
+       {"bullets": ["转录因子", "核转位"], "chips": ["传递"]},
+       {"bullets": ["表观调控", "RNA 修饰"], "chips": ["传递"],
+        "branch": {"question": "通路被激活？", "yes": "下游响应", "no": "反馈抑制"}}
+     ]},
+    {"number": 3, "title": "效应", "subtitle": "Effector",
+     "cells": [
+       {"bullets": ["细胞增殖", "代谢重编程"], "chips": ["响应"]},
+       {"bullets": ["免疫浸润", "炎症因子"], "chips": ["响应"]},
+       {"bullets": ["凋亡逃逸", "分化改变"], "chips": ["响应"]}
+     ],
+     "note": {"title": "表型读出", "items": ["增殖曲线", "迁移实验", "凋亡率"], "accent": "green"}},
+    {"number": 4, "title": "读出", "subtitle": "Readout",
+     "cells": [
+       {"bullets": ["WB / qPCR", "功能实验"], "chips": ["验证"]},
+       {"bullets": ["流式 / 测序", "影像"], "chips": ["验证"]},
+       {"bullets": ["临床指标", "生存分析"], "chips": ["验证"]}
+     ]}
+  ],
+  "footer": {
+    "left_title": "共同上游", "left_bullets": ["微环境", "遗传背景"],
+    "center": "机制收敛",
+    "right_title": "共同结局", "right_bullets": ["表型", "预后"],
+    "accent": "purple"
+  }
+}

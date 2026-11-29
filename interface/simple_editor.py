@@ -389,7 +389,7 @@ def inspector(
         if kind in _HINTS:
             _impl_field(row, kind, epoch, f"insp_{node_id}", cols[2])
         elif kind not in _NO_PARAM_KINDS:
-            cols[2].caption("（这类节点的参数在「工作流搭建」里配）")
+            cols[2].caption("（这类节点在「参数(JSON)」列里填）")
 
         _outgoing_edges(node_id, node_options(nodes), epoch)
 
