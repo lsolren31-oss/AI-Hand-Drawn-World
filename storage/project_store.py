@@ -1,6 +1,6 @@
 """项目存档（C8）—— `.flow.json` 的落盘、载入与历史列表。
 
-设计约束（来自 ``成员C.md`` 第 5.6 节）：
+设计约束（来自 ``docs/team/成员C.md`` 第 5.6 节）：
 
 - 目录取 ``config.get_settings().storage_dir``（默认 ``data/projects/``，已 gitignore）。
 - 文件内容就是 ``graph.to_dict()``，后缀 ``.flow.json``。
@@ -142,7 +142,7 @@ def save_payload(payload: dict[str, Any], name: str | None = None, *, base: Path
 
     为什么需要它：用户画到一半（判断节点只连了一条出口）时
     ``FlowGraph`` 根本构造不出来，但"草稿不能丢"是硬要求
-    （``成员C.md`` 第 8 节第 3 条坑）。这里只保证 JSON 可读，
+    （``docs/team/成员C.md`` 第 8 节第 3 条坑）。这里只保证 JSON 可读，
     结构问题留到下次打开时再提示。
     """
     base_dir = Path(base) if base is not None else root()

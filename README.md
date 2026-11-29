@@ -814,9 +814,7 @@ python main.py roadmap 我的图.roadmap.json --style sunset-band-pill-bar
 ├── main.py                     # 启动入口：check / ui / roadmap / version
 ├── config.py                   # 全局配置（懒加载，import 无副作用）
 ├── services.py                 # 服务门面 AppService（A9 已整合完毕，界面唯一接缝）
-├── BACKLOG.md                  # ★ D1~D14 任务清单（按人分组，勾选即进度）
-├── 成员B.md                     # ★ 成员 B 角色说明书（AI 与生成）
-├── 成员C.md                     # ★ 成员 C 角色说明书（界面与交付）
+├── docs/                       # 文档：已知边界 / 演示手册 / 界面说明 / team 归档
 ├── LICENSE                     # All Rights Reserved（比赛期，非开源）
 ├── .python-version             # 3.12（团队统一版本）
 ├── .editorconfig               # 缩进 / 换行 / 编码统一
@@ -963,8 +961,8 @@ python main.py roadmap 我的图.roadmap.json --style sunset-band-pill-bar
 | 角色 | 文件 | 内容 |
 |---|---|---|
 | 成员 A（核心引擎） | 契约文档第 5.1 节 + 本 README「IR v1.0 冻结契约」 | IR、解释器、DAG 调度、诊断、门面 |
-| 成员 B（AI 与生成） | [`成员B.md`](成员B.md) | 文字/手绘 → IR、代码生成、测试生成、LLM 封装 |
-| 成员 C（界面与交付） | [`成员C.md`](成员C.md) | 四个页面、存储、素材与演示 |
+| 成员 B（AI 与生成） | [`docs/team/成员B.md`](docs/team/成员B.md) | 文字/手绘 → IR、代码生成、测试生成、LLM 封装 |
+| 成员 C（界面与交付） | [`docs/team/成员C.md`](docs/team/成员C.md) | 四个页面、存储、素材与演示 |
 
 每份说明书都包含：文件归属、接口契约、交付物与验收标准、排期、必踩的坑、
 以及 **「给 AI 的上下文清单 + 行为约束」**——把文件连同清单里的几个源文件一起丢给 AI，
