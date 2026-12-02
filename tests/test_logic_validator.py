@@ -1,21 +1,3 @@
-"""图逻辑诊断（A8）测试。
-
-验收口径是"5 类错误全中，且合法图一个都不误报"：
-
-| 编码 | 本文件覆盖 |
-|---|---|
-| E001 | 断路（非 END 无出边） |
-| E002 | 不可达（死代码） |
-| E003 | 分支缺出口 / 判断两侧同目标 / 流程图多出口 |
-| E004 | 逃不出去的环 / 恒真 WHILE / 工作流成环 / 到不了 END |
-| E005 | 语法错 / 变量未声明 / 赋值目标非法 / 循环变量非法 |
-
-另外三条性质型断言，它们比"命中某个编码"更重要：
-
-1. **只读**：诊断过程不执行用户表达式——`1 / 0` 不应报错；
-2. **永不抛异常**：草稿图（结构都不合法）也必须能出诊断；
-3. **与 Sxxx 不重叠**：严格合法的图上不会出现结构类问题。
-"""
 
 from __future__ import annotations
 
@@ -81,7 +63,6 @@ def linear_ok() -> FlowGraph:
     )
 
 
-# ==================== 0. 合法图零误报 ====================
 
 
 @pytest.mark.parametrize(
@@ -118,7 +99,6 @@ def test_valid_while_loop_is_not_reported_as_dead_loop() -> None:
     assert validate_graph(graph) == []
 
 
-# ==================== 1. E001 断路 ====================
 
 
 def test_e001_node_without_out_edge() -> None:
@@ -130,7 +110,6 @@ def test_e001_node_without_out_edge() -> None:
         ],
         [{"from": "s", "to": "p"}, {"from": "p", "to": "e"}],
     )
-    # 把 p→e 这条边去掉，p 就成了断头路
     graph.edges.pop()
     issues = find(validate_graph(graph), "E001")
     assert [i.node_id for i in issues] == ["p"]
@@ -144,7 +123,6 @@ def test_e001_end_node_is_exempt() -> None:
     assert find(validate_graph(linear_ok()), "E001") == []
 
 
-# ==================== 2. E002 不可达 ====================
 
 
 def test_e002_orphan_node_is_a_warning() -> None:
@@ -163,7 +141,6 @@ def test_e002_orphan_node_is_a_warning() -> None:
     )
     issues = find(validate_graph(graph), "E002")
     assert [i.node_id for i in issues] == ["orphan"]
-    # 死代码不影响运行，只提示，不拦执行
     assert issues[0].severity == "warning"
     assert "不可达" in issues[0].message
 
@@ -172,7 +149,6 @@ def test_e002_start_is_always_reachable() -> None:
     assert [i.node_id for i in find(validate_graph(linear_ok()), "E002")] == []
 
 
-# ==================== 3. E003 出口异常 ====================
 
 
 def test_e003_branch_missing_false_exit() -> None:
@@ -263,7 +239,6 @@ def test_e003_parallel_fanout_is_legal_in_workflow() -> None:
     assert find(validate_graph(graph), "E003") == []
 
 
-# ==================== 4. E004 死循环 ====================
 
 
 def test_e004_cycle_that_cannot_reach_end() -> None:
@@ -352,7 +327,6 @@ def test_e004_no_path_to_end() -> None:
     assert any("到不了任何 END" in i.message for i in issues)
 
 
-# ==================== 5. E005 表达式错误 ====================
 
 
 def test_e005_syntax_error_in_condition() -> None:
@@ -471,7 +445,6 @@ def test_e005_accepts_for_loop_reference_to_loop_var() -> None:
     assert find(validate_graph(graph), "E005") == []
 
 
-# ==================== 6. 性质：只读 / 不抛异常 / 编码不重叠 ====================
 
 
 def test_diagnosis_never_executes_expressions() -> None:
@@ -525,7 +498,6 @@ def test_every_issue_is_renderable() -> None:
         assert issue.message and issue.node_id is not None
 
 
-# ==================== 8. 一张坏图命中全部 5 类 ====================
 
 
 def test_all_five_codes_on_one_broken_graph() -> None:
@@ -555,11 +527,9 @@ def test_all_five_codes_on_one_broken_graph() -> None:
     )
     issues = validate_graph(graph)
     assert set(codes(issues)) == {"E001", "E002", "E003", "E004", "E005"}
-    # 有 error 就说明这张图不该被执行，界面据此禁用"运行"按钮
     assert has_errors(issues) is True
 
 
-# ==================== 9. 门面接入（A9 的一部分） ====================
 
 
 def test_app_service_validate_delegates() -> None:
@@ -572,7 +542,6 @@ def test_app_service_reports_issues_for_broken_graph() -> None:
     assert "E001" in codes(issues)
 
 
-# ==================== 8. 摘要工具 ====================
 
 
 def test_summarize_and_has_errors() -> None:

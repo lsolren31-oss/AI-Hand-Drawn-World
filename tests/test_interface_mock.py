@@ -1,12 +1,3 @@
-"""``MockAppService`` 的契约测试（C）。
-
-这一组测试守的是**唯一一条铁律**：Mock 与真实服务的方法签名必须完全一致。
-签名一歪，D9 联调那天就会出现"页面调了个参数，真实服务不认识"的事故，
-而且现场很难改。所以用反射把它钉死。
-
-另外验证"能真则真，不能则演"的降级策略确实生效：
-``validate`` / ``execute`` 走真实引擎，生成类方法在后端未实现时不抛栈。
-"""
 
 from __future__ import annotations
 
@@ -19,7 +10,6 @@ from ir.flow_ir import Domain, FlowGraph, load_graph
 from services import AppService, GenerationError
 from storage import project_store as store
 
-#: 界面只允许调这些方法，多一个少一个都算破坏契约
 PUBLIC_METHODS = (
     "create_from_text",
     "create_from_image",
@@ -89,8 +79,6 @@ def test_create_from_text_falls_back_to_minimal_graph() -> None:
         ("判断素数", "prime"),
         ("累加 1 到 n", "sum_to_n"),
         ("求阶乘", "factorial"),
-        # 下面三条是"数据结构视图"那几张图。侧栏的「载入样例」下拉撤掉之后，
-        # 文字通道是它们唯一的界面入口 —— 认不出来，回放页的栈/堆/链表就再也看不到了。
         ("括号匹配", "stack_bracket"),
         ("大顶堆插入", "heap_insert"),
         ("链表遍历", "linked_max"),
@@ -273,7 +261,6 @@ def test_generate_tests_does_not_fake_a_report_for_unsupported_domain() -> None:
         MockAppService().generate_tests(graph)
 
 
-# ---------------------------------------------------------------- 降级可观测
 
 
 def test_degradation_is_recorded_and_surfaced() -> None:

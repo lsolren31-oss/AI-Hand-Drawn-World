@@ -1,8 +1,3 @@
-"""内置工具适配器（A7）：echo / delay / http / subflow。
-
-四个都在这里，是因为它们共享同一套约束（错误类型、参数读取、上限）。
-新增适配器请另开文件，并在 `install()` 里注册，不要把这里变成杂物间。
-"""
 
 from __future__ import annotations
 
@@ -15,11 +10,9 @@ from engines.tool_adapters import AdapterError, has_adapter, register_adapter
 from ir.flow_ir import Node
 from ir.registry import ExecutionContext
 
-#: 单次延时的上限（秒）。界面上"卡住 60 秒"比"少等一会儿"糟糕得多。
 MAX_DELAY_SECONDS = 10.0
 
 
-# ==================== echo ====================
 
 
 def echo_adapter(node: Node, ctx: ExecutionContext) -> Any:
@@ -34,7 +27,6 @@ def echo_adapter(node: Node, ctx: ExecutionContext) -> Any:
     return {key: value for key, value in node.params.items() if key != "tool"}
 
 
-# ==================== delay ====================
 
 
 def delay_adapter(node: Node, ctx: ExecutionContext) -> float:
@@ -68,7 +60,6 @@ def _read_seconds(node: Node) -> float:
     return value * scale
 
 
-# ==================== http ====================
 
 
 def http_adapter(node: Node, ctx: ExecutionContext) -> dict[str, Any]:
@@ -143,7 +134,6 @@ def _assert_host_allowed(host: str, allowed: list[str], node_id: str) -> None:
     )
 
 
-# ==================== subflow ====================
 
 
 def subflow_adapter(node: Node, ctx: ExecutionContext) -> Any:
@@ -153,7 +143,6 @@ def subflow_adapter(node: Node, ctx: ExecutionContext) -> Any:
     return run_subflow(node, ctx)
 
 
-# ==================== 注册 ====================
 
 _ADAPTERS = {
     "echo": echo_adapter,

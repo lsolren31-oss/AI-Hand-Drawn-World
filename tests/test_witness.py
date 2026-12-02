@@ -1,15 +1,3 @@
-"""补用例骨架的回归锁（B18 续 5）。
-
-要钉住的四件事，每一件都是这条链路可能"看起来很成功"的地方：
-
-1. **建议是真跑出来的**，不是按类型猜的：拿建议里的输入再执行一次，那条边必须在
-   事件流里出现；
-2. **期望永远是空的**：替用户把现有输出抄成 ``expect``，那条用例就永远会绿，
-   等于自己给自己盖章；
-3. **试不出来就说试不出来**：被前面的条件挡住的分支要进 ``unreached`` 并说清
-   "这是图的问题"，绝不编一组"看着像能走到"的输入；
-4. **跑挂的那组不能当建议**：它混进去只会让用户看到一片💥，而真正该改的是图。
-"""
 
 from __future__ import annotations
 
@@ -154,7 +142,6 @@ def _always_crash() -> object:
     )
 
 
-# ==================== 核心：建议是真跑出来的 ====================
 
 
 def test_suggested_inputs_really_walk_that_branch() -> None:
@@ -188,7 +175,6 @@ def test_suggestion_mentions_what_it_prints_now() -> None:
     assert "抄进期望" in item.note
 
 
-# ==================== 边界：试值要试到点上 ====================
 
 
 def test_exact_length_branch_is_reached_through_boundary_values() -> None:
@@ -233,7 +219,6 @@ def test_trial_value_is_tried_first() -> None:
     assert taken["True"] == trial_inputs(graph)
 
 
-# ==================== 诚实：试不出来就说试不出来 ====================
 
 
 def test_branch_shadowed_by_an_earlier_condition_is_reported_unreached() -> None:
@@ -308,7 +293,6 @@ def test_limit_is_forced_to_at_least_one() -> None:
     assert found.attempts == 1
 
 
-# ==================== 门面：搜索在展开后的图上做 ====================
 
 
 def test_facade_searches_the_expanded_graph() -> None:

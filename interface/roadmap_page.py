@@ -1,15 +1,3 @@
-"""技术路线图页（论文插图）。
-
-为什么单独一页，而不是塞进「诊断与报告」：这条链路和流程图是**两条**链路。
-流程图回答"程序怎么跑"，路线图回答"这件事分几步、每步谁做什么"——前者是执行语义，
-后者是叙述结构。混在一页会让人以为"路线图是流程图的另一种画法"，那是错的
-（见 ``docs/已知边界.md`` #94）。
-
-页面上做五件事：选内容、选外观、就地改字、看预览、下载 SVG。改字只动文字，
-结构（列数 / 行数 / 外观 / 贴图）由模板钉死 —— 论文插图要能被复现脚本重出，
-所以编辑稿从原稿 ``dumps`` 出来、只覆盖文字字段，不引入第二套模型
-（见 README「论文插图」一节）。
-"""
 
 from __future__ import annotations
 
@@ -33,7 +21,6 @@ from interface.components import ascii_slug
 
 __all__ = ["render"]
 
-#: 随仓库一起走的示例（``.roadmap.json``）。名称用中文，选中时能一眼知道是什么图。
 _EXAMPLES: dict[str, str] = {
     "实验方法流程图（9 步 · 装置链 · 参数框 · 分叉 · 胶图）": "protocol.roadmap.json",
     "阶段 × 通道矩阵（5 表头 · 3 列 × 4 行）": "sketch2world.roadmap.json",
@@ -165,9 +152,7 @@ def _stem(upload: object, examples: dict[str, str]) -> str:
     return Path(picked).stem.replace(".roadmap", "")
 
 
-# ---------------------------------------------------------------- 从文字 / 草稿生成
 
-#: 后台任务槽位（runner 里要登记过，侧栏才会显示"正在生成"）
 _JOB = "roadmap"
 
 
@@ -217,8 +202,6 @@ def _compose_panel() -> None:
     running = False
     if runner.job_of(_JOB) is not None:
         if runner.running(_JOB):
-            # 画卡，但**不 return**：这一帧要是把输入框漏掉，Streamlit 会清掉它的
-            # widget 状态，生成完回来文字框就空了 —— 用户根本认不出刚才写的是什么。
             _watch_job()
             running = True
         else:
@@ -422,7 +405,6 @@ def _apply_text_edits(roadmap: Roadmap, source_key: str) -> Roadmap:
         edited.base_dir = roadmap.base_dir
         edited.validate()
     except SpecError as exc:
-        # 改空了一整行之类的错误：说清楚，预览继续用原稿，不白屏
         st.error(f"改字后的内容不合法：{exc}。已继续显示改之前的版本。")
         return roadmap
     return edited
@@ -461,7 +443,6 @@ def render() -> None:
 
     c.hero(
         "技术路线图",
-        "贴一段想法、一段流程，或者一张草稿 —— 直接出这张图：装置链、参数框、分叉、真实影像，矢量 SVG。",
         meta=[("矢量输出 · 可直接插 Word / LaTeX", "ok"),
               (f"{len(list_templates())} 套版式模板 · 18 套外观", "mute")],
     )
@@ -489,8 +470,6 @@ def render() -> None:
             help="贴图路径按项目根目录解析；带图的稿子建议把 assets/ 放在根目录下",
         )
 
-    # 先读 spec，再建另外两个控件：它们要按 spec 里写的外观和印刷宽度来初始化。
-    # 列容器是上面一次 st.columns 建好的，所以"晚一点往里填"不会改变布局顺序。
     roadmap, error = _load_current()
     if error:
         st.error(f"这份 spec 有问题：{error}")
@@ -515,8 +494,6 @@ def render() -> None:
         )
         style_value = options[picked]
 
-    # 印刷宽度跟着 spec 走：换了一份 spec 就重置成它写的 print_cm。
-    # 不重置的话，页面会用上一份图的 17cm 去印一份 24cm 的稿子 —— 命令行和界面对不上。
     made = _generated()
     source_key = "|".join(
         [
@@ -545,7 +522,6 @@ def render() -> None:
         return
     roadmap.print_cm = float(st.session_state.get("roadmap_cm") or 0)
 
-    # 就地改字：只换文字，结构仍来自原稿；改后的稿子直接用于预览和导出
     roadmap = _apply_text_edits(roadmap, source_key)
     roadmap.print_cm = float(st.session_state.get("roadmap_cm") or 0)
 

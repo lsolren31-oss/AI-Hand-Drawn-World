@@ -1,16 +1,3 @@
-"""文字块 → 节点种子（OCR 辅助通道）。
-
-解决的场景：**框线太淡/断笔太多，轮廓法认不出节点，但字认得出来**。
-实测样本（717×547 铅笔手绘）里内孔通道只认出 1 个真框，OCR 却稳定框出 19 处文字。
-既然"字在这里"，节点就必然在这一带——于是用文字块直接当节点种子上报。
-
-定位是**降级通道**：只用在内孔/填充块通道认出的节点不足 3 个时，
-且与已识别形状按重叠度去重（有真实轮廓的优先，因为它能喂给连线检测做挖空）。
-
-不追求"把那个框画出来"：实测这类样本的框线在二值图上是断的（投影剖面也无峰），
-硬找轮廓只会得到一堆笔画碎片（汉字轮廓本身）。宁可承认"位置知道、形状不知道"，
-把 kind 按文字语义猜（含问号→判断，开始/结束→圆角），并在 provenance 里标注低置信度。
-"""
 
 from __future__ import annotations
 
@@ -20,19 +7,15 @@ from inputs.image_processor import _np
 from inputs.shape_detector import DetectedShape
 from inputs.text_recognizer import TextRegion, is_noise_token
 
-#: 判断分支上的标签，不是节点
 BRANCH_LABELS = frozenset(
     {"是", "否", "y", "n", "yes", "no", "对", "错", "true", "false", "t", "f"}
 )
 
-#: 起始/终止语义（决定 START / END）
 _START_WORDS = ("开始", "起点", "开始啦", "start")
 _END_WORDS = ("结束", "终点", "end")
 
-#: 判断语义（决定 CONDITION）
 _CONDITION_HINTS = ("是否", "判断", "吗", "?", "？")
 
-#: 单行文字的最小边长：低于这个尺寸基本是标点或笔画碎片
 _MIN_SIDE = 8
 
 
@@ -175,7 +158,6 @@ def to_shapes(
     shapes: list[DetectedShape] = []
     for seed in merged:
         x, y, w, h = seed.bbox
-        # 过宽的行（字+箭头混在一起）向中心收窄，避免吞掉邻居
         if w > max_width:
             center_x = x + w / 2.0
             x = int(center_x - max_width / 2.0)
@@ -186,8 +168,6 @@ def to_shapes(
         bh = min(height - by, h + 2 * pad)
         if bw <= 0 or bh <= 0:
             continue
-        # 矩形轮廓是给连线检测「挖空」用的：不挖掉节点区域，节点自身的
-        # 文字笔画会被当成连线笔画端到端匹配，凭空长出假边。
         contour = _np().array(
             [[[bx, by]], [[bx + bw, by]], [[bx + bw, by + bh]], [[bx, by + bh]]]
         )

@@ -1,8 +1,3 @@
-"""执行期共享数据类型 —— 引擎与界面之间的数据契约（A 负责，D1 冻结）。
-
-``StepEvent`` 是 C 的可视化页唯一消费的数据源：按 ``step`` 顺序回放，
-高亮 ``node_id``，刷新 ``variables`` 表格。
-"""
 
 from __future__ import annotations
 

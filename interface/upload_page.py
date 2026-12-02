@@ -1,40 +1,3 @@
-"""上传页（C3）。
-
-四条入口都通向同一个出口 —— 拿到一张 ``FlowGraph`` 放进会话：
-
-1. **上传图片**（``st.file_uploader``）
-2. **文字描述**（走文本通道）
-3. **粘贴代码**（反向：已经有代码，想知道它长成什么图）
-4. **手动建图**（识别不稳时的兜底，答辩现场救命用）
-
-> 原先还有一路 ``st.camera_input`` 实时拍照，已按需求移除：内网 http 下浏览器
-> 一律禁摄像头（安全策略，不是应用问题），留着只能让人看到一个"点不动的按钮"。
-> 手机上拍好再走「上传图片」结果完全一样。
-
-**这一页固定产出流程图（flowchart）。** 早先这里有个「输出类型：流程图 / 工作流」
-的开关，两头都能出图；后来工作流有了独立画布页，那个开关就撤了 —— 走这边出的是
-没有节点库、没法配提示词的"素图"。工作流搭建功能现已整体移除，本页只认流程图。
-
-**预览也必须是流程图，不是技术路线图。** 这里产出的东西要能继续走「校正 → 执行 →
-生成代码」这条链，所以预览就用 IR 自己的节点画布（``graph_canvas``）。曾有一版把
-预览换成 ``roadmap_canvas``（阶段色带 + 装置链），看着像论文插图，但和下面那段
-"按图生成 Python" 不是同一个对象，用户会以为代码是按路线图生成的。论文插图归
-「技术路线图」页，那边有自己的草稿入口与本页无关（见 ``interface/roadmap_page.py``）。
-
-**首屏不放按钮。** 这里曾经摆过一个全宽的「✏️ 手绘画板 →」，但侧栏「画板」就在那儿，
-同一件事两个入口只会让人多看一眼、还得判断走哪个；那一行白占的高度本该留给输入框。
-现在左边直接从四个标签栏开始。
-
-识别结果一律看 ``graph.provenance.needs_review``：为 ``True`` 就把用户往校正页推，
-并且明确告诉他"置信度多少、有几条边是猜的"。不提示清楚，用户会把错图当结果用。
-
-**代码转图不降级**：它失败时只说明这段代码里有流程图表达不了的东西，
-必须原话展示并带行号；给一张编出来的图，用户会拿去执行、去演示。
-
-**代码通道认十门语言**：Python 走标准库 ``ast``，其余九门走自写子集解析
-（C / C++ / Java / Go / 仓颉 / JS / C# / Rust / Kotlin / Swift）。默认自动判断，
-判断不准时让用户在下拉里指一下 —— 认错语言报出来的"少了分号"比不报更误导。
-"""
 
 from __future__ import annotations
 
@@ -45,14 +8,14 @@ import streamlit as st
 from inputs import code_dialects
 from interface import code_panel, runner, state
 from interface import components as c
+from interface.editor_page import render as render_editor
+from interface.report_page import render as render_report
 from ir.flow_ir import Domain
 
 __all__ = ["render"]
 
-#: 这一页固定产出流程图（见模块开头）。
 _DOMAIN = Domain.FLOWCHART
 
-#: 语言下拉：显示名 → 传给后端的 key。顺序 = 「自动」+ Python + 方言表顺序
 _LANGUAGES: dict[str, str] = {
     "自动识别": "auto",
     "Python": "python",
@@ -95,11 +58,6 @@ def render() -> None:
         left, right = st.container(), None
 
     with left:
-        # 首屏直接从标签栏开始，不再有按钮。
-        # 这一行原来是「手绘画板 →」+ 输出类型分段控件并排，两样都撤了：
-        # 分段控件是工作流画布上线后多余的（见模块开头），
-        # 手绘画板按钮则是侧栏「画板」已经有的入口 —— 同一件事两个入口，
-        # 还白占了输入框上面一整行。
         tab_img, tab_text, tab_code, tab_manual = st.tabs(
             ["上传图片", "文字描述", "粘贴代码", "手动建图"]
         )
@@ -168,25 +126,25 @@ def render() -> None:
             if st.button("新建空白流程图", width="stretch", key="manual_fc"):
                 _from_manual(Domain.FLOWCHART)
 
-    # 任务还在跑、或者还没有结果：输入区留在页面上（保住 widget 状态），
-    # 但右栏指标和下面的预览 / 代码是**上一次**的图（或干脆没有），这时候
-    # 画出来会让人以为这就是新结果。
     if running or right is None:
         return
 
     with right:
         _result_summary()
 
-    # 预览图单独占满整行：放在 490px 的右栏里会被压成一小条，字全糊。
-    # 这是排版问题，不是缩放参数能救的。
     _result_preview()
 
-    # 代码紧跟在图下面：图看懂了，下一步就是"它长成什么程序"
     if state.graph() is not None:
         _result_code(svc, state.graph())
 
+        # 校正与诊断不再各占一个导航项：作为同一张图的后续操作内嵌在这里。
+        # 默认折叠，避免首屏被两套控件淹没；需要时展开即可。
+        with st.expander("人工校正 · 直接改这张图", expanded=False):
+            render_editor(embedded=True)
+        with st.expander("诊断与报告 · Issue / 测试 / 导出", expanded=False):
+            render_report(embedded=True)
 
-# ---------------------------------------------------------------- 结果面板
+
 
 
 def _result_summary() -> None:
@@ -233,7 +191,7 @@ def _result_summary() -> None:
 
     if graph.provenance.needs_review:
         st.warning(
-            f"识别置信度只有 {confidence:.0%}，建议先去「人工校正」逐条确认"
+            f"识别置信度只有 {confidence:.0%}，建议在下方「人工校正」里逐条确认"
             f"（{guessed} 条连线是算法按阅读顺序补的，图上用虚线标出）。",
             icon="⚠️",
         )
@@ -259,7 +217,7 @@ def _source_note() -> None:
         st.caption(f"生成依据：照片 **{value or '（未命名）'}**")
         return
     if kind == "manual":
-        st.caption("生成依据：手动新建的空白图（节点在校正页自己加）")
+        st.caption("生成依据：手动新建的空白图（节点在下方「人工校正」里加）")
         return
     if not value.strip():
         return
@@ -288,7 +246,7 @@ def _read_notes() -> None:
     if report.get("mode") == "cv":
         st.caption(
             "这次走的是本地 OCR（没配视觉模型或它没连上）：框和连线是准的，"
-            "**标签可能错一两个字**，进校正页时重点看文字。"
+            "**标签可能错一两个字**，展开下方「人工校正」时重点看文字。"
         )
         return
 
@@ -302,7 +260,7 @@ def _read_notes() -> None:
         f"建议核对这几格（模型存疑 {len(low)} 处 · 与 OCR 不一致 {len(disagree)} 处）",
         expanded=bool(low),
     ):
-        st.caption("点了「人工校正」之后，按下面的标签找到对应框改字即可；改完不用重跑识别。")
+        st.caption("展开下方「人工校正」后，按下面的标签找到对应框改字即可；改完不用重跑识别。")
         for item in low[:6]:
             st.markdown(f"- **{item['label']}** — 模型自评 {item['confidence']:.2f}")
         for item in disagree[:6]:
@@ -312,7 +270,7 @@ def _read_notes() -> None:
             )
         more = len(low) + len(disagree) - 12
         if more > 0:
-            st.caption(f"另有 {more} 处同类情况，进校正页看全表。")
+            st.caption(f"另有 {more} 处同类情况，展开「人工校正」看全表。")
 
 
 def _result_preview() -> None:
@@ -329,10 +287,8 @@ def _result_preview() -> None:
     c.section("流程图", "推断出来的连线是琥珀色虚线，需要对一遍才能当事实用")
     c.graph_canvas(graph)
 
-    col_edit, col_run, _ = st.columns([1, 1, 2])
-    if col_edit.button("去人工校正 →", type="primary", width="stretch"):
-        state.goto("editor")
-    if col_run.button("直接执行 →", width="stretch"):
+    col_run, _ = st.columns([1, 3])
+    if col_run.button("去流程展示 →", type="primary", width="stretch"):
         state.goto("execution")
 
 
@@ -346,7 +302,6 @@ def _result_code(svc, graph) -> None:
     code_panel.render(svc, graph)
 
 
-# ---------------------------------------------------------------- 动作
 
 
 def _consume_jobs() -> None:
@@ -437,8 +392,6 @@ def _explain_code_failure(exc: Exception) -> None:
 
     if isinstance(exc, CodeReadError):
         if exc.line is None:
-            # 没有行号 = 这条报错本身就是完整说明（一次列清所有挡路的写法），
-            # 再追加一遍通用建议就变成自己跟自己重复了
             st.warning(str(exc))
             return
         st.warning(
@@ -498,7 +451,6 @@ def _from_manual(domain: Domain) -> None:
 
 def _accept(graph, origin: str, *, elapsed: float | None = None) -> None:
     state.set_graph(graph, origin=origin)
-    # 把耗时摆出来：10 秒以上基本是走了模型，用户能由此判断"这句是 AI 读的还是规则出的"
     cost = f" · {elapsed:.1f}s" if elapsed is not None else ""
     st.toast(
         f"已生成「{graph.name}」：{len(graph.nodes)} 节点 / {len(graph.edges)} 条边{cost}",

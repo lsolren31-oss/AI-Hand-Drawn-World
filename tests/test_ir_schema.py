@@ -1,12 +1,3 @@
-"""IR v1.0 冻结的契约测试（A2 验收）。
-
-覆盖三层：
-1. 字段级约束——pydantic 校验器；
-2. 图级结构约束——``ir.validation`` 的 S001~S011；
-3. 序列化 / CLI / JSON Schema 的稳定性——防止 schema 与文档漂移。
-
-运行：``pytest tests/test_ir_schema.py -q``
-"""
 
 from __future__ import annotations
 
@@ -64,7 +55,6 @@ def errors_of(data: dict) -> list[str]:
     return diagnose_payload(data)
 
 
-# ==================== 1. A2 验收：两个示例图 ====================
 
 def test_odd_even_example_is_valid() -> None:
     graph = load_graph(FIXTURES / "odd_even.flow.json")
@@ -80,12 +70,9 @@ def test_odd_even_example_is_valid() -> None:
 def test_sum_to_n_example_is_valid() -> None:
     graph = load_graph(FIXTURES / "sum_to_n.flow.json")
     assert graph.node("loop").kind is NodeKind.WHILE
-    # 存在回边 inc -> loop，形成循环
     back_edges = [e for e in graph.edges if e.from_ == "inc" and e.to == "loop"]
     assert len(back_edges) == 1
-    # while 节点两条出口，body / 出口
     assert sorted(e.label for e in graph.out_edges("loop")) == ["False", "True"]
-    # 变量声明式契约：每个变量都有 type 键
     assert all("type" in spec for spec in graph.variables.values())
 
 
@@ -104,7 +91,6 @@ def test_minimal_graph_passes() -> None:
     assert graph.start_node.id == "s"
 
 
-# ==================== 2. 结构规则 S001~S011 ====================
 
 def test_s001_empty_graph() -> None:
     assert any("S001" in e for e in errors_of(payload(nodes=[], edges=[])))
@@ -258,7 +244,6 @@ def test_s011_self_loop() -> None:
     assert any("S011" in e for e in errors_of(data))
 
 
-# ==================== 3. 字段级约束 ====================
 
 def test_duplicate_node_id_rejected() -> None:
     data = payload(
@@ -319,7 +304,6 @@ def test_schema_version_format() -> None:
         parse_graph(payload(schema_version="1"))
 
 
-# ==================== 4. 序列化 / 软解析 / CLI / Schema ====================
 
 def test_alias_serialization_uses_from() -> None:
     graph = load_graph(FIXTURES / "odd_even.flow.json")

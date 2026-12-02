@@ -1,11 +1,3 @@
-"""全局测试夹具：**默认把外网关掉**。
-
-`.env` 里一旦填了 `LLM_API_KEY`，任何走 `AppService.create_from_text` 的用例
-都会真的去打模型 —— 单条 10~30 秒，而且模型输出有随机性，断言会飘。
-所以默认清空 key、把 LLM 磁盘缓存改指临时目录，让整套测试永远本地、确定、秒级。
-
-想验真模型（联网、慢、不进 CI）：见 ``tests/test_llm_live.py`` 的 ``E2E_LLM`` 开关。
-"""
 
 from __future__ import annotations
 
@@ -16,7 +8,6 @@ import pytest
 
 from config import get_settings
 
-#: 这些变量任一为真都会让通道去联网
 _LLM_ENV = (
     "LLM_API_KEY",
     "OPENAI_API_KEY",
@@ -44,7 +35,6 @@ def _offline_by_default(request, monkeypatch, tmp_path: Path) -> None:
     它的赋值发生在本夹具之后，自然覆盖这里。
     """
     if request.node.get_closest_marker("live_llm") is not None:
-        # 活体用例：不碰 key、不换缓存目录，直接用 .env 里的真配置
         get_settings.cache_clear()
         yield
         get_settings.cache_clear()

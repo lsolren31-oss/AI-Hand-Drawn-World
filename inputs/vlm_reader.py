@@ -1,18 +1,3 @@
-"""手绘图读图（VLM 通道，可选）。
-
-**职责边界（写死，别越界）**：
-1. 只回答三件事——有哪些节点、每个节点写什么、谁连到谁；
-2. **不输出坐标**。实测 VLM 的空间定位不可靠（同一批节点 y 方向系统性偏 18~75px，
-   且偏差量不固定，不是简单缩放），坐标一律由 CV 形状 / OCR 文字块提供；
-3. **不生成 params / 代码 / 表达式**。那部分继续交给 ``sketch_adapter._build_node``，
-   避免模型顺手编出一段跑不通的代码。
-
-为什么需要这一层：手绘样本上 CV 只认出 1 个节点、0 条边（框线断笔），
-OCR 字级约 70% 且给不出结构；VLM 能直接读出 12 节点 / 11 边（含"是/否"分支）。
-三者互补：CV 给像素证据、OCR 给字、VLM 给结构。
-
-未配置 ``VLM_API_KEY`` / ``VLM_MODEL`` 时不发起任何网络请求，调用方据此走回退路径。
-"""
 
 from __future__ import annotations
 
@@ -26,7 +11,6 @@ from config import get_settings
 
 logger = logging.getLogger("inputs.vlm_reader")
 
-#: 服务商默认地址（均走 OpenAI 兼容协议）；VLM_BASE_URL 为空时按模型名前缀猜
 _PROVIDER_HINTS: tuple[tuple[str, str], ...] = (
     ("deepseek", "https://api.deepseek.com"),
     ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
@@ -36,7 +20,6 @@ _PROVIDER_HINTS: tuple[tuple[str, str], ...] = (
     ("moonshot", "https://api.moonshot.cn/v1"),
 )
 
-#: 认得的节点类型；与 IR 的 NodeKind 对齐
 VALID_KINDS = ("START", "END", "CONDITION", "PROCESS", "INPUT", "OUTPUT")
 
 SYSTEM_PROMPT = """你是手绘流程图的结构化专家。用户给你一张手绘（铅笔/圆珠笔、可能潦草、
@@ -195,7 +178,6 @@ def parse_reading(data: dict[str, Any]) -> SketchReading:
 
 
 
-#: 模型可能不认的可选请求参数：报错里提到哪个就从请求里去掉哪个重试。
 _OPTIONAL_PARAMS = ("temperature", "enable_thinking")
 
 
@@ -293,8 +275,6 @@ def ask_json(
                 f"{base}/chat/completions",
                 json=body,
                 headers=headers,
-                # 连接与读取分开计时：服务商地址连不上（DNS 黑洞 / 防火墙丢包）时
-                # 10 秒就报错重试，而不是让页面转满 180 秒等一个 TCP 握手。
                 timeout=(10, conf.vlm_timeout),
             )
         except requests.RequestException as exc:
@@ -341,8 +321,6 @@ def read_sketch(image: Any, settings: Any | None = None) -> SketchReading:
         VLMError: 网络、HTTP、JSON 解析失败。
     """
     conf = settings or get_settings()
-    # 先查配置再编码：没配 key 时调用方要能立刻回退到 CV 通道，不该先去
-    # 折腾一张它根本不会发出去的图（``image`` 甚至可能是 None）。
     if not conf.vlm_ready:
         raise VLMNotConfiguredError("未配置 VLM_API_KEY / VLM_MODEL，跳过 VLM 通道")
     image_url = encode_image(image, getattr(conf, "vlm_max_side", 1400))
@@ -443,7 +421,6 @@ def align_positions(
     positions: list[tuple[int, int, int, int] | None] = [None] * total
     aligned: list[bool] = [False] * total
 
-    # 阶段 1：文字证据，按分数降序一对一分配
     scored: list[tuple[float, int, int]] = []
     for index, node in enumerate(reading.nodes):
         for ev_index, (text, _box) in enumerate(text_evidence):
@@ -461,7 +438,6 @@ def align_positions(
         aligned[index] = True
         used_evidence.add(ev_index)
 
-    # 阶段 2：无文字证据按阅读顺序保序配对
     pending = [index for index in range(total) if positions[index] is None]
     boxes = sorted(
         free_evidence,
@@ -471,7 +447,6 @@ def align_positions(
         positions[index] = box
         aligned[index] = True
 
-    # 阶段 3：仍然没对上证据的，插到前后已定位节点的中间（保持阅读顺序，不叠不飘）
     known = [(index, box) for index, box in enumerate(positions) if box is not None]
     for index in range(total):
         if positions[index] is not None:

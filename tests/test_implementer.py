@@ -1,9 +1,3 @@
-"""补全实现：规则先吃、模型兜底、出来必须过白名单（不联网，注入假 client）。
-
-为什么值得单独测：这一步直接决定"下载到的程序能不能算东西"。模型很爱产出
-`going_down(S-1)`、`print(...)`、`return`、列表推导式——全是执行内核拒收的语法。
-不校验就等于交付一个"能下载、一跑就报错"的程序，比保留占位更误导。
-"""
 
 from __future__ import annotations
 
@@ -68,7 +62,6 @@ def _branch_graph(process_params: str) -> Any:
     )
 
 
-# ==================== 规则能认的，不该花钱问模型 ====================
 
 
 def test_rule_parses_pseudo_code_without_calling_model() -> None:
@@ -105,7 +98,6 @@ def test_already_implemented_node_is_left_alone() -> None:
     assert report.changed == 0
 
 
-# ==================== 模型兜底 ====================
 
 
 def test_model_fills_prose_step() -> None:
@@ -165,7 +157,6 @@ def test_model_failure_leaves_placeholder_and_records_reason() -> None:
     assert report.placeholders and report.placeholders[0].node_id == "n1"
 
 
-# ==================== 副作用边界 ====================
 
 
 def test_implement_returns_a_new_graph_and_keeps_the_original() -> None:

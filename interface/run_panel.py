@@ -1,11 +1,3 @@
-"""就地试跑：一张图 + 一组输入 → 跑一次，直接看输出。
-
-为什么要在"看代码"的地方再放一个运行框：用户点完「补全实现」最想确认的是
-"这东西真能算吗"，让他跳到执行页再看一遍是三次点击换一个答案。这里跑的是**同一个**
-``svc.execute``，与回放页口径完全一致（唯一区别是不渲染事件流，只给结论）。
-
-输入控件的实现直接复用执行页的：两处各写一套，迟早出现"这里能填负数、那里不能"。
-"""
 
 from __future__ import annotations
 
@@ -59,6 +51,5 @@ def render(svc, graph, *, key: str) -> None:
         for name, value in result.outputs.items():
             st.markdown(f"**{name or '输出'}** = `{value!r}`")
     else:
-        # 图里没有 OUTPUT 框时，终态就是结果——和生成的脚本里那几行 print 同一口径
         st.caption("图里没有输出框，下面是变量终值：")
         st.write({k: v for k, v in result.final_variables.items() if not k.startswith("_")})

@@ -1,26 +1,3 @@
-"""节点注册表（A3）—— 按 `NodeKind` 查 handler + 单一来源的节点元数据。
-
-## 它解决什么问题
-
-解释器（A4）与调度器（A6）走到一个节点时，必须知道"这类节点该做什么"。
-没有注册表就得写 15 个 `if/elif`，每加一种节点都要改核心循环；有注册表则只改登记处。
-
-## 职责边界（别越界）
-
-| 层 | 负责 | 归属 |
-|---|---|---|
-| handler | **单节点语义**：赋值、求值、调工具。签名 `(node, ctx) -> Any` | `engines/handlers/*`（A4 填充） |
-| 解释器 | 下一步去哪、分支选边、`max_steps`、事件流 | `engines/execution_engine.py` |
-| 调度器 | 并行批次、拓扑序、汇合、重试 | `engines/workflow_scheduler.py` |
-| **本模块** | kind → handler 映射、节点元数据、未注册清晰报错 | 这里 |
-
-注册表 **不管**变量作用域、不做表达式求值、不产生事件。`ctx` 由 A4 构造。
-
-## 分层约束
-
-本模块属于 `ir` 层，**只依赖 `ir.flow_ir` 与 `ir.validation`**，绝不 import `engines`。
-因此内置 handler 必须在 `engines/handlers/` 里自行注册，`ir` 不会主动加载它们。
-"""
 
 from __future__ import annotations
 
@@ -31,7 +8,6 @@ from typing import Any, Protocol, runtime_checkable
 from ir.flow_ir import Domain, FlowGraph, Node, NodeKind
 from ir.validation import FLOWCHART_ONLY_KINDS, WORKFLOW_ONLY_KINDS, required_params_of
 
-# ==================== 契约类型 ====================
 
 @runtime_checkable
 class ExecutionContext(Protocol):
@@ -41,10 +17,8 @@ class ExecutionContext(Protocol):
     刻意只声明 handler 真正需要的成员，避免把解释器内部结构泄漏给 handler。
     """
 
-    #: 当前变量环境（handler 可直接读写）
     variables: dict[str, Any]
 
-    #: 本次执行的外部输入（INPUT 节点从此取默认值）
     inputs: dict[str, Any]
 
     def assign(self, statement: str) -> None:
@@ -56,11 +30,9 @@ class ExecutionContext(Protocol):
         ...
 
 
-#: handler 签名：``(node, ctx) -> 节点产出``。条件类返回 bool。
 Handler = Callable[[Node, ExecutionContext], Any]
 
 
-# ==================== 异常 ====================
 
 class RegistryError(Exception):
     """注册表相关错误的基类。"""
@@ -93,7 +65,6 @@ class DuplicateHandler(RegistryError, ValueError):
         )
 
 
-# ==================== 节点元数据（单一来源） ====================
 
 @dataclass(frozen=True)
 class NodeMeta:
@@ -130,7 +101,6 @@ _BOTH = frozenset({Domain.FLOWCHART, Domain.WORKFLOW})
 _FLOWCHART = frozenset({Domain.FLOWCHART})
 _WORKFLOW = frozenset({Domain.WORKFLOW})
 
-#: 全部 15 种节点的元数据。新增 NodeKind 时这里缺项会被测试直接拦下。
 NODE_META: dict[NodeKind, NodeMeta] = {
     NodeKind.START: NodeMeta(
         NodeKind.START, "开始", "端", "流程入口，每个图有且只有一个", _BOTH
@@ -187,7 +157,6 @@ assert all(
 ), "节点元数据的 domain 与 ir.validation 的规则不一致"
 
 
-# ==================== 注册表 ====================
 
 class NodeRegistry:
     """kind → handler 的查表容器。线程内单例式使用（不保证线程安全）。"""
@@ -195,7 +164,6 @@ class NodeRegistry:
     def __init__(self) -> None:
         self._handlers: dict[NodeKind, Handler] = {}
 
-    # ---------- 注册 ----------
     def add(
         self, kind: NodeKind, handler: Handler, *, override: bool = False
     ) -> Handler:
@@ -229,7 +197,6 @@ class NodeRegistry:
         """清空全部登记（测试隔离用）。"""
         self._handlers.clear()
 
-    # ---------- 查询 ----------
     def has(self, kind: NodeKind) -> bool:
         return kind in self._handlers
 
@@ -257,7 +224,6 @@ class NodeRegistry:
         """尚未注册的 kind，按枚举顺序排列。"""
         return [k for k in NodeKind if k not in self._handlers]
 
-    # ---------- 图级校验 ----------
     def assert_all_registered(self, graph: FlowGraph) -> None:
         """执行前调用：确认图里用到的每种节点都有 handler。
 
@@ -277,7 +243,6 @@ class NodeRegistry:
                 "或为这些类型补充 @register(...) 实现。"
             )
 
-    # ---------- 元数据 / 展示 ----------
     def describe(self, domain: Domain | None = None) -> list[dict[str, Any]]:
         """生成表格行（供 CLI 与 C 的节点面板使用）。"""
         rows: list[dict[str, Any]] = []
@@ -312,9 +277,7 @@ def _describe_handler(handler: Handler) -> str:
     return f"{module}.{name}"
 
 
-# ==================== 默认实例与便捷函数 ====================
 
-#: 全局默认注册表。内置 handler 由 ``engines.handlers.load_default_handlers()`` 写入。
 DEFAULT_REGISTRY = NodeRegistry()
 
 

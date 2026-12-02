@@ -1,16 +1,3 @@
-"""受限表达式求值器（A4）测试。
-
-A4 的安全边界全靠这一层：图里的表达式来自 LLM / 手绘识别，属于不可信输入。
-因此这里既有"能算对"的正向用例，也有**大量"必须拒绝"的负向用例**——
-负向用例失败的后果是任意代码执行，比算错严重得多。
-
-覆盖五块：
-1. 支持的语言子集算得对（算术 / 比较 / 布尔 / 三元 / 下标 / 容器 / 白名单函数）；
-2. 白名单外的语法全部拒绝，且消息里能看出"不支持什么"；
-3. 资源防护（超长表达式、超大幂、超大整数）；
-4. 赋值语句（PROCESS 用）的合法与非法形态；
-5. 静态校验入口（A8 复用）在未声明变量上的表现。
-"""
 
 from __future__ import annotations
 
@@ -36,7 +23,6 @@ ENV = {
 }
 
 
-# ==================== 1. 语言子集算得对 ====================
 
 @pytest.mark.parametrize(
     ("expression", "expected"),
@@ -102,7 +88,6 @@ def test_and_or_return_operand_like_python() -> None:
     assert evaluate("'a' and 0", ENV) == 0
 
 
-# ==================== 2. 白名单外的语法必须拒绝 ====================
 
 @pytest.mark.parametrize(
     "expression",
@@ -156,7 +141,6 @@ def test_error_carries_column_number() -> None:
     assert "列" in str(exc.value)
 
 
-# ==================== 3. 资源防护 ====================
 
 def test_rejects_too_long_expression() -> None:
     with pytest.raises(ExpressionError):
@@ -200,7 +184,6 @@ def test_safe_functions_are_pure_builtins() -> None:
                 & set(SAFE_FUNCTIONS))
 
 
-# ==================== 4. 赋值语句 ====================
 
 def test_assignment_updates_variables() -> None:
     env = {"total": 0, "i": 1}
@@ -265,7 +248,6 @@ def test_assignment_rejects_expression_escape() -> None:
         run_assignment('x = __import__("os").system("echo hi")', {})
 
 
-# ==================== 5. 静态校验（A8 复用） ====================
 
 def test_validate_expression_passes_for_known_names() -> None:
     validate_expression("n % 2 == 0", known_names=["n"])

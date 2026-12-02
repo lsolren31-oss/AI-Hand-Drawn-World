@@ -1,28 +1,3 @@
-"""工作流节点库（C5）。
-
-这一层**只管"画布上有哪些节点、每个节点要填什么"**，不碰执行。
-它把界面上的 20 多个节点（LLM / 知识检索 / 代码执行 / HTTP 请求 …）翻译成
-IR 里**已经存在**的 15 种 ``NodeKind``，所以：
-
-* ``ir/flow_ir.py`` 的 v1.0 契约一个字都不用改（那条是冻结的）；
-* 执行器 / 调度器 / 代码生成器不用认识"LLM 节点"这种新词；
-* 界面上想列多少种节点，只是往 ``SPECS`` 里加一条。
-
-映射规则（``kind`` + ``fixed`` + ``fields``）：
-
-======  ============  ==========================================================
-界面节点  IR kind       参数怎么落
-======  ============  ==========================================================
-LLM      TOOL_CALL     ``tool="llm"``，模型 / SYSTEM 提示词 / 上下文 / 输出变量
-代码执行  PROCESS       ``assign``（一条赋值语句；IR 的 PROCESS 就是"算一次"）
-变量聚合  JOIN          ``join_key`` —— IR 里"等全部前驱"本来就是这个语义
-条件分支  CONDITION     出边自动打成 True / False，不需要用户自己填
-开始/结束 START / END  无参数
-======  ============  ==========================================================
-
-``SPECS`` 是**唯一来源**：页面、组件、测试都从这里取。加一个节点只改这一个文件
-（外加 ``engines/tool_adapters/studio.py`` 里给它一个适配器，如果它要调外部能力）。
-"""
 
 from __future__ import annotations
 
@@ -47,7 +22,6 @@ __all__ = [
 ]
 
 
-# ---------------------------------------------------------------- 结构
 
 
 @dataclass(frozen=True)
@@ -79,7 +53,6 @@ class NodeSpec:
     summary: str
     desc: str
     fields: tuple[SpecField, ...] = ()
-    #: 注入到 ``params`` 的固定键值（``tool="llm"`` 这类），用户不填
     fixed: tuple[tuple[str, str], ...] = ()
     beta: bool = False
 
@@ -96,11 +69,9 @@ class NodeSpec:
 GROUP_ORDER: tuple[str, ...] = ("节点", "问题理解", "逻辑", "转换", "工具", "端")
 
 
-# ---------------------------------------------------------------- 节点表
 
 
 SPECS: tuple[NodeSpec, ...] = (
-    # ---------------- 端 ----------------
     NodeSpec(
         "start", "开始", "端", "▶", "slate", NodeKind.START,
         "流程入口", "每张图有且只有一个开始节点，执行从这里开始。",
@@ -109,7 +80,6 @@ SPECS: tuple[NodeSpec, ...] = (
         "end", "结束", "端", "■", "slate", NodeKind.END,
         "流程出口", "执行到结束节点即终止，后面的节点不会再跑。",
     ),
-    # ---------------- 节点（AI 与输出） ----------------
     NodeSpec(
         "agent", "Agent", "节点", "AG", "violet", NodeKind.TOOL_CALL,
         "自主调用工具完成一段任务",
@@ -181,7 +151,6 @@ SPECS: tuple[NodeSpec, ...] = (
                       hint="表达式或变量名，例如 answer / total * 2", required=True),
         ),
     ),
-    # ---------------- 问题理解 ----------------
     NodeSpec(
         "classifier", "问题分类器", "问题理解", "?", "amber", NodeKind.TOOL_CALL,
         "把输入分到预设类别",
@@ -195,7 +164,6 @@ SPECS: tuple[NodeSpec, ...] = (
         ),
         fixed=(("tool", "classifier"),),
     ),
-    # ---------------- 逻辑 ----------------
     NodeSpec(
         "branch", "条件分支", "逻辑", "IF", "amber", NodeKind.CONDITION,
         "按条件走两条路之一",
@@ -250,7 +218,6 @@ SPECS: tuple[NodeSpec, ...] = (
         "失败时走 error 边",
         "后续节点抛错时转走 `error` 类型的边，用来做补偿或降级。",
     ),
-    # ---------------- 转换 ----------------
     NodeSpec(
         "code", "代码执行", "转换", "</>", "blue", NodeKind.PROCESS,
         "跑一段赋值语句",
@@ -316,7 +283,6 @@ SPECS: tuple[NodeSpec, ...] = (
         ),
         fixed=(("tool", "param_extract"),),
     ),
-    # ---------------- 工具 ----------------
     NodeSpec(
         "http", "HTTP 请求", "工具", "HTTP", "blue", NodeKind.TOOL_CALL,
         "调一个外部接口",
@@ -362,13 +328,11 @@ SPECS: tuple[NodeSpec, ...] = (
 
 BY_KEY: dict[str, NodeSpec] = {item.key: item for item in SPECS}
 
-#: kind → 该 kind 下所有节点（页面按 IR 类型分组时用）
 FIELDS_BY_KIND: dict[NodeKind, tuple[NodeSpec, ...]] = {}
 for _spec in SPECS:
     FIELDS_BY_KIND[_spec.kind] = (*FIELDS_BY_KIND.get(_spec.kind, ()), _spec)
 
 
-# ---------------------------------------------------------------- 查询
 
 
 def spec(key: str) -> NodeSpec | None:
@@ -406,7 +370,6 @@ def search(query: str) -> list[NodeSpec]:
     ]
 
 
-# ---------------------------------------------------------------- 参数
 
 
 def build_params(item: NodeSpec, values: dict[str, Any]) -> dict[str, Any]:

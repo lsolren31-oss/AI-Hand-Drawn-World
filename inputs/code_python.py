@@ -1,31 +1,3 @@
-"""Python 源码 → 中间语句（``code_stmt``），用标准库 ``ast``，零依赖。
-
-## 为什么只做"教学子集"
-
-流程图 IR 能表达的是**控制流骨架**：顺序、判断、循环、输入输出。它没有对象、
-没有模块、没有异常传播。所以这里只认下面这张表，其余一律报错：
-
-| Python | 中间语句 |
-|---|---|
-| `x = 表达式` | `Assign` |
-| `x += 1` | `Assign`（原样保留整句） |
-| `x: int = 0` | `Assign`（注解对流程图无意义，剥掉） |
-| `if / elif / else` | `If`（`elif` 就是嵌套的 `If`） |
-| `while 条件` | `While` |
-| `for i in range(...)` | `For` |
-| `print(值)` / `return 值` | `Output` / `Return` |
-| `x = input(...)` / `x = int(input(...))` | `Input` |
-| `pass` | 不产节点 |
-
-**刻意不支持**：`break` / `continue`（IR 里没有"跳转"），`try` / `with` / `raise` /
-`assert` / `del` / `global` / `nonlocal`，类、装饰器、生成器、`match`。
-表达式层面还受 `engines.expression` 的白名单约束，越界同样报错并指到行号。
-
-## 入口选择
-
-`if __name__ == "__main__"` 块 > 唯一的函数 > 模块顶层。这对应真实用法：
-别人发来一个脚本，要么有 main 保护块交代入口，要么整体就是一个函数。
-"""
 
 from __future__ import annotations
 
@@ -47,7 +19,6 @@ from inputs.code_stmt import (
 
 __all__ = ["parse"]
 
-#: 允许 `x = int(input())` 这层包装的类型转换函数
 _INPUT_WRAPPERS = frozenset({"int", "float", "str", "bool"})
 
 #: 报错时给用户看的关键字。直接打 ``Try`` / ``FunctionDef`` 这种 AST 类名，
@@ -76,7 +47,6 @@ _STMT_NAMES: dict[type, str] = {
 
 def parse(source: str) -> tuple[list[object], list[Param], str]:
     """源码 → (语句列表, 入口参数, 图名)。"""
-    # 从编辑器里复制出来的片段常带整体缩进，ast.parse 会直接报 IndentationError
     code = textwrap.dedent(source).strip("\n")
     try:
         module = ast.parse(code)
@@ -93,7 +63,6 @@ def _annotation(arg: ast.arg) -> str:
     return ast.unparse(arg.annotation) if arg.annotation else "any"
 
 
-# ---------------------------------------------------------------- 入口选择
 
 
 def _pick_entry(module: ast.Module) -> tuple[list[ast.stmt], list[ast.arg], str]:
@@ -106,7 +75,6 @@ def _pick_entry(module: ast.Module) -> tuple[list[ast.stmt], list[ast.arg], str]
         fn = funcs[0]
         return list(fn.body), list(fn.args.args), fn.name
 
-    # 顶层：跳过 import / 函数 / 类定义，其余按顺序转
     kept = [
         s
         for s in module.body
@@ -131,7 +99,6 @@ def _is_main_guard(stmt: ast.stmt) -> bool:
     )
 
 
-# ---------------------------------------------------------------- 语句转换
 
 
 def _to_stmts(body: list[ast.stmt]) -> list[object]:
@@ -225,7 +192,6 @@ def _ann_assign(stmt: ast.AnnAssign) -> object:
 def _aug_assign(stmt: ast.AugAssign) -> object:
     if not isinstance(stmt.target, ast.Name):
         raise CodeReadError("增强赋值只支持单个变量（i += 1）", line=stmt.lineno)
-    # 整句原样交给引擎：`x += 1` 是白名单内的写法，拆成 `x = x + 1` 反而多一步转换
     return Assign(var=stmt.target.id, expr="", line=stmt.lineno, text=ast.unparse(stmt))
 
 

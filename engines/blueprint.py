@@ -1,73 +1,3 @@
-"""把「人话功能块」的图展开成**能跑的**程序（B18）。
-
-## 它解决的那句原话
-
-"当一个人有灵感的时候，可以直接画图、或者写字，把想法直接做成可视的程序，
-来验证自己的想法。"
-
-这件事卡在一个很具体的地方：用户在框里写「注册」「登录」，系统现在会判
-**E005（PROCESS 只认赋值）**——它把"人话功能"当成了错误。这个模块换个态度：
-**把「人话功能」当成待补全的功能，展开成一段真能执行的流程**。
-
-于是同一条图有两种命运：
-
-- 写的是语句（`total = total + i`）→ 本来就是程序，走原链路；
-- 写的是功能（`注册` / `step3 = '登录'`）→ 由本模块展开成子流程，再拼接成一张大图。
-
-## 为什么"展开"而不是"加一种 domain"
-
-最自然的做法是给 IR 加 `module` domain，每个功能块挂一张子图。但 IR v1.0 已冻结，
-而且现有 `SUBFLOW` 节点明确被 S007 挡在 flowchart 之外（那是工作流的东西）。
-所以这里走**内联展开**：把每个功能的流程片段直接拼进主图，顺序连接。
-
-代价与收益：
-
-- 代价：展开后的图会比原来大（每个功能多出 3~6 个框）。但**用户能看懂、能接着改**，
-  这比"一个黑箱节点调用了看不见的子图"更符合"验证自己的想法"；
-- 收益：展开后是一张**普通合法流程图**——能诊断、能执行、能回放、能出码、能往返验，
-  整条既有链路一个都不用改。
-
-## 三种来源，绝不混为一谈
-
-| 来源 | 什么时候 | 界面怎么说 |
-|---|---|---|
-| `user` | 这个框本来就是语句（不是功能块） | 不算展开 |
-| `rule` | 功能名命中了规则库（注册 / 登录 / 校验 …） | 「规则补全」 |
-| `placeholder` | 认不出的功能名 | 「占位——需要你补」 |
-
-第三条是这条链路诚实的地方：认不出就**明说占位**，跑得通但输出会写着"（占位）"，
-而不是编一段看着像那么回事的代码。想证明"可实现性"，占位必须可见 ——
-否则用户以为验证过了，实际只验收了个空壳。
-
-## 可实现性的三段结论
-
-`prove()` 给的不是"成功/失败"，而是三段：
-
-- **可实现**：全部功能都有真逻辑，诊断干净，跑到底；
-- **部分可实现**：跑到底了，但有 N 个功能还是占位（骨架通了，细节没写）；
-- **不可实现**：卡在某一步（诊断有 error，或执行抛错），并指到那个框。
-
-## 一条用例不够，所以有 `Case`
-
-只给一条期望输出时，系统最多证明"某一条路径对"。同一个功能换一组输入结论就该
-反过来（密码够长 → 注册成功；密码太短 → 密码太短），只验一条等于只验了分支的一半。
-所以 `prove()` 接受**多条** `Case`（输入 + 期望输出），逐条跑、逐条判，
-结论从"来实现"升级成"N 条用例 M 条通过"：
-
-| 用例状态 | 含义 |
-|---|---|
-| `通过` | 给了期望，且跑出的某条输出与它相等 |
-| `不符` | 跑到底了，但没有一条输出等于期望 |
-| `跑通` | 这条用例**没给**期望，只能证明"这组输入跑得下去" |
-| `跑不通` | 这组输入把程序跑挂了 |
-
-`跑通` 单列一档，是为了不把"跑得下去"混进"验过了"——那样 `4/4 条通过` 就可能是
-四组输入都没验结果。逐条结果放在 `Proof.cases`，界面上是一张打勾表。
-
-"跑得通"不等于"想法对"，"5 条用例全过"也不等于"想法对"（只是多验了几条路径）——
-这两条边界写在 `docs/已知边界.md`。这个模块只回答"这个想法的骨架能不能变成一个
-跑得起来的程序，以及它在哪几组输入下给出了你要的结果"。
-"""
 
 from __future__ import annotations
 
@@ -105,18 +35,12 @@ __all__ = [
     "realize",
 ]
 
-# ---------------------------------------------------------------- 用例状态
 
-#: 给了期望，且跑出的某条输出与它相等
 PASSED = "通过"
-#: 跑到底了，但没有一条输出等于期望
 MISSED = "不符"
-#: 这条用例没给期望，只证明了"这组输入跑得下去"
 RAN = "跑通"
-#: 这组输入把程序跑挂了
 CRASHED = "跑不通"
 
-#: 占位赋值里的原文：`step2 = '注册'`（画板把不懂的框转成这种形态，见 board_graph）
 _QUOTED_TAIL = re.compile(r"=\s*(['\"])(.+?)\1\s*$")
 
 #: 认得出的功能名 → 规则。命中靠**关键词包含**，不看顺序（"用户注册"也认"注册"）。
@@ -127,10 +51,8 @@ _RULES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("计算", "汇总", "统计", "累加", "求和", "计算总", "compute", "sum", "total"), "compute"),
 )
 
-#: 功能名与描述的分隔符：`注册：密码至少 8 位`。全角冒号也认（中文输入法默认打的就是它）。
 _LABEL_SPLIT = re.compile(r"[:：]")
 
-#: 描述里认的**固定句式**（白名单，不是 NLP）。认不出的一律报错，不猜。
 _SENTENCES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"密码\s*(?:至少|不少于|>=|≥)\s*(\d+)\s*(?:位|个字符|个|码)?"), "len(pwd) >= {n}"),
     (re.compile(r"用户名\s*(?:至少|不少于|>=|≥)\s*(\d+)\s*(?:位|个字符|个)?"), "len(user) >= {n}"),
@@ -139,17 +61,13 @@ _SENTENCES: tuple[tuple[re.Pattern[str], str], ...] = (
 #: 「X 不能为空」这类光杆句式
 _NOT_EMPTY = re.compile(r"(用户名|密码)\s*(?:不能为空|不可为空|不为空|非空)")
 
-#: 描述句子之间的连接词（逗号 / 顿号 / and / 且）
 _CONJ = re.compile(r"[，,;；、]|\band\b|且|并且")
 
-#: 一句描述里得有点"条件的样子"（比较 / 布尔运算）才当表达式收，见 parse_spec
 _LOOKS_LIKE_COND = re.compile(r"[<>!=]=?|\band\b|\bor\b|\bnot\b|\bin\b")
 
-#: 试跑时没给值的输入，按类型挑一个"看得出东西"的值（不是 0，0 常让循环一次都不进）
 _TRIAL: dict[str, Any] = {"int": 5, "float": 2.5, "str": "demo123", "bool": True, "list": [1, 2, 3]}
 
 
-# ---------------------------------------------------------------- 结构
 
 
 @dataclass(frozen=True)
@@ -341,7 +259,6 @@ class Proof:
         return "，".join(parts)
 
 
-# ---------------------------------------------------------------- 识别
 
 
 def _text_of(node: Any) -> str:
@@ -352,7 +269,6 @@ def _text_of(node: Any) -> str:
         return match.group(2).strip()
     if parse_assignment(raw) is not None:
         return ""  # 本来就是语句，不是功能块
-    # 走不到这里也兜住：`注册` 这种纯文字直接就是功能名
     return raw.strip().rstrip("。.、，,")
 
 
@@ -460,7 +376,6 @@ def foreign_nodes(graph: FlowGraph, blocks: list[FunctionBlock]) -> list[str]:
     ]
 
 
-# ---------------------------------------------------------------- 片段
 
 
 @dataclass
@@ -737,7 +652,6 @@ def _fragment_for(block: FunctionBlock, provided: set[str], written: set[str]) -
     return frag, ""
 
 
-# ---------------------------------------------------------------- 组装
 
 
 def _order(graph: FlowGraph, blocks: list[FunctionBlock]) -> list[FunctionBlock]:
@@ -789,7 +703,6 @@ def realize(graph: FlowGraph) -> Realized | None:
     expanded: list[Expanded] = []
     tail = "start"
 
-    # 用户自己画的输入框先接在最前面，并当成"已经给过"——功能块不会再重复问一遍
     kept = [n for n in graph.nodes if n.kind is NodeKind.INPUT]
     for node in kept:
         nodes.append({"id": node.id, "kind": "INPUT", "label": node.label,
@@ -838,7 +751,6 @@ def realize(graph: FlowGraph) -> Realized | None:
     return Realized(graph=parse_graph(payload), functions=tuple(expanded), notes=tuple(notes))
 
 
-# ---------------------------------------------------------------- 试跑
 
 
 def _show(value: Any) -> str:
@@ -953,7 +865,6 @@ def _run_case(
     target: FlowGraph, case: Case, defaults: dict[str, Any], index: int, holes: int = 0
 ) -> CaseResult:
     """跑一条用例并判定。**不抛**：跑挂了就是 ``跑不通`` 这条状态。"""
-    # 用例只给一部分输入时，剩下的仍然拿试跑值补上（与单条试跑同一口径）
     trial = {**defaults, **case.inputs}
     result = execute_graph(target, trial)
     trace = trace_from_events(
@@ -1106,7 +1017,6 @@ def _verdict_of_cases(display: Realized, results: tuple[CaseResult, ...]) -> Pro
         if only.status == CRASHED:
             return Proof(ok=False, verdict="不可实现", detail=only.detail,
                          error=only.error, **common)
-        # 只给了输入、没给期望：退回三段结论（跑通了但什么都没验）
         return _skeleton_proof(
             display,
             inputs=only.inputs,
@@ -1142,8 +1052,6 @@ def _verdict_of_cases(display: Realized, results: tuple[CaseResult, ...]) -> Pro
             **common,
         )
     if passed:
-        # 这里的措辞要分清两种"没全过"：真的不对 vs 只是没给期望。
-        # 后者一条都没错，却让人去"检查期望是否写错"，是白折腾 —— 而且会让人怀疑自己的图。
         if missed or crashed:
             tail = "没通过的那几条先看两件事：期望值是否写错，功能描述里的条件是否真的写进去了。"
         else:
@@ -1212,7 +1120,6 @@ def prove(
     blocks = detect_functions(graph) if graph.domain is Domain.FLOWCHART else []
     foreign = foreign_nodes(graph, blocks) if blocks else []
     if blocks and foreign:
-        # 混用：展开必然丢框，所以不展开也不假装能跑——把选择权交回用户
         names = "、".join(foreign[:3]) + ("…" if len(foreign) > 3 else "")
         return Proof(
             ok=False,
@@ -1241,9 +1148,6 @@ def prove(
             error=first.message,
         )
 
-    # 用户给了就按他给的，**没给的仍然补试跑值**。
-    # 早期写成 `inputs or _trial_inputs(...)`，结果 `-i pwd=xxx` 只给一个变量时，
-    # 另一个变量会退回声明里的默认值（空串），于是分支莫名其妙全走失败侧。
     defaults = _trial_inputs(target)
 
     try:
@@ -1267,8 +1171,6 @@ def prove(
 
     trial = {**defaults, **(inputs or {})}
     result = execute_graph(target, trial)
-    # 没写用例时的这次试跑也算一条路径：覆盖信息恰恰在这时最有用
-    # （"你就这么一条输入，图里一半的分支都没走过"）。
     trial_trace = trace_from_events(
         TRIAL, result.events, result.events_truncated, origin=ORIGIN_TRIAL
     )

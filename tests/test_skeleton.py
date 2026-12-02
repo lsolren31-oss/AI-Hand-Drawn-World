@@ -1,8 +1,3 @@
-"""A1 骨架冒烟测试：保证"新同学 clone 后能 import、能序列化"。
-
-运行：pytest -q
-不属于 A10 的完整单测体系，只锁死骨架与 IR 契约的可用性。
-"""
 
 from __future__ import annotations
 

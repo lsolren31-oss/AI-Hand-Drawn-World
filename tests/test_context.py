@@ -1,13 +1,3 @@
-"""执行上下文（A4）测试 —— 变量环境的初始化、类型转换与快照隔离。
-
-这三件事出错的表现都很隐蔽，所以单独成文件：
-
-- **初始化优先级**错了 → 界面上传的输入被声明的默认值悄悄盖掉；
-- **类型转换**漏了 → 界面传来的 ``"3"`` 原样进环境，`i <= n` 立刻抛"int 与 str 不可比"；
-- **快照不深拷贝** → C 的事件回放里每条记录都显示最终值（最难发现的一类）。
-
-不可转换时的行为也钉住：抛 `InputError` 并带变量名与来源，**不静默补 None**。
-"""
 
 from __future__ import annotations
 
@@ -36,7 +26,6 @@ def graph_with(variables: dict) -> FlowGraph:
     )
 
 
-# ==================== 初始化优先级 ====================
 
 
 def test_defaults_are_used_when_no_input() -> None:
@@ -67,7 +56,6 @@ def test_undeclared_inputs_are_still_accepted() -> None:
     assert variables == {"n": 7, "name": "小明"}
 
 
-# ==================== 类型转换 ====================
 
 
 @pytest.mark.parametrize(
@@ -131,7 +119,6 @@ def test_error_message_mentions_source() -> None:
         build_initial_variables(graph_with({"v": {"type": "int"}}), {"v": "abc"})
 
 
-# ==================== StateContext ====================
 
 
 def test_inputs_share_coerced_values() -> None:
@@ -161,7 +148,6 @@ def test_declared_names_skips_internal_keys() -> None:
     assert ctx.declared_names() == ["n"]
 
 
-# ==================== 快照 ====================
 
 
 def test_snapshot_is_a_deep_copy() -> None:
@@ -198,7 +184,6 @@ def test_snapshot_degrades_uncopyable_values_to_repr() -> None:
     assert ctx.snapshot()["w"] == "<weird>"
 
 
-# ==================== 子流程与深度 ====================
 
 
 def test_subflows_and_depth_are_carried() -> None:

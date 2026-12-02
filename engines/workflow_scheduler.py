@@ -1,51 +1,3 @@
-"""workflow DAG 调度器（A6）—— 按批并行、汇合等待、异常补偿。
-
-## 与解释器的分工
-
-| | flowchart（A4） | workflow（A6，本文件） |
-|---|---|---|
-| 控制流 | 有环（WHILE/FOR），按边逐跳 | **DAG**，按拓扑推进 |
-| 推进方式 | 一次一步，沿 `next_node` 走 | **一批一步**：所有前驱就绪的节点同时执行 |
-| 汇合 | 不需要 | `JOIN` = 等全部前驱"完成或跳过" |
-| 并行 | 不支持（多出口直接报错） | `PARALLEL` 多出口 → 同一批次并发 |
-| 异常 | `success=False` 中止 | `TRY` 的 error 边做补偿后继续 |
-
-## 调度模型（一句话）
-
-**反复求"哪些节点可以跑了"，把这一批一起跑掉，再重新求。**
-不引入执行队列、不做线程池常驻、不做优先级——DAG 的语义足够用，
-而且每批的结果都落成一条 `StepEvent`，C 的回放逻辑和流程图完全一致。
-
-节点状态机：
-
-```text
-PENDING ──(所有前驱 DONE)──▶ READY ──▶ DONE
-   │                          │
-   │(有前驱 SKIPPED/FAILED)   └──▶ FAILED（TRY 补偿 或 整体中止）
-   ▼
-SKIPPED
-```
-
-- **条件边**：`CONDITION` 未选中的那条边会被"封锁"（blocked），
-  下游因此永远等不到这个前驱，自然进入 SKIPPED——分支跳过不需要特判；
-- **汇合**：`JOIN` 没有特殊逻辑，它的入边多，天然要等所有前驱；
-- **异常补偿**：执行前为每个 `TRY` 预计算"保护范围"（正常出边可达的节点）。
-  范围内节点失败 → 范围内剩余节点 SKIPPED、error 边目标置 READY，继续跑。
-
-## 错误策略（与解释器一致）
-
-- 结构性错误抛异常：domain 不是 workflow、节点没 handler、没有 START；
-- 运行期错误：节点失败 → 有 TRY 就补偿，没有就中止并返回 `success=False`
-  （事件流保留到失败点）；`HUMAN` 待审批同理，`error` 里带重跑提示；
-- handler 内部的真 bug（非 `EngineError`）照常抛出，不吞。
-
-## 并发与变量
-
-同一批次内的节点在**线程池**里并行。共享的只有 `ctx.variables`：
-- 并行分支写**不同**变量是安全的（推荐姿势）；
-- 写**同一个**变量属于竞态，引擎不做加锁（为了不把 GIL 的复杂度带进业务），
-  这种图应该在 JOIN 之后统一汇总。
-"""
 
 from __future__ import annotations
 
@@ -157,7 +109,6 @@ class WorkflowScheduler:
         self.subflows = dict(subflows or {})
         self.depth = depth
 
-        # 预计算的图结构索引（__init__ 里不碰图之外的东西，保持无副作用）
         self._order: dict[str, int] = {node.id: i for i, node in enumerate(graph.nodes)}
         self._in_edges: dict[str, list[tuple[int, Edge]]] = {n.id: [] for n in graph.nodes}
         self._out_edges: dict[str, list[tuple[int, Edge]]] = {n.id: [] for n in graph.nodes}
@@ -165,7 +116,6 @@ class WorkflowScheduler:
             self._out_edges.setdefault(edge.from_, []).append((index, edge))
             self._in_edges.setdefault(edge.to, []).append((index, edge))
 
-        # TRY 保护范围（run() 里 _build_try_guards 填充）
         self._guard_of: dict[str, str] = {}
         self._scope_of: dict[str, set[str]] = {}
         self._error_target_of: dict[str, str] = {}
@@ -173,7 +123,6 @@ class WorkflowScheduler:
         # 被跳过节点的原因（branch / failure），决定下游能否合并继续
         self._skip_reason_of: dict[str, str] = {}
 
-    # ==================== 主流程 ====================
 
     def run(self, inputs: dict[str, Any] | None = None) -> ExecutionResult:
         self._prepare()
@@ -255,7 +204,6 @@ class WorkflowScheduler:
 
             self._propagate(states, blocked)
 
-        # 收尾：把始终没被激活的节点标成 SKIPPED，并补一条"跳过"事件（界面灰掉分支）
         for node in self.graph.nodes:
             if states[node.id] is NodeState.PENDING:
                 self._mark_skipped(node.id, _SKIP_BRANCH, states)
@@ -284,7 +232,6 @@ class WorkflowScheduler:
             steps=executions,
         )
 
-    # ==================== 前置检查 ====================
 
     def _prepare(self) -> None:
         if self.graph.domain is not Domain.WORKFLOW:
@@ -306,7 +253,6 @@ class WorkflowScheduler:
             raise NodeExecutionError(f"调度器收到不存在的节点 {node_id!r}")
         return node
 
-    # ==================== 批次执行 ====================
 
     def _run_batch(self, nodes: list[Node], ctx: StateContext) -> list[_Outcome]:
         """并行执行一批节点，返回与入参**同序**的结果列表。"""
@@ -343,7 +289,6 @@ class WorkflowScheduler:
         delay = _BACKOFF_BASE * (2**attempt) if exponential else _BACKOFF_BASE
         return min(delay, _BACKOFF_CAP)
 
-    # ==================== 状态推进 ====================
 
     def _block_untaken_branch(self, node: Node, produced: Any, blocked: set[int]) -> None:
         """条件节点：把没选中的那条 conditional 边封锁，下游自然 SKIPPED。"""
@@ -377,7 +322,6 @@ class WorkflowScheduler:
                     edge for index, edge in self._in_edges.get(node.id, []) if index not in blocked
                 ]
                 if not active:
-                    # 只剩 error 边且还没触发补偿：先挂着，等 TRY 决定是补偿还是放弃
                     if any(
                         edge.type is EdgeType.ERROR
                         for _, edge in self._in_edges.get(node.id, [])
@@ -414,7 +358,6 @@ class WorkflowScheduler:
                 self._mark_skipped(node.id, _SKIP_BRANCH, states)
                 changed = True
 
-    # ==================== 异常补偿 ====================
 
     def _build_try_guards(self) -> None:
         """为每个 TRY 预计算保护范围与补偿入口。
@@ -522,7 +465,6 @@ class WorkflowScheduler:
                 states[node.id] = NodeState.FAILED
                 return f"节点 {node.id}({node.kind.value}) 执行失败：{error}"
 
-            # 补偿：范围内剩余节点全部跳过，error 边解锁、目标开始执行
             for scope_node in self._scope_of.get(try_id, set()):
                 if states.get(scope_node) in (NodeState.PENDING, NodeState.READY):
                     self._mark_skipped(scope_node, _SKIP_FAILURE, states)
@@ -534,7 +476,6 @@ class WorkflowScheduler:
             states[target] = NodeState.READY
         return None
 
-    # ==================== 状态标记 ====================
 
     def _mark_skipped(
         self,
@@ -547,7 +488,6 @@ class WorkflowScheduler:
             states[node_id] = NodeState.SKIPPED
         self._skip_reason_of[node_id] = reason
 
-    # ==================== 事件与产出 ====================
 
     def _event(
         self, node: Node, ctx: StateContext, *, steps: int, outcome: _Outcome

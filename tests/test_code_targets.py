@@ -1,22 +1,3 @@
-"""多语言生成的**验收**：不是"看着像 C"，而是真的编译、真的运行、和 Python 版对答案。
-
-这个文件存在的理由，写在 ``engines/code_targets.py`` 的模块 docstring 里：
-
-    支持 Python / C / C++ / Java / JavaScript —— 这五种本机有运行时，
-    ``tests/test_code_targets.py`` 会真的编译并运行生成物、和 Python 版对答案。
-
-为什么非跑不可：「生成的代码能不能跑」和「生成的代码看着对不对」是两件事。
-占位符挑错（``%d`` 打浮点）、忘了声明中间变量（``'acc' undeclared``）、
-布尔没翻（``'False' undeclared``）—— 这三类毛病**全都长得像对的**，
-只有把编译器请出来才会现形。上一轮就是这么抓到的。
-
-两条设计原则：
-
-1. **Python 版是唯一的口径**。不写死期望值，而是先跑 Python 版取输出，
-   再要求其余四门语言的 stdout 与它逐字一致。图改了、期望值不用改。
-2. **工具链缺席就跳过，不假装通过**。机器上没装 gcc 时这条测试是 ``skipped``
-   而不是 ``passed``——宁可显式留白，也不要一个骗人的绿勾。
-"""
 
 from __future__ import annotations
 
@@ -30,8 +11,6 @@ import pytest
 from engines.code_generator import CodeGenError, generate
 from engines.code_targets import TARGETS, get_target
 from ir.flow_ir import FlowGraph, load_graph
-
-# ==================== 工具链 ====================
 
 #: 语言 → 跑它需要哪些可执行文件（第一个用于编译/解释，全都有才算"能用"）
 _TOOLCHAIN: dict[str, tuple[str, ...]] = {
@@ -53,7 +32,6 @@ def _skip_if_no_toolchain(language: str) -> None:
         pytest.skip(f"本机没有 {', '.join(missing)}，{language} 版没法真跑")
 
 
-# ==================== 用例 ====================
 
 #: 夹具名 → 命令行参数。只放**纯标量**的图：
 #: 列表 / 字典那几张按设计只能出 Python（已知边界 #35），由下面的拒绝对照组覆盖。
@@ -149,7 +127,6 @@ def _normalise(text: str) -> str:
     return "\n".join(out).strip()
 
 
-# ==================== 主矩阵：五种语言对同一张图给出同一个答案 ====================
 
 
 @pytest.mark.parametrize("language", list(TARGETS))
@@ -162,7 +139,6 @@ def test_every_language_runs_and_agrees_with_python(
     graph = load_graph(_fixture_path(fixture))
     args = _CASES[fixture]
 
-    # Python 版当口径：先跑它拿期望值，期望值不写死在文件里，图改了不用回来改数字。
     py_dir = tmp_path / "py"
     py_dir.mkdir()
     expected = _run("python", generate(graph, "python"), args, py_dir)
@@ -177,7 +153,6 @@ def test_every_language_runs_and_agrees_with_python(
     )
 
 
-# ==================== 编译器自己的口味：零告警 ====================
 
 _STRICT_CASES = ("circle_area", "prime", "sum_to_n")
 
@@ -210,7 +185,6 @@ def test_generated_java_survives_lint(tmp_path: pathlib.Path) -> None:
     """``-Xlint:all`` 下 javac 也得闭嘴：未用变量、序列化警告都算。"""
     _skip_if_no_toolchain("java")
     for name in _STRICT_CASES:
-        # 生成物是 `public class Main`，每个用例单独一个目录，文件都得叫 Main.java。
         work = tmp_path / name
         work.mkdir()
         graph = load_graph(_fixture_path(name))
@@ -220,7 +194,6 @@ def test_generated_java_survives_lint(tmp_path: pathlib.Path) -> None:
         assert build.returncode == 0, f"{name}（java）有告警：\n{_text(build.stderr)}"
 
 
-# ==================== 反过来守：该拒绝的必须拒绝，且说清为什么 ====================
 
 
 @pytest.mark.parametrize("language", [lang for lang in TARGETS if lang != "python"])
@@ -257,7 +230,6 @@ def test_workflow_can_only_be_python(language: str) -> None:
     assert "run_graph" in generate(graph, "python")
 
 
-# ==================== 元数据与别名 ====================
 
 
 def test_every_target_declares_a_complete_identity() -> None:
@@ -294,9 +266,7 @@ def test_default_language_is_still_python() -> None:
     assert "def solve(" in generate(graph)
 
 
-# ==================== 拒绝矩阵：翻不动的写法必须当场拒绝 ====================
 
-#: 只做一步赋值的极简图，用来单独喂一种"翻不动的写法"
 def _one_step(assign: str) -> FlowGraph:
     return FlowGraph.model_validate(
         {
@@ -408,7 +378,6 @@ def test_python_target_never_refuses_these() -> None:
         assert generate(_one_step(assign), "python")
 
 
-# ==================== 占位符：C 的 %d / %.17g 不能猜错 ====================
 
 
 @pytest.mark.parametrize(

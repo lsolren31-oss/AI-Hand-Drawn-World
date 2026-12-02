@@ -1,37 +1,3 @@
-"""执行上下文（A4）—— handler 与解释器之间的变量环境。
-
-实现 ``ir/registry.ExecutionContext`` 协议（结构型，不继承），handler 只依赖
-``variables`` / ``inputs`` / ``assign()`` / ``evaluate()`` 这四个成员。
-
-## 变量环境怎么来的
-
-``FlowGraph.variables`` 是**声明式**的（D1 冻结）：
-
-```json
-{"n": {"type": "int", "default": 0}}
-```
-
-也兼容直接写字面量（``{"n": 0}``），因为手写 JSON / C 的画布可能更愿意写短的。
-`build_initial_variables()` 的优先级：
-
-1. 外部传入的 ``inputs``（会按声明类型转换）；
-2. 声明里的 ``default``；
-3. 都没有 → 变量暂时不存在，等 INPUT 节点去要（要不到就报"缺少输入 X"）。
-
-**不允许静默补 None**：缺输入属于用户数据问题，必须报错并指出变量名，
-否则界面会显示一堆 ``None`` 让人无从下手。
-
-## 内部保留键
-
-FOR 循环的迭代状态需要跨节点保存（回到循环头时继续下一轮），放在
-``variables`` 里以 ``__s2w_`` 开头，例如 ``__s2w_for_loop1``。
-这样做的原因：handler 只拿得到协议里的四个成员，没有别的存放位置；
-好处是天然随执行上下文一起销毁。
-
-用户变量名禁止下划线开头（表达式求值器会拒绝），因此不会撞键。
-生成事件快照时用 `StateContext.snapshot()` 过滤掉这些内部键，
-C 的变量表格里不会出现它们。
-"""
 
 from __future__ import annotations
 
@@ -43,7 +9,6 @@ from engines.errors import InputError
 from engines.expression import evaluate, run_assignment
 from ir.flow_ir import FlowGraph
 
-#: 内部变量前缀（迭代状态等）。用户变量名不允许下划线开头，故不会冲突。
 INTERNAL_PREFIX: Final = "__s2w_"
 
 #: 声明里的"没有 default"哨兵（不能用 None，None 可能是合法默认值）
@@ -77,7 +42,6 @@ class StateContext:
     ) -> None:
         self.graph = graph
         raw_inputs: dict[str, Any] = dict(inputs or {})
-        #: 变量环境（可读写；内部键以 ``__s2w_`` 开头）
         self.variables: dict[str, Any] = build_initial_variables(graph, raw_inputs)
         #: 外部输入，**与 variables 同源**（已按声明类型转换）。
         #: 不能直接存原始值：界面传来的 ``"3"`` 若原样落进变量环境，
@@ -85,14 +49,10 @@ class StateContext:
         self.inputs: dict[str, Any] = {
             name: self.variables[name] for name in raw_inputs if name in self.variables
         }
-        #: OUTPUT 节点产出，键为节点 id 或 ``params["var"]``
         self.outputs: dict[str, Any] = {}
-        #: 可调用的子图（SUBFLOW 节点按名字取，见 engines/subflow.py）
         self.subflows: dict[str, FlowGraph] = dict(subflows or {})
-        #: 子流程嵌套深度（0 = 顶层）
         self.depth: int = depth
 
-    # ---------- 协议要求 ----------
     def assign(self, statement: str) -> dict[str, Any]:
         """执行赋值语句，返回本次更新的变量（不合规抛 `AssignmentError`）。"""
         return run_assignment(statement, self.variables)
@@ -101,7 +61,6 @@ class StateContext:
         """求值表达式（变量未定义 / 语法错都会抛 `ExpressionError`）。"""
         return evaluate(expression, self.variables)
 
-    # ---------- 便利方法（解释器用，不属于协议） ----------
     def snapshot(self) -> dict[str, Any]:
         """变量快照：深拷贝 + 过滤内部键。
 
@@ -126,7 +85,6 @@ class StateContext:
         return f"StateContext(variables={self.snapshot()!r})"
 
 
-# ==================== 初始变量环境 ====================
 
 
 def build_initial_variables(
@@ -142,9 +100,7 @@ def build_initial_variables(
             result[name] = _coerce(name, remaining.pop(name), type_name, source="外部输入")
         elif default is not _MISSING:
             result[name] = _coerce(name, default, type_name, source="声明默认值")
-        # 没有输入也没有默认值：先不放进环境，交给 INPUT 节点报"缺少输入"
 
-    # 未声明的输入照收：演示时 `--input n=7` 不该因为忘了声明就失败
     for name, value in remaining.items():
         result[name] = _coerce(name, value, None, source="外部输入")
 
@@ -187,7 +143,6 @@ def _coerce(name: str, value: Any, type_name: str | None, *, source: str) -> Any
             f"{source} {name!r} 无法转成 {type_name}：{value!r}（{type(exc).__name__}: {exc}）"
         ) from None
 
-    # 未知类型名：不阻断执行（B 可能写 "int32" 之类），原样保留
     return value
 
 

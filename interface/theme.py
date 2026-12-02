@@ -1,32 +1,3 @@
-"""视觉主题层（C 的私有资产，不碰后端）。
-
-定位：Streamlit 原生样式是"能看"，答辩时需要的是"想点"。本模块用**纯 CSS**
-把 Streamlit 的壳改造成一套深色玻璃视觉。
-
-**为什么不堆动效**：这套样式最初对着 MagicUI 那批效果做（aurora 光斑、bento 网格、
-shimmer 扫光、渐变标题），结果是"一眼惊艳、读起来累"——背景在呼吸、主按钮一直在
-扫光、每页首屏四层装饰，内容还没读，眼睛先被抢走。现在只保留三样：一张玻璃卡、
-一条渐变主按钮、一个等待卡进度条。**动效服务于"正在发生什么"，不做气氛。**
-
-三条硬规矩（都在 ``docs/team/成员C.md`` 里）：
-
-1. **不联网**。不引 Google Fonts、不引 CDN —— 演示断网时样式必须照常（验收第 5 条）。
-   字体走系统栈，Windows 上落到「Segoe UI / 微软雅黑」，中英文都不缺字。
-2. **只挂 data-testid 选择器**。``st-emotion-cache-xxxx`` 这类哈希类名会随版本变，
-   挂上去下周就失效；``[data-testid="stSidebar"]`` 这种才是稳定钩子。
-3. **动效可关**。所有动画都在 ``prefers-reduced-motion`` 下停掉，
-   录屏时也不会因为动效抖动而糊。
-
-配色只暴露深色一套：Streamlit **不支持运行期切主题**，原生控件（单选 / 开关 /
-数据表格）的颜色来自 ``.streamlit/config.toml``，CSS 改不动。``PALETTE["light"]``
-保留在这里当换皮的接口，但没有入口 —— 半套浅色（自己的卡片变白、原生控件还是黑）
-比不切更难看。
-
-用法::
-
-    from interface import theme
-    theme.inject(theme.current_mode())      # 在 set_page_config 之后立刻调用
-"""
 
 from __future__ import annotations
 
@@ -34,7 +5,6 @@ from string import Template
 
 __all__ = ["PALETTE", "css", "current_mode", "inject", "palette", "set_mode"]
 
-#: 两种配色。键名一致，只有取值不同 —— 组件层只认键名，不认具体色值。
 PALETTE: dict[str, dict[str, str]] = {
     "dark": {
         "bg": "#06070E",
@@ -108,7 +78,6 @@ def palette(mode: str | None = None) -> dict[str, str]:
     return PALETTE.get(mode or _DEFAULT_MODE, PALETTE[_DEFAULT_MODE])
 
 
-# ---------------------------------------------------------------- 会话态
 
 
 def current_mode() -> str:
@@ -126,7 +95,6 @@ def set_mode(mode: str) -> None:
     st.session_state["ui_mode"] = mode if mode in PALETTE else _DEFAULT_MODE
 
 
-# ---------------------------------------------------------------- CSS
 
 _CSS = Template(
     """

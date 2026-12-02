@@ -1,21 +1,3 @@
-"""中间语句 → IR 节点的**唯一**发射器。
-
-各语言的读取器（``code_reader`` 的 Python 走子、``code_brace`` 的花括号解析器）
-只负责把源码变成 ``code_stmt`` 里的那几种语句；怎么铺节点、怎么连边，
-全部收在这一份里 —— 因为这几条规则就是全部语义：
-
-| 语句 | 铺成什么 |
-|---|---|
-| 赋值 | ``PROCESS``（``params.assign``） |
-| 输入 | ``INPUT``（``params.var``） |
-| 输出 | ``OUTPUT``（``params.expr``） |
-| 判断 | ``CONDITION`` + 两条出边 ``True`` / ``False``，两支的出口合并成新前驱 |
-| 循环 | ``WHILE`` / ``FOR``，``True`` 进体、体末回边，``False`` 往下走 |
-| ``return`` | 有值：``OUTPUT`` → ``END``；无值：直接 ``END``。之后不可达的语句跳过 |
-
-抄错任何一条，图会"看起来完整、跑出来是错的"，比报错难查得多 ——
-所以宁可只有一份。
-"""
 
 from __future__ import annotations
 
@@ -43,7 +25,6 @@ logger = logging.getLogger("inputs.code_build")
 
 __all__ = ["Builder", "CodeReadError"]
 
-#: 前驱集合：(节点 id, 出边标签)。标签 None 表示无条件边。
 Preds = list[tuple[str, "str | None"]]
 
 
@@ -71,7 +52,6 @@ class Builder:
         self._counter = 0
         self._end_id = ""
 
-    # ---------------- 基本操作
 
     def _add(self, kind: str, label: str, params: dict[str, Any]) -> str:
         self._counter += 1
@@ -125,7 +105,6 @@ class Builder:
             spec["type"] = "any"
         self.variables[name] = spec
 
-    # ---------------- 表达式校验
 
     @staticmethod
     def check_expr(expr: str, line: int) -> str:
@@ -147,12 +126,9 @@ class Builder:
             raise CodeReadError(f"赋值语句 {stmt!r} 超出流程图支持范围：{exc}", line=line) from exc
         return stmt
 
-    # ---------------- 主流程
 
     def build(self, stmts: list[Any], params: Sequence[Param] = ()) -> FlowGraph:
         start = self._add("START", "开始", {})
-        # END 的 id 先定下来（return 要提前连它），节点本身最后再入列，
-        # 这样节点顺序就是阅读顺序，END 不会插在第二个位置。
         self._end_id = "end"
 
         preds: Preds = [(start, None)]
@@ -160,7 +136,6 @@ class Builder:
             preds = self._emit_param(param, preds)
 
         exits = self._emit_block(stmts, preds)
-        # 没写 return 的路径直接落到 END
         self._connect(exits, self._end_id)
         self.nodes.append(
             {"id": self._end_id, "kind": "END", "label": "结束", "params": {},
@@ -179,7 +154,6 @@ class Builder:
         }
         graph = parse_graph(payload)
 
-        # 只算一次：布局本身要做 BFS，放进循环里会让大图变成 O(n²)
         positions = layered_layout(graph)
         for node in graph.nodes:
             x, y = positions.get(node.id, (0.0, 0.0))
@@ -196,7 +170,6 @@ class Builder:
     def _emit_block(self, stmts: list[Any], preds: Preds) -> Preds:
         for stmt in stmts:
             if not preds:
-                # 上一句已经 return（接到 END），后面的语句不可达
                 logger.warning("第 %s 行起不可达，已跳过", getattr(stmt, "line", "?"))
                 break
             preds = self._emit_stmt(stmt, preds)
@@ -232,7 +205,6 @@ class Builder:
             return self._emit_return(stmt, preds)
         raise CodeReadError(f"内部错误：未知语句 {type(stmt).__name__}", line=None)
 
-    # ---------------- 各类语句
 
     def _emit_assign(self, stmt: Assign, preds: Preds) -> Preds:
         text = stmt.text or f"{stmt.var} = {stmt.expr}"
@@ -251,7 +223,6 @@ class Builder:
         self._connect(preds, node)
 
         then_exits = self._emit_block(stmt.body, [(node, "True")])
-        # elif 在各语言的语法树里都是"else 里再套一个 if"，这里不用特判
         else_exits = (
             self._emit_block(stmt.orelse, [(node, "False")]) if stmt.orelse else [(node, "False")]
         )

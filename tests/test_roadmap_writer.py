@@ -1,12 +1,3 @@
-"""文字 / 草稿 → 技术路线图：只测"话变成 spec"这一层。
-
-渲染器那边（``tests/test_diagram.py``）已经保证"spec 能画好"，所以这里只关心三件事：
-
-1. **没有模型也要能出图**（骨架路径）——这条是离线可演示的底线；
-2. **模型输出不合格时不能把坏 JSON 直接喂给渲染器**，要校验 + 回喂重试一次；
-3. **降级要说话**：走骨架时 ``Composed.warning`` 必须有内容，界面靠它告诉用户
-   "这不是模型排的"。静默降级比报错更糟——用户会以为 AI 理解了。
-"""
 
 from __future__ import annotations
 
@@ -59,7 +50,6 @@ class _FakeClient:
         return reply
 
 
-# ---------------------------------------------------------------- 骨架（无 key）
 
 
 def test_without_a_key_it_still_produces_a_figure() -> None:
@@ -80,7 +70,6 @@ def test_skeleton_keeps_numbers_in_a_note() -> None:
     flat = " ".join(item for items in notes for item in items)
 
     assert "37℃" in flat and "OD600 0.6" in flat
-    # 正文里不该再留一份（留了图上会重复一遍）
     body = " ".join(
         paragraph for row in made.roadmap.rows for cell in row.cells for paragraph in cell.paragraphs
     )
@@ -114,7 +103,6 @@ def test_empty_text_is_refused_with_a_reason() -> None:
         compose("   \n  ", settings=OFFLINE)
 
 
-# ---------------------------------------------------------------- 有 key
 
 
 def test_llm_payload_becomes_the_roadmap(monkeypatch) -> None:

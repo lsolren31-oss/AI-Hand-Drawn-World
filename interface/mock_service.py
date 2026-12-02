@@ -1,47 +1,3 @@
-"""真实门面的降级包装 —— 界面层的默认服务（D9 已切换）。
-
-名字里的 ``Mock`` 是历史遗留：早期它的职责就是"造假数据让 C 先跑起来"。
-**D9 之后它默认包着一个真实的 ``services.AppService``**，所有方法都是"先真、失败才演"，
-所以现在它的准确身份是「真实引擎 + 兜底」，不是"假数据"。
-
-``MockAppService`` 与 ``AppService`` **方法签名完全一致**，页面层只认它。
-
-## 策略：能真则真，失败才演
-
-| 方法 | 做法 | 理由 |
-|---|---|---|
-| ``validate`` | 委托 ``AppService.validate`` | 纯本地、毫秒级。造假反而会掩盖真实的 Exxx |
-| ``execute`` | 委托 ``AppService.execute`` | 同上。真实事件流回放起来才有说服力 |
-| ``generate_tests`` | 委托；``GenerationError`` 原样抛出 | 真报告可用。"域不支持"不是后端没跟上，不能演 |
-| ``generate_code`` | 委托，任何异常降级为骨架 | 骨架只在真生成炸了时兜底（页面可看出是骨架） |
-| ``create_from_text`` | 先真后演：模型 → 本地剧本 | 真实通道要调 LLM：慢、要 key、断网会白屏（验收第 5 条） |
-| ``create_from_image`` | 先真后演：CV/VLM → 本地剧本 | 真实通道更慢，且要 GPU/网络 |
-| ``create_from_code`` | 委托；``CodeReadError`` 原样抛出 | 解析不联网、不慢，失败只意味着"这段代码不受支持"。编一张假图会害人 |
-| ``save_project`` / ``load_project`` | 委托 ``storage.project_store`` | 存档本来就是 C 自己的活，没必要造假 |
-
-委托失败（``NotImplementedError`` / 任何后端异常）一律降级成脚本数据，
-**绝不把栈抛到页面上** —— 演示时后端一个人没跟上，不能带着全场一起看爆炸。
-
-**唯一的例外是 ``GenerationError``**（A9 加入）：它表示"这件事本身做不到"
-（workflow 域没有逐用例测试），不是"后端还没写"。对能力边界编一份演示报告，
-演示现场被追问就会露馅，所以这一种要原样抛给页面。
-
-## 降级是可观测的（D9 新增）
-
-每次真的走了兜底，都会记进 ``degradations``，侧边栏与页面角标据此显示
-"真实引擎"还是"已降级 · 演示数据"。
-
-为什么必须可观测：降级的本质是**静默换了一个数据来源**。演示时如果文字通道
-悄悄退回本地关键词表，观众看到的是"模型理解了这句话"，实际是"命中了内置剧本"——
-这种误报比直接报错更伤可信度。早期版本更糟：``is_mock`` 恒为 ``True``，
-连真模型生成的图也被标成"演示数据"。
-
-## 依赖边界
-
-只 import ``services.AppService``（唯一接缝）、``engines.types``（纯 dataclass 契约，
-成员 C 说明书 §9 明确要求按这些字段渲染）与 ``engines.errors``（异常类型，无逻辑）。
-**不 import 任何引擎实现**。
-"""
 
 from __future__ import annotations
 
@@ -66,7 +22,6 @@ __all__ = ["MockAppService", "fixture_names"]
 
 _log = logging.getLogger(__name__)
 
-#: 仓库根目录（从本文件上溯两级），用来定位 tests/fixtures
 _BASE = Path(__file__).resolve().parent.parent
 _FIXTURE_DIR = _BASE / "tests" / "fixtures" / "ir"
 
@@ -86,8 +41,6 @@ class _Recipe(NamedTuple):
 #: `判断` 只是语气词。所以核心词记 2 分，辅助词记 1 分。
 _TEXT_RECIPES: tuple[_Recipe, ...] = (
     _Recipe("odd_even", ("偶数", "奇数", "奇偶"), ("判断", "整除")),
-    # 「1 到」「1到」是范围修饰，不是意图本身：「求 1 到 n 的阶乘」里也有它。
-    # 早期把它当核心词，导致这句话和 sum_to_n 打平、靠表格顺序误判成累加。
     _Recipe("sum_to_n", ("累加", "求和", "加到", "的和", "之和"), ("循环", "while", "for", "1 到", "1到")),
     _Recipe("prime", ("素数", "质数"), ("判断", "整除", "prime")),
     _Recipe("factorial", ("阶乘", "factorial"), ("连乘", "递归", "n!")),
@@ -100,10 +53,8 @@ _TEXT_RECIPES: tuple[_Recipe, ...] = (
     _Recipe("linked_max", ("链表",), ("遍历", "节点", "最大值", "linked")),
 )
 
-#: 加权总分达到多少才承认用户想说的是这个套路
 _RECIPE_MIN_SCORE = 2
 
-#: 流程图能用的套路（工作流样例不给流程图用）
 _FLOWCHART_RECIPES = frozenset({
     "odd_even", "sum_to_n", "prime", "factorial",
     "stack_bracket", "heap_insert", "linked_max",
@@ -160,18 +111,15 @@ def _load_fixture(name: str) -> FlowGraph:
 class MockAppService:
     """``AppService`` 的真实实现 + 降级兜底（D9 之后的默认服务）。"""
 
-    #: 只保留最近这么多条降级记录：一次演示几十次调用，留全量没意义还占内存。
     _DEGRADATION_KEEP = 20
 
     def __init__(self, *, backend: AppService | None = None) -> None:
-        # 允许注入真实后端（测试里方便），默认自己造一个
         self._backend = backend or AppService()
         self._degradations: list[str] = []
         self._degradation_total = 0
         #: 最近一次手绘识别的诊断摘要（真实后端填的，降级时清空）
         self.last_read_report: dict | None = None
 
-    # ------------------------------------------------------------ 降级记账
 
     @property
     def degradations(self) -> list[str]:
@@ -202,7 +150,6 @@ class MockAppService:
         del self._degradations[: -self._DEGRADATION_KEEP]
         _log.warning("降级到本地兜底：%s", entry)
 
-    # ------------------------------------------------------------ 输入 → IR
 
     def create_from_text(self, text: str, domain: Domain) -> FlowGraph:
         """真实通道优先，读不懂再退回本地规则。
@@ -286,7 +233,6 @@ class MockAppService:
             self._record("代码转图", exc)
             raise
 
-    # ------------------------------------------------------------ 校验 / 执行
     def validate(self, graph: FlowGraph) -> list[Issue]:
         """优先用真实诊断；后端没就绪时用启发式规则兜底。**永不抛异常。**"""
         try:
@@ -321,7 +267,6 @@ class MockAppService:
             self._record("执行回放", exc)
             return _scripted_execution(graph, inputs or {})
         except ExecutionCancelled:
-            # 用户的主动停止不是故障：不降级、不记降级次数，原样冒泡让上层记成"已取消"。
             raise
         except Exception as exc:  # noqa: BLE001 - 后端跑挂了要给用户看得懂的结果
             self._record("执行回放", exc)
@@ -330,7 +275,6 @@ class MockAppService:
             result.error = f"执行失败：{exc}"
             return result
 
-    # ------------------------------------------------------------ 生成
 
     def generate_code(self, graph: FlowGraph, language: str = "python") -> str:
         """优先真实生成；真炸了才给带注释的骨架（顶部标明来源，不冒充成品）。
@@ -510,7 +454,6 @@ class MockAppService:
             self._record("测试生成", exc)
             return _scripted_report(graph)
 
-    # ------------------------------------------------------------ 存储
 
     def save_project(self, graph: FlowGraph, name: str) -> str:
         return store.save(graph, name)
@@ -518,7 +461,6 @@ class MockAppService:
     def load_project(self, project_id: str) -> FlowGraph:
         return store.load(project_id)
 
-    # ------------------------------------------------------------ 内部工具
 
     @staticmethod
     def _with_provenance(
@@ -622,7 +564,6 @@ class MockAppService:
         )
 
 
-# ---------------------------------------------------------------- 剧本数据
 
 
 def _sketch_payload() -> dict[str, Any]:

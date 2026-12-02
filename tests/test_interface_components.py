@@ -1,11 +1,3 @@
-"""渲染件的纯函数测试（C）。
-
-原则：**能纯测就不点浏览器**。这条线上真正容易坏的是三件事 ——
-① SVG 布局在坐标退化/间距过密时会不会糊；② 表格 NaN 清洗；
-③ 下载文件名与节点 id 的 ASCII 化。三者都是纯函数，全在下面覆盖。
-
-真正的"页面能不能点"交给 ``tests/test_interface_pages.py`` 用 AppTest 跑。
-"""
 
 from __future__ import annotations
 
@@ -60,7 +52,6 @@ def _zero_position_graph():
     )
 
 
-# ---------------------------------------------------------------- SVG
 
 
 @pytest.mark.parametrize("name", FIXTURES)
@@ -170,7 +161,6 @@ def test_edge_label_sits_on_the_middle_of_its_line() -> None:
     line = re.search(r'<path d="M ([\-0-9.]+),([\-0-9.]+) L ([\-0-9.]+),([\-0-9.]+)" fill="none"', svg)
     assert line is not None
     x1, y1, x2, y2 = (float(v) for v in line.groups())
-    # 标签框是页面上唯一 rx="6" 的矩形（节点框 rx=13，选中光圈 rx≈9）
     box = re.search(
         r'<rect x="([\-0-9.]+)" y="([\-0-9.]+)" width="([\-0-9.]+)" height="([\-0-9.]+)" rx="6"', svg
     )
@@ -295,14 +285,12 @@ def test_natural_width_is_empty_for_no_graph() -> None:
     assert natural_width(None) == 0.0
 
 
-# ---------------------------------------------------------------- 文本折行
 
 
 def test_wrap_label_breaks_cjk_and_truncates() -> None:
     lines = _wrap_label("输入订单金额并判断是否满足满减条件", 10)
     assert len(lines) == 2
     assert lines[-1].endswith("…")
-    # 每行不超过给定显示宽度（中文按 2 计）
     assert all(sum(2 if ord(ch) > 127 else 1 for ch in line) <= 11 for line in lines)
 
 
@@ -310,7 +298,6 @@ def test_wrap_label_keeps_short_text_on_one_line() -> None:
     assert _wrap_label("开始", 18) == ["开始"]
 
 
-# ---------------------------------------------------------------- 表格清洗
 
 
 def test_clean_records_drops_nan_and_blank() -> None:
@@ -338,7 +325,6 @@ def test_clean_records_handles_empty_input() -> None:
     assert clean_records(pd.DataFrame()) == []
 
 
-# ---------------------------------------------------------------- JSON 单元格
 
 
 def test_parse_json_cell_valid() -> None:
@@ -361,7 +347,6 @@ def test_parse_json_cell_reports_error_without_raising() -> None:
     assert error and "对象" in error
 
 
-# ---------------------------------------------------------------- 命名
 
 
 @pytest.mark.parametrize(
@@ -387,7 +372,6 @@ def test_ascii_slug_for_download_filenames() -> None:
     assert ascii_slug("累加 case1") == "case1"
 
 
-# ---------------------------------------------------------------- 与 IR 的一致性
 
 
 def test_zero_position_graph_is_structurally_valid() -> None:
@@ -408,7 +392,6 @@ def test_nan_check_uses_math() -> None:
     assert clean_records(pd.DataFrame([{"x": float("nan")}])) == [{}]
 
 
-# ---------------------------------------------------------------- 时间轴窗口
 
 
 @pytest.mark.parametrize(
@@ -439,7 +422,6 @@ def test_timeline_window_never_exceeds_the_cap() -> None:
         assert end - start <= cap
 
 
-# ---------------------------------------------------------------- 等待卡
 
 
 def test_working_markup_has_title_hint_and_steps() -> None:
@@ -465,7 +447,6 @@ def test_working_markup_escapes_and_omits_empty_parts() -> None:
     assert "s2w-work-steps" not in html
 
 
-# ---------------------------------------------------------------- 走线：别压住内容
 
 #: 用户截图里那张图：没有坐标，有个 while 循环，还有一个同层的"置假 → 加一"。
 #: 这类图以前每条边都是"两个框中心的直连"，于是斜线从别的框上穿过去、

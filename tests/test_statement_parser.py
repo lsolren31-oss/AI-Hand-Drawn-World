@@ -1,8 +1,3 @@
-"""文字 → 语句的规则解析（纯函数，不联网）。
-
-这一层的价值是"能认的别花钱"：手绘图上大半是 `S = S - 1`、`i++`、`S<0?` 这类
-本来就是伪代码的字，交给模型既慢（实测 160 秒）又不稳。所以规则先吃，认不出才问。
-"""
 
 from __future__ import annotations
 
@@ -16,8 +11,6 @@ from engines.statement_parser import (
     parse_assignment,
     parse_condition,
 )
-
-# ==================== 赋值 ====================
 
 
 @pytest.mark.parametrize("raw, expected", [
@@ -44,7 +37,6 @@ def test_parse_assignment_refuses_to_guess(raw: str) -> None:
     assert parse_assignment(raw) is None
 
 
-# ==================== 条件 ====================
 
 
 @pytest.mark.parametrize("raw, expected", [
@@ -65,7 +57,6 @@ def test_parse_condition_needs_an_operator(raw: str) -> None:
     assert parse_condition(raw) is None
 
 
-# ==================== 变量与类型 ====================
 
 
 def test_iter_names_ignores_string_contents() -> None:
@@ -75,7 +66,6 @@ def test_iter_names_ignores_string_contents() -> None:
     （中文是合法标识符，正则拦不住）。
     """
     assert iter_names("step2 = '得到一个方案'") == ["step2"]
-    # f-string 整段被当字面量剔掉：白名单不支持 f-string，里面的占位符不算变量
     assert iter_names('x = f"总计{v}"') == ["x"]
 
 

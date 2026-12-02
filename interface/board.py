@@ -1,12 +1,3 @@
-"""画板组件的 Python 侧封装（C）。
-
-``interface/board_component/index.html`` 是一个**不经过打包工具**的自定义组件：
-它直接实现 Streamlit 的 postMessage 协议（``componentReady`` / ``render`` /
-``setComponentValue`` / ``setFrameHeight``），所以只有一份 HTML，不需要 npm。
-
-之所以要自定义组件而不是 ``st.components.v1.html``：``html()`` 是**单向**的，
-iframe 里画完的东西传不回 Python；``declare_component`` 才能把画好的图交回来。
-"""
 
 from __future__ import annotations
 

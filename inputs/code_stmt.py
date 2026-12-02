@@ -1,26 +1,3 @@
-"""代码转图的**中间语句层**：语言无关的一层，夹在"某语言的语法树"和"IR 节点"之间。
-
-## 为什么要多这一层
-
-原来只有 Python 一条路，`ast` 走子直接产节点。加了 C / Java / Go / 仓颉之后
-如果每个语言各写一套发射逻辑，拓扑规则（判断拆两路、循环体回边、return 接到
-END、不可达语句跳过）就要维护 N 份 —— 而这几条是**全部语义所在**，抄错一份
-就是"看着能画出图、跑出来是错的"。
-
-所以分成三段：
-
-    源码 ──词法/语法──▶ 中间语句（本模块）──发射──▶ IR 节点
-
-- 前半段各语言自己写（Python 用 ``ast``，花括号语言用 ``code_brace``）；
-- 后半段只有一份（``code_build.Builder``）；
-- 本模块只定义"后半段需要知道什么"，因此故意做得很小。
-
-## 约束
-
-``expr`` / ``cond`` / ``range`` 里的字符串**必须是 Python 写法**：
-表达式引擎（``engines.expression``）的白名单是按 Python 语法做的，
-``&&`` 这种在翻译阶段就该换成 ``and``，不许漏到这里。
-"""
 
 from __future__ import annotations
 
@@ -79,11 +56,8 @@ class Assign:
     var: str
     expr: str
     line: int
-    #: 整句原文；给了就用它，忽略 ``var`` / ``expr``
     text: str | None = None
-    #: 源码里显式写的类型（`int n = 5` 的 ``int``）；``None`` 表示让发射器按字面量推
     type: str | None = None
-    #: 右边本身就是字面量时带上来，写进 ``variables[var]["default"]``
     literal: Any = NO_DEFAULT
 
 

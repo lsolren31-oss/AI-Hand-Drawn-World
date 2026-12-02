@@ -1,27 +1,3 @@
-"""服务门面 —— 前后端唯一接缝（A 负责，A9 已整合完毕）。
-
-界面层（成员 C）只认本文件的 ``AppService``，不直接 import 任何后端内部模块。
-签名与《Sketch2World 三人分工与接口契约》第 4.5 节完全一致，**签名不得变更**。
-
-契约要点：
-
-- 所有方法都必须能在不联网、无 key 的情况下被 import（不在模块级 import 重依赖）。
-- 方法内部再 import 具体实现，避免某个模块损坏时门面整体不可用。
-- ``NotImplementedError`` 的历史语义已随 A9 结束：现在**没有任何方法**属于"未实现"。
-  剩下的失败都带具体语义（见下），界面按类型区分处理，不要一律降级成演示数据。
-
-## 异常语义（A9 明确了这一层，界面据此决定"报错"还是"降级"）
-
-| 异常 | 含义 | 界面该做什么 |
-|---|---|---|
-| ``TextAdapterError`` | 这句话既没被模型读懂、也没命中模板 | 提示"说得更具体"或转人工建图 |
-| ``GenerationError`` | 生成阶段做不了（如 workflow 暂不支持测试生成） | **展示原话**，不要伪造演示数据 |
-| ``ValueError`` / ``FileNotFoundError`` | ``load_project`` 的 id 非法 / 存档不存在 | 提示存档丢失或已删除 |
-| 运行期错误 | ``execute`` 返回 ``success=False`` + 完整事件流 | 定位到具体节点，不抛栈 |
-
-``create_from_*`` 之外的执行/校验方法**永不抛运行期异常**：用户数据问题走返回值，
-只有"调用方用错了"（domain 不支持、节点未注册）才炸。
-"""
 
 from __future__ import annotations
 
@@ -73,7 +49,6 @@ class AppService:
     #: 存档里留着上次的存疑清单，下次打开会指着已经改好的格子说"这格有问题"。
     last_read_report: dict | None = None
 
-    # ---------- 输入 → IR ----------
     def create_from_text(self, text: str, domain: Domain) -> FlowGraph:
         """文字描述 → FlowGraph。
 
@@ -130,7 +105,6 @@ class AppService:
 
         return to_graph(source, domain, language)
 
-    # ---------- 校验 / 执行 ----------
     def validate(self, graph: FlowGraph) -> list[Issue]:
         """逻辑诊断，返回问题列表（空列表 = 通过）。
 
@@ -169,7 +143,6 @@ class AppService:
 
         return run_graph(graph, inputs or {}, subflows=subflows, on_event=on_event)
 
-    # ---------- 生成 ----------
     def generate_code(self, graph: FlowGraph, language: str = "python") -> str:
         """生成可运行的代码文本（默认 Python）。
 
@@ -330,7 +303,6 @@ class AppService:
 
         return run(graph)
 
-    # ---------- 存储 ----------
     def load_cases(self, path: str | Path) -> list[Case]:
         """读一个验收用例文件（``.cases.json``），返回用例列表（B18 续）。
 

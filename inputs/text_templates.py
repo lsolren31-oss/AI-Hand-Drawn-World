@@ -1,9 +1,3 @@
-"""文字通道兜底模板库（B3，契约第 9 节「LLM 不可用 → 预生成 IR 缓存」）。
-
-每个模板是一份**已通过结构校验的预生成 IR**，按关键词命中用户描述。
-用途：无 LLM key / 现场断网时，文字通道仍可演示；也作为 B3 验收的 10 条样本。
-模板不是通用解析器——未命中时仍走 LLM 或抛 TextAdapterError。
-"""
 
 from __future__ import annotations
 
@@ -264,8 +258,6 @@ def _narcissistic() -> dict:
 
 
 def _bubble_pass() -> dict:
-    # A4 表达式白名单只允许单变量赋值（无元组解包/下标赋值），
-    # 故用「单趟冒泡最大值」演示冒泡思路：最大值一路冒泡到 m。
     return _graph(
         "冒泡思路（单趟冒泡最大值）", "flowchart",
         [
@@ -340,7 +332,6 @@ def _http_workflow() -> dict:
     return graph
 
 
-#: 每条模板：keywords 为「AND of ORs」——每个子列表内任一命中即可，子列表之间须全部命中。
 TEMPLATES: list[dict[str, Any]] = [
     {"keywords": [["奇偶", "偶数", "奇数"]], "domain": Domain.FLOWCHART, "build": _odd_even},
     {"keywords": [["累加", "求和", "相加", "加到"], ["n", "总和", "total", "和"]],

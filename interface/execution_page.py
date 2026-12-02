@@ -1,16 +1,3 @@
-"""执行可视化页（C6，演示高光）。
-
-版面是 **"控制条 + 全宽回放"**：顶部一行填参数、点执行；下面整行留给回放，
-图、时间线、当前步各占一块。
-
-为什么不做左右两栏：图里有 6~10 个节点，塞进 600px 宽的右栏，
-1150 图单位的画布会被压到 0.5 倍，字只剩 6px，投屏上等于没画。
-
-**为什么不用 ``time.sleep`` 做自动播放**：Streamlit 的脚本是单线程的，
-``sleep`` 会把整个页面卡住，按钮点不动、进度条也不动，看着像死了。
-这里用 ``st.fragment(run_every=...)`` —— 只重跑回放区这一小块，
-主线程空着，用户随时能暂停或反向单步。
-"""
 
 from __future__ import annotations
 
@@ -24,7 +11,6 @@ from ir.flow_ir import FlowGraph
 
 __all__ = ["render"]
 
-#: 播放速度 → 刷新间隔（秒）
 _SPEEDS = {"慢": 1.2, "中": 0.7, "快": 0.35}
 
 
@@ -47,9 +33,6 @@ def render() -> None:
 
     # 跑完的结果先收进来（在别的页面跑完、刚切回来的情形就走这条）
     _consume()
-    # 还在跑就只画进度卡（watch_cards 自带轮询：跑完整页重画去收结果，
-    # 卡片不会定格在旧时间）。控制条上的"开始执行"此时点了也不会有第二个进程，
-    # 但摆出来会让人以为可以重来一次。
     if runner.watch_cards("exec"):
         return
 
@@ -57,10 +40,8 @@ def render() -> None:
     _playback(graph)
 
 
-# ---------------------------------------------------------------- 控制条
 
 
-#: 变量声明的 type → 给人看的中文。原文直接印 "int" 太像日志。
 _TYPE_CN = {
     "int": "整数",
     "float": "小数",
@@ -129,7 +110,6 @@ def _control_bar(svc, graph: FlowGraph) -> None:
     with st.container(border=True):
         values: dict[str, Any] = {}
 
-        # 输入、按钮、结果挤在同一行：参数通常就 1~3 个，占满一行纯属浪费版面
         head = inputs[:3]
         # 列宽按实际变量个数算：只有一个 n 时不要留三格空白，按钮紧跟着输入框
         cols = st.columns([1.1] * max(len(head), 1) + [1.35, 3.1])
@@ -146,7 +126,6 @@ def _control_bar(svc, graph: FlowGraph) -> None:
         with cols[(len(head) if head else 0) + 1]:
             _result_inline()
 
-        # 超过 3 个变量时余下的换到第二行
         rest = inputs[3:]
         if rest:
             for start in range(0, len(rest), 4):
@@ -279,7 +258,6 @@ def _result_inline() -> None:
     for name, value in list(getattr(result, "outputs", {}).items())[:3]:
         chips.append(c.badge(f"{name} = {value!r}", "info"))
     if getattr(result, "events_truncated", False):
-        # 长循环跑几万步是正常的；不解释一句，用户会以为"步数写错了"
         chips.append(c.badge(f"回放只留前 {len(result.events)} 步", "warn"))
     warning = st.session_state.get("exec_warning")
     if warning:
@@ -292,7 +270,6 @@ def _result_inline() -> None:
         st.error(result.error, icon="🛑")
 
 
-# ---------------------------------------------------------------- 回放
 
 
 def _playback(graph: FlowGraph) -> None:
@@ -328,7 +305,6 @@ def _playback_body(graph: FlowGraph, result) -> None:
     cursor = int(st.session_state.get("cursor", 0))
     cursor = max(0, min(cursor, total - 1))
 
-    # 自动播放推进：放到这里而不是按钮里，fragment 每次重跑就会前进一步
     if st.session_state.get("playing"):
         if cursor < total - 1:
             cursor += 1
@@ -377,11 +353,8 @@ def _playback_body(graph: FlowGraph, result) -> None:
             label_visibility="collapsed",
         )
 
-    # 图整行铺开：这是演示时最该看清的东西。这里留着内部 id —— 回放时要和
-    # 下面的事件流对着认节点，框底下那行 cond / out_even 就是锚点。
     c.graph_canvas(graph, highlight=getattr(current, "node_id", None), show_ids=True)
 
-    # 栈 / 堆 / 链表也占整行：塞进右栏 1/3 宽会被压成一团方框
     _structures(graph, events, cursor)
 
     left, right = st.columns([1.15, 1], gap="large")
@@ -407,7 +380,6 @@ def _playback_body(graph: FlowGraph, result) -> None:
             st.json(getattr(result, "final_variables", {}), expanded=True)
 
 
-#: 结构类型的中文名（caption 里用，不在图上画英文）
 _KIND_CN = {"stack": "栈", "queue": "队列", "heap": "堆", "linkedlist": "链表"}
 
 

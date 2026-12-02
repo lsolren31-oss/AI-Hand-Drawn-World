@@ -1,21 +1,3 @@
-"""执行引擎的错误类型（A4）—— 单独成文件，避免 handler / 解释器循环 import。
-
-分层约定：
-
-| 异常 | 何时抛 | 谁捕获 |
-|---|---|---|
-| `ExpressionError` | 表达式语法错、用了白名单外的语法、变量未定义、类型不匹配 | handler 包一层 `NodeExecutionError`；A8 诊断直接复用 |
-| `AssignmentError` | 赋值语句不合规（多目标、元组解包、属性赋值） | 同上 |
-| `NodeExecutionError` | 单个节点的执行失败（含缺输入、分支选边失败） | 解释器转成 `status="failed"` 的事件 + `ExecutionResult.error` |
-| `StepLimitExceeded` | 超过 `max_steps`，通常是死循环 | 直接抛给调用方（说明图本身有问题，不是某一步的错） |
-| `InputError` | 外部传入 / 声明默认值无法转成声明的类型 | 解释器在 `run()` 开头就失败，不进循环 |
-| `GenerationError` | 生成代码 / 测试用例失败（域不支持、参照实现编译不过） | 门面直接抛给调用方，界面展示原话，**不可**降级成演示数据 |
-
-**结构性错误抛异常、运行期错误进 `ExecutionResult`**：
-「图里没有 START」「节点没有 handler」「domain 与执行器不匹配」属于调用方用错了，
-必须立刻炸；而「表达式写错」「少传一个输入」属于用户数据问题，
-应该带着完整事件流返回 `success=False`，让 C 的页面能定位到具体节点。
-"""
 
 from __future__ import annotations
 

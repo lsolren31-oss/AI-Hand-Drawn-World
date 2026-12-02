@@ -1,4 +1,3 @@
-"""AI 模板设计师：默认做新模板；库内选型作为手动备选保留。"""
 
 from __future__ import annotations
 
@@ -131,7 +130,6 @@ def test_manual_select_mode_still_works(monkeypatch) -> None:
     assert not choice.created_new
 
 
-# ---------------------------------------------------------------- 失败边界
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,3 @@
-"""模板库：结构必须钉得住，且每套模板都能真的出图。"""
 
 from __future__ import annotations
 
@@ -37,7 +36,6 @@ def test_every_template_renders(template_id: str) -> None:
 
 def test_constrain_forces_shape_even_when_model_ignores_it() -> None:
     template = load_template("linear_pipeline")
-    # 模型少给两列、多给一行、cell 写成字符串——都不该改变最终骨架
     payload = {
         "title": "随便排的",
         "columns": [{"title": "甲"}],

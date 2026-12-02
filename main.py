@@ -1,19 +1,3 @@
-"""项目启动入口（A1）。
-
-用法::
-
-    python main.py            # 环境自检（默认）
-    python main.py check      # 同上，显式
-    python main.py ui         # 启动 Streamlit 界面（需 C 的 interface/app.py 就绪）
-    python main.py kinds      # 列出节点类型、必填参数与 handler 注册状态
-    python main.py run x.flow.json -i n=7   # 执行图（flowchart/workflow 自动分派）并打印事件流
-    python main.py validate x.flow.json     # 逻辑诊断（A8）：只看得出 Exxx 问题，不执行
-    python main.py version    # 打印关键依赖版本
-    python main.py roadmap x.roadmap.json   # 渲染论文用矢量技术路线图（SVG）
-
-说明：``main.py`` 在任何人合并到 main 前都必须能跑起来（协作规范第 7 节）。
-因此本文件对缺失的模块做降级提示，而不是抛栈。
-"""
 
 from __future__ import annotations
 
@@ -24,7 +8,6 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 
-# Windows 控制台默认 GBK，中文输出会抛 UnicodeEncodeError；统一转 UTF-8
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -216,7 +199,6 @@ def cmd_run(args: argparse.Namespace) -> int:
     try:
         graph = load_graph(args.file)
     except (ValidationError, OSError, ValueError) as exc:
-        # 存档坏了（结构不合规 / 文件不存在 / JSON 语法错）不该抛栈给用户看
         print(f"无法读取 {args.file}：{type(exc).__name__}: {exc}")
         return 2
 
@@ -390,14 +372,12 @@ def cmd_demo(args: argparse.Namespace) -> int:
             failures.append(case["id"])
             continue
 
-        # 诊断
         if result.error_issues:
             print(f"      诊断  ✗ {len(result.error_issues)} 个 error：" + "、".join(i.code for i in result.error_issues))
         else:
             warn = len(result.issues)
             print(f"      诊断  ✓ 无问题{'（' + str(warn) + ' 条提醒）' if warn else ''}")
 
-        # 执行（每个 check 一行）
         for check in result.checks:
             args_text = "、".join(f"{k}={v!r}" for k, v in check.inputs.items()) or "无输入"
             outs = "、".join(f"{k} = {_fmt_value(v)}" for k, v in check.actual.items())
@@ -407,14 +387,12 @@ def cmd_demo(args: argparse.Namespace) -> int:
             if not check.ok and check.error:
                 print(f"             {check.error}")
 
-        # 代码
         if result.code_compiles:
             lines = len(result.code.splitlines())
             print(f"      代码  ✓ {lines} 行，编译通过，入口 {result.entry}()")
         else:
             print("      代码  ✗ 生成失败或编译不通过")
 
-        # 测试
         if result.tests_unsupported:
             print(f"      测试  ⏭ 不适用（{result.tests_unsupported}）")
         elif result.report is not None:
@@ -948,7 +926,6 @@ def cmd_suggest(args: argparse.Namespace) -> int:
                             inputs=item.inputs,
                             expect="",
                             label=item.label,
-                            # 存下来时也要带着"这是补的"：下次 prove 才会把它算进看板的另一栏
                             origin=item.case["origin"],
                         )
                         for item in found.suggestions
@@ -1159,7 +1136,6 @@ def cmd_roadmap(args: argparse.Namespace) -> int:
     return 0
 
 
-#: 版式中文名（``--list-styles`` 与出图提示里用）。
 _LAYOUT_CN = {"matrix": "矩阵式", "swimlane": "泳道式", "band": "阶段带式"}
 
 

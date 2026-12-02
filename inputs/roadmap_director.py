@@ -1,15 +1,3 @@
-"""AI 模板设计师：分析内容后**现场做一套新模板**，再按它出图。
-
-**职责边界**：这里只设计"骨架"（几列、几行、卡片、分叉、配色），不写最终图里的
-文字。内容填充仍由 ``roadmap_writer`` 负责，图片由 ``diagram/svg.py`` 按模板
-渲染——同一份内容换模型重跑，版式由那次生成的模板决定，不会自己乱跳。
-
-默认路径 ``generate()``：模型根据内容输出一份完整 spec，落盘进 ``generated/``
-并登记 catalog，以后还能手动复用。模板库里的现成模板只是**参考样式**和手动备选。
-
-``choose(mode="select")`` 保留旧行为（从库里挑一套），供明确指定的场景使用。
-模型不可用 / 输出不合法时按关键词兜底选一套，保证链路永远有结果。
-"""
 
 from __future__ import annotations
 
@@ -31,7 +19,6 @@ __all__ = ["AUTO", "Choice", "choose", "generate"]
 
 logger = logging.getLogger("inputs.roadmap_director")
 
-#: 下拉里的"自动"哨兵值（不是模板 id）
 AUTO = "__auto__"
 
 _PROJECT = Path(__file__).resolve().parent.parent
@@ -81,7 +68,6 @@ cells 数量必须等于 columns 数量；cell 可以是带 paragraphs / bullets
 宁可选一套稍不贴合的现有模板，也不要动不动新建。
 """
 
-#: 默认路径：不是"挑一套"，而是按这次内容**设计一套新模板**。
 _CREATE_SYSTEM = """你是论文插图的版式设计师。用户给你一段内容或一张草稿，你要为它**现场设计一套新的技术路线图模板**。
 
 下面这些是库里已有的模板，只作为版式参考，**不要直接照抄**：
@@ -260,8 +246,6 @@ def _normalize_spec(spec: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
             if not isinstance(raw_cells, list):
                 fixed.append(row)
                 continue
-            # 模型爱把参数框写进 cell（"note": "80V浓缩胶\n120V分离胶"），
-            # Cell.of 会安静地忽略这个未知字段——先提出来，再挂到行级 note。
             cell_notes: list[str] = []
             cells: list[Any] = []
             for cell in raw_cells[:width]:
@@ -318,8 +302,6 @@ def _save_generated(spec: dict[str, Any], reason: str) -> Choice:
     template = Roadmap.of(spec)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     template_id = f"ai_{stamp}_{uuid4().hex[:4]}"
-    # 先搬图再校验：图片路径按"相对项目根"写是模型最常见的写法，直接按
-    # generated/ 校验会把合法 spec 误判成断图（踩过）。搬完再按最终位置校验。
     _localize_images(template, prefix=template_id)
     template.base_dir = str(_GENERATED)
     template.validate()

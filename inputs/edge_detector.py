@@ -1,9 +1,3 @@
-"""手绘连线检测（B11）：先节点后连线。
-
-思路：把已识别节点的轮廓区域从二值图中挖掉，剩余墨迹即连线笔画；
-对每条笔画取两端点，匹配到最近的节点形状；箭头端（墨迹更密）为终点。
-分支标签（True/False/是/否）可选地用 OCR 在连线中点附近提取。
-"""
 
 from __future__ import annotations
 
@@ -106,8 +100,6 @@ def detect_edges(
             cv2.rectangle(strokes_mask, (x - 6, y - 6), (x + w + 6, y + h + 6), 0, thickness=cv2.FILLED)
 
     contours, _ = cv2.findContours(strokes_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    # 同一对节点可能被检出两条笔画（同一根线被切断后两端各自配对），方向还可能相反。
-    # 按「无序节点对」归并，保留方向判得更笃定的那条，避免出现 a→b 与 b→a 并存。
     best: dict[frozenset, tuple[float, Edge]] = {}
     for contour in contours:
         if cv2.arcLength(contour, False) < _MIN_STROKE_LENGTH:
@@ -116,7 +108,6 @@ def detect_edges(
         idx_a, idx_b = _match_shape(end_a, shapes, node_ids), _match_shape(end_b, shapes, node_ids)
         if idx_a is None or idx_b is None or idx_a == idx_b:
             continue
-        # 箭头端（墨迹更密）为终点；密度接近时按阅读顺序（上/左为起点）
         density_a, density_b = _ink_density(binary, end_a), _ink_density(binary, end_b)
         if density_a > density_b * 1.3:
             start_idx, end_idx = idx_b, idx_a

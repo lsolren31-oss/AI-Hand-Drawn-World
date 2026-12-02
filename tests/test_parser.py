@@ -1,9 +1,3 @@
-"""成员 B 单测：LLM 封装 / 文字→IR / 代码生成 / 测试生成 / 手绘链路。
-
-运行：pytest tests/test_parser.py -q
-CV 相关用例在未安装 opencv 时自动跳过；OCR 真模型用例默认跳过
-（设置环境变量 RUN_OCR_TESTS=1 启用，避免 CI 下载模型）。
-"""
 
 from __future__ import annotations
 
@@ -48,7 +42,6 @@ def _solve(graph, **inputs):
     return value, buf.getvalue()
 
 
-# ==================== B1 LLM 客户端 ====================
 
 def test_client_import_and_no_key_error():
     client = LLMClient()
@@ -189,7 +182,6 @@ def test_text_adapter_llm_failure_raises(monkeypatch, tmp_path):
     assert exc_info.value.errors  # message 携带最后一次错误列表
 
 
-# ==================== B2 schema + prompts ====================
 
 def test_schema_loaded_from_ir():
     schema = load_schema()
@@ -217,7 +209,6 @@ def test_build_messages_with_repair():
     assert any("[S009]" in m["content"] for m in repaired)
 
 
-# ==================== B3/B4 文字 → IR ====================
 
 @pytest.mark.parametrize(("text", "domain"), SAMPLES)
 def test_text_adapter_10_samples(text, domain):
@@ -252,7 +243,6 @@ def test_text_adapter_cache_roundtrip(tmp_path, monkeypatch):
     assert load_graph(cache_files[0]).name == graph.name
 
 
-# ==================== B5/B6 代码生成 ====================
 
 def test_codegen_odd_even_fixture():
     graph = load_graph(FIXTURES / "odd_even.flow.json")
@@ -485,7 +475,6 @@ def test_few_shots_cover_all_node_kinds():
     assert covered == {k.value for k in NodeKind}
 
 
-# ==================== B7 测试生成 + 验证 ====================
 
 def test_generate_cases_boundaries():
     graph = load_graph(FIXTURES / "sum_to_n.flow.json")
@@ -526,7 +515,6 @@ def test_run_and_verify_odd_even():
     assert report.failed == 0
 
 
-# ==================== B8/B9 预处理 + 形状检测 ====================
 
 
 def _encode(img) -> bytes:
@@ -619,7 +607,6 @@ def test_perspective_correction():
     assert corrected.shape[0] > 100 and corrected.shape[1] > 100
     assert corrected.shape != img.shape  # 发生了矫正变换
 
-# ==================== B7 × A4 真实引擎交叉验证 ====================
 
 def test_run_and_verify_with_real_engine():
     from engines.test_generator import DispatchExecutor
@@ -670,7 +657,6 @@ def test_real_engine_matches_codegen(text, inputs, want):
     assert value == actual  # 解释器与生成代码两条独立路径结果一致
 
 
-# ==================== B11 边检测 ====================
 
 def test_edge_detector_direction():
     cv2 = pytest.importorskip("cv2")
@@ -698,7 +684,6 @@ def test_edge_detector_direction():
     assert edges[0].to == node_ids[right]
 
 
-# ==================== B12 手绘 → IR ====================
 
 def _disable_ocr(monkeypatch):
     import inputs.text_recognizer as tr

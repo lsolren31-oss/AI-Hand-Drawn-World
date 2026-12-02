@@ -1,27 +1,3 @@
-"""人工校正的**简单模式**：在图上点一下，右边改那一步。
-
-## 为什么不再是"一长串表格"
-
-前两版都还是"一串控件"：三张 IR 表 → 一行一个步骤的列表。列表能改，但读的人
-得先在脑子里把"第 5 行"和"图上那个框"对上，11 步的图光对齐就要看半天。
-用户的原话是"太多了，很多人都不愿意去看了"，并指了一个节点式编辑器的截图 ——
-左边画布，点哪个框，右边改哪个框。
-
-所以这一版只剩两半：
-
-| 位置 | 内容 |
-|---|---|
-| 左（画布） | 可点的流程图，点一下选中，选中的框发光 |
-| 右（面板） | 选中那一步的类型 / 图上写的字 / 具体做什么 / 它下一步去哪 |
-
-## 实现约定
-
-- 行数据仍在 `session_state["editor_nodes"|"editor_edges"|"editor_vars"]` 里，
-  和高级模式**同一份**，也走同一个 `_payload` → `parse_graph_soft`。
-- 选中项存 `session_state["editor_selected"]`：点击回传、删除节点、换图时都要管它。
-- 面板只画**一个**节点的控件，所以永远长不过一屏 —— 这是"精简"的来源，
-  不是把字变小。
-"""
 
 from __future__ import annotations
 
@@ -56,7 +32,6 @@ _KIND_CN: dict[str, str] = {
     "OUTPUT": "给个结果",
     "WHILE": "循环·看条件",
     "FOR": "循环·数次数",
-    # 以下是 workflow 域的节点：校正页对两种域都开放，所以也得给人话
     "SUBFLOW": "子流程",
     "PARALLEL": "同时开始",
     "JOIN": "等齐了再走",
@@ -64,11 +39,9 @@ _KIND_CN: dict[str, str] = {
     "HUMAN": "等人处理",
     "WAIT": "等一会儿",
     "TRY": "试着做",
-    # 旧 payload 里用过 TOOL 这个名字，留着只为显示不露英文
     "TOOL": "调工具",
 }
 
-#: 类型 → 参数键。判断用 expr，处理用 assign，输入要变量名，输出要打印什么。
 _PARAM_KEY: dict[str, str] = {
     "CONDITION": "expr",
     "WHILE": "cond",
@@ -78,10 +51,8 @@ _PARAM_KEY: dict[str, str] = {
     "FOR": "iter",
 }
 
-#: 没有"一句实现"可填的类型 —— 它们靠连线和位置表达意思
 _NO_PARAM_KINDS = frozenset({"START", "END", "JOIN", "PARALLEL"})
 
-#: 参数键 → (字段名, 可照抄的示例)。字段名只在无障碍/测试里出现，视觉上用灰字。
 _HINTS: dict[str, tuple[str, str]] = {
     "PROCESS": ("这一步做什么（左=被改的值，右=算式）", "方案 = 1    或    总数 = 总数 + n"),
     "CONDITION": ("判断什么（能回答是/否的式子）", "S == 0    或    n % 2 == 0"),
@@ -101,16 +72,12 @@ _PLACEHOLDERS: dict[str, str] = {
     "FOR": "循环什么？如 range(n)",
 }
 
-#: 分支边的人话 → IR 里的 label（IR 只认 True/False，用户只认是/否）
 _BRANCH_CN = {"（不分支）": "", "是": "True", "否": "False"}
 _BRANCH_BACK = {v: k for k, v in _BRANCH_CN.items()}
 
-#: 判断里那个"一个等号"的 `=`（排除 `==`、`<=`、`>=`、`!=`）。
-#: 这是不懂编程的人最常犯的错：心里想的是"等于"，手上写的是赋值。
 _SINGLE_EQ_RE = re.compile(r"(?<![<>=!])=(?!=)")
 
 
-# ---------------------------------------------------------------- params ↔ 人话
 
 
 def _impl_of(row: dict[str, Any]) -> tuple[str, str]:
@@ -198,7 +165,6 @@ def node_options(nodes: list[dict[str, Any]]) -> dict[str, str]:
     return options
 
 
-# ---------------------------------------------------------------- 面板
 
 
 def _rows() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -268,7 +234,6 @@ def _outgoing_edges(node_id: str, options: dict[str, str], epoch: int) -> None:
     mine = [i for i, edge in enumerate(edges) if str(edge.get("from")) == node_id]
     ids = list(options)
 
-    # 表头与边行用同一套列宽，"＋" 跟每行的 ✕ 对齐，不再孤零零浮在中间
     head = st.columns([2.2, 0.9, 0.3], vertical_alignment="center")
     head[0].markdown("**下一步去哪**")
     if head[2].button("＋", key=f"insp_add_edge_{epoch}", help="加一个出口"):
@@ -380,7 +345,6 @@ def inspector(
         row["label"] = label
 
         if chosen != kind:
-            # 换了类型，原来那格参数的含义也变了（expr ↔ assign），清掉免得串味
             row["kind"] = chosen
             row["params"] = ""
             kind = chosen

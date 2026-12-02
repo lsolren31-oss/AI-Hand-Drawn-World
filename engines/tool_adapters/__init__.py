@@ -1,35 +1,3 @@
-"""工具适配器注册表（A7）—— 工作流节点调用外部动作的唯一出口。
-
-## 为什么要多一层
-
-`TOOL_CALL` 节点只写 ``params: {"tool": "http", "url": ...}``，**不直接 import requests**。
-所有外部动作都过这层注册表，好处有三个：
-
-1. **可控**：http 只能走 `engines/tool_adapters/builtin.py` 里的实现，
-   受 ``settings.http_allowed_hosts`` 白名单与超时约束；
-2. **可替**：测试与演示用 `echo` 适配器，不碰网络；
-3. **可扩**：以后加 webhook / 数据库 / 消息队列，只在这里注册一个函数。
-
-## 适配器签名（冻结）
-
-```python
-def adapter(node: Node, ctx: ExecutionContext) -> Any
-```
-
-- 入参是原始节点与执行上下文，返回值即节点产出（会进 `StepEvent.result`）；
-- **失败一律抛 `AdapterError`**，不要抛 requests 的原始异常——
-  调度器要靠异常类型决定"重试 / 走 TRY 补偿 / 中止"；
-- 适配器**不要自己 sleep 很久**，也不要做重试（重试由调度器的 ``node.retry`` 统一负责）。
-
-## 内置适配器
-
-| 名字 | 用途 | 主要参数 |
-|---|---|---|
-| `echo` | 原样返回参数，测试 / 演示用，零 IO | `value` 或 `args` |
-| `delay` | 延时（有上限，避免界面像卡死） | `seconds` / `ms` |
-| `http` | HTTP 请求（受白名单 + 超时约束） | `url` / `method` / `headers` / `json` |
-| `subflow` | 调用另一张图，等价于 `SUBFLOW` 节点 | `ref` / `flow_id` |
-"""
 
 from __future__ import annotations
 
@@ -40,7 +8,6 @@ from engines.errors import EngineError
 from ir.flow_ir import Node
 from ir.registry import ExecutionContext
 
-#: 适配器签名：``(node, ctx) -> 产出``
 Adapter = Callable[[Node, ExecutionContext], Any]
 
 

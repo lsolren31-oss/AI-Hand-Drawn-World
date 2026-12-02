@@ -1,9 +1,3 @@
-"""数据结构视图（``interface/ds_view.py``）的回归锁。
-
-这个模块最容易犯的错不是"画得不好看"，而是**认错了还照画**：
-把所有 list 都当栈，回放页就会冒出一堆意义不明的方框，比原始 JSON 更难读。
-所以这里的重点是"不该画的坚决不画"，其次才是形状与差值高亮。
-"""
 
 from __future__ import annotations
 
@@ -12,8 +6,6 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from interface.ds_view import View, compare, detect, to_svg
-
-# ---------------------------------------------------------------- 识别
 
 
 @pytest.mark.parametrize(
@@ -73,7 +65,6 @@ def test_long_sequences_are_truncated() -> None:
     assert "只画前" in view.note
 
 
-# ---------------------------------------------------------------- 差值高亮
 
 
 def test_compare_marks_new_elements() -> None:
@@ -107,7 +98,6 @@ def test_compare_across_kinds_does_not_mark() -> None:
     assert all(cell.state == "" for cell in after.cells)
 
 
-# ---------------------------------------------------------------- 渲染
 
 
 @pytest.mark.parametrize(

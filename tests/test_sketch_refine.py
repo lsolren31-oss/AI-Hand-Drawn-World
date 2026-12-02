@@ -1,14 +1,3 @@
-"""VLM 读数 → IR payload 的类型与表达式纠正（纯数据，不需要 cv2 / 网络）。
-
-实测坑：一张手稿里三处圆角框都写着「结束」，VLM 只把最后一处标成 END，
-另两处标 PROCESS。结构补齐随后给它们各接一条出边，长出 `结束 → 结束`，
-一张读得完全正确的图最后卡在 E003（END 有多条出边）。
-
-修法是两条叠加，缺一不可 —— 所以这里两条都测：
-1. ``_refine_kind`` 按文字判定 START/END；
-2. ``_build_node`` 的 ``forced_kind`` 让这个判定不被 role 覆盖
-   （原来只有 role 是 first/last 的圆角矩形才算起止，中间位置的落回 PROCESS）。
-"""
 
 from __future__ import annotations
 
@@ -46,7 +35,6 @@ def _kinds(payload: dict) -> list[str]:
     return [n["kind"] for n in payload["nodes"]]
 
 
-# ==================== _refine_kind：只认整词 ====================
 
 
 @pytest.mark.parametrize("label, expected", [
@@ -72,7 +60,6 @@ def test_refine_kind_never_touches_condition() -> None:
     assert _refine_kind("CONDITION", "结束") == "CONDITION"
 
 
-# ==================== forced_kind：不被 role 覆盖 ====================
 
 
 def test_forced_end_wins_over_middle_role() -> None:
@@ -92,7 +79,6 @@ def test_without_forced_kind_middle_rounded_rect_is_process() -> None:
     assert node["params"] == {"assign": "step3 = '做点事'"}
 
 
-# ==================== 整条链路：三处「结束」 ====================
 
 
 def test_three_end_labels_do_not_chain_into_each_other() -> None:
@@ -131,7 +117,6 @@ def test_three_end_labels_do_not_chain_into_each_other() -> None:
     out_of_end = [(e["from"], e["to"]) for e in payload["edges"] if e["from"] in end_ids]
     assert out_of_end == [], f"END 被接出了边 {out_of_end}"
 
-    # 补齐之后每个 END 仍然有入边（不然是个悬空的终点）
     for eid in end_ids:
         assert any(e["to"] == eid for e in payload["edges"]), f"{eid} 没有入边"
 
@@ -148,7 +133,6 @@ def test_two_start_labels_only_keep_one_entry() -> None:
     assert starts == ["n0"]
 
 
-# ==================== 表达式清理 ====================
 
 
 @pytest.mark.parametrize("raw, expected", [

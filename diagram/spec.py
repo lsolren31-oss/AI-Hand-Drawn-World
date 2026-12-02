@@ -1,34 +1,3 @@
-"""技术路线图的数据模型（spec）。
-
-## 为什么是"数据 → 图"，不是"在代码里画"
-
-论文插图会改：换一个病例、加一列智能体、把某个框挪到下一行。If 这些改动要改
-Python 代码，那这张图就只能在开发者的机器上维护。所以内容全部进 JSON / dict，
-渲染器只认结构。同一个 spec 出 SVG（投稿用）与 HTML（预览用）。
-
-## 结构（与参考版式一一对应）
-
-```
-┌ title / subtitle ───────────────────────────────────────────┐
-│ [面板1] [面板2] [面板3] [面板4] [面板5]        ← header 条  │
-│ ┌──┬────────────┬────────────┬────────────┐                │
-│ │① │  cell      │  cell      │  cell      │  ← row 1       │
-│ │② │  cell      │  cell      │  cell      │                │
-│ │③ │  cell      │  cell      │  cell      │                │
-│ └──┴────────────┴────────────┴────────────┘                │
-│ [左结论] → [最终结论] → [右方案]              ← footer 带   │
-│ 一条通栏小字（多轮对话 → … → 最优决策）                      │
-└─────────────────────────────────────────────────────────────┘
-```
-
-``rows[].cells`` 与 ``columns`` 按**下标对齐**：第 i 个 cell 落在第 i 列。
-允许 ``None``（该行该列空着），这样"只有两列有内容"的行不用硬塞占位文本。
-
-## 校验原则
-
-读不懂就报错，并指出**是第几行第几列的哪个字段**。图上少一个字不会崩，
-但"标题填到 subtitle 里"这类错位会安静地印进论文，改起来比报错贵得多。
-"""
 
 from __future__ import annotations
 
@@ -193,8 +162,6 @@ class Figure:
     caption: str = ""
     width: float = 1.0  # 占可用宽度的比例（0.2 ~ 1.0）
 
-    #: 认得的扩展名。只认这两种不是偷懒：内联时要靠文件头判断 MIME，
-    #: 其他格式（webp/tiff）浏览器与 Word 的兼容性都得单独验，收益不值得。
     SUFFIXES = (".png", ".jpg", ".jpeg")
 
     @classmethod
@@ -256,8 +223,6 @@ class Cell:
     branch: Branch | None = None
     image: Figure | None = None
 
-    #: 一格里最多几个装置。上限只防"一格塞 20 个"这种明显不合理的输入；
-    #: 真正决定放不放得下的是 ``_steps_layout`` 的最小环宽（放不下就换行，不丢环）。
     MAX_STEPS = 8
 
     @classmethod
@@ -378,15 +343,12 @@ class Roadmap:
     width: int = 1680
     print_cm: float = 0.0
     style: Any = "auto"
-    #: spec 文件所在目录；``image.path`` 相对它解析。``Roadmap.of()`` 直接构造时为
-    #: 空串（= 当前工作目录），``load()`` 会填上。
     base_dir: str = ""
     panels: list[Panel] = field(default_factory=list)
     columns: list[Column] = field(default_factory=list)
     rows: list[Row] = field(default_factory=list)
     footer: Footer | None = None
 
-    # ---------------------------------------------------------------- 构造
 
     @classmethod
     def of(cls, data: dict[str, Any]) -> Roadmap:
@@ -481,7 +443,6 @@ class Roadmap:
             )
 
 
-# ---------------------------------------------------------------- 读写
 
 
 def _require(data: dict[str, Any], keys: tuple[str, ...], where: str) -> None:

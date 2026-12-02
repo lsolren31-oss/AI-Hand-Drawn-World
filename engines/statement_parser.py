@@ -1,30 +1,3 @@
-"""图上文字 → 可执行语句（**规则优先，不联网**）。
-
-这一层解决的是"框里写的字到底算不算一条语句"。手绘图上的字有三类：
-
-1. **能直接认的伪代码**：`S = S - 1`、`total += i`、`i++`、`面积 <- 3.14 * r * r`、
-   `S < 0?` —— 归一化后就是合法 Python，不该为它花一次模型调用；
-2. **说明性文字**：`得到一个方案`、`失败的尝试` —— 规则不可能猜出对应的赋值，
-   交给模型（`engines.implementer`）；
-3. **外部函数调用**：`going_down(S-1)` —— **本模块一律不认**，见下。
-
-## 为什么不把 `going_down(S-1)` 当成调用
-
-`engines.expression` 的执行白名单只允许 20 个内置函数，用户自定义函数一律拒绝
-（拒绝的理由见该模块文档：属性链能翻出任意代码）。所以就算生成
-`step7 = going_down(S - 1)`，执行也会报"不允许调用 going_down"。
-
-要真跑起来，只有两条路：① 放开白名单（等于开门）；② 把递归展开成图上已有的步骤
-——原图本来就把 `S-1`/`S-2`/`S-3` 三步画开了。这里选 ②：识别成
-`S = S - 1` 这类赋值，模型兜底时也被要求只产出赋值语句。**代价**是"调用"这个
-语义没保住，收益是生成的程序自包含、能跑、不会 NameError。
-
-## 中文与手写习惯的归一化
-
-`＝`→`=`、`←`/`<-`→`=`、`≥`/`≤`/`≠`/`×`/`÷`、`i++`/`i--`、判断里的单个 `=`
-（`S=0?` 是"等于"不是赋值）。归一化放在这一层，**执行内核只认一种语法**
-（与 docs/已知边界.md §2.1 #5 的口径一致）。
-"""
 
 from __future__ import annotations
 
@@ -43,19 +16,15 @@ __all__ = [
     "parse_condition",
 ]
 
-#: 手写判断里的单个 `=` 是"等于"：`S=0?` → `S == 0`。负向断言保住 `>=` `<=` `!=` `==`。
 _SINGLE_EQUAL = re.compile(r"(?<![<>=!])=(?!=)")
 
-#: 中文 / 手写符号 → Python 运算符
 _SYMBOLS = {
     "＝": "=", "≥": ">=", "≤": "<=", "≠": "!=", "×": "*", "÷": "//", "＋": "+",
     "－": "-", "＊": "*", "／": "/", "（": "(", "）": ")",
 }
 
-#: 自增自减：纸上写 `i++` 的人不会写 `i += 1`
 _STEP_RE = re.compile(r"^\s*([A-Za-z_]\w*)\s*(\+\+|--)\s*$")
 
-#: 箭头赋值：`面积 <- 3.14*r*r`、`x ⇐ 1`
 _ARROW_RE = re.compile(r"^\s*([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*(?:<-|←|⇐|<--)\s*(.+)$")
 
 #: 赋值 / 增强赋值：目标可以是中文名（手写常用），值不能为空
@@ -88,7 +57,6 @@ def _strip_noise(text: str) -> str:
     for src, dst in _SYMBOLS.items():
         cleaned = cleaned.replace(src, dst)
     cleaned = cleaned.strip()
-    # 尾部的 ？? 。. 都是纸上的标点，不是语法
     return cleaned.rstrip("？?。.、,，；;：")
 
 
@@ -133,8 +101,6 @@ def parse_assignment(text: str) -> ParsedStatement | None:
         target, op, value = match.group(1), match.group(2), match.group(3).strip()
         if not value:
             return None
-        # 处理框里写出 `S == 0` 是"比较"不是赋值，PROCESS 求值不了比较，
-        # 硬当赋值会变成语法错——放弃，交给模型判断这一步到底干什么。
         if "==" in cleaned:
             return None
         assign = f"{target} {op} {value}"
@@ -158,7 +124,6 @@ def is_placeholder_assign(text: str) -> bool:
     return bool(_PLACEHOLDER_TARGET.match(text or ""))
 
 
-#: 标识符（允许中文名：手写图里 `面积 = ...` 很常见）
 _IDENT = re.compile(r"[A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*")
 
 #: 字符串字面量（含 f/r/b 前缀）：扫名字前先剔除，否则 `step = '得到一个方案'`
@@ -171,7 +136,6 @@ _NOT_VARIABLES = frozenset(
     "abs all any bool dict float int len list max min print range round set sorted str sum tuple".split()
 )
 
-#: 新变量的默认值（按右值形态猜，猜不到按整数）
 _DEFAULTS: dict[str, object] = {"int": 0, "float": 0.0, "str": "", "bool": False}
 
 

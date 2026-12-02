@@ -1,41 +1,3 @@
-"""受限表达式求值器（A4）—— 手写 AST 白名单，全程不使用 ``eval``。
-
-## 为什么不用 eval
-
-流程图里的表达式来自 LLM 生成（B3）和手绘识别（B12），属于**不可信输入**。
-``eval`` 即使把 ``__builtins__`` 清空，仍可通过 ``().__class__.__mro__[1].
-__subclasses__()`` 一类属性链翻出内置函数执行任意代码。本模块的做法是：
-
-    str → ast.parse → 逐节点白名单校验 → 自己递归求值
-
-源码从来没有被交给 Python 解释器执行，属性访问、import、lambda、推导式、
-海象运算符、f-string 等一律在"校验"阶段就报错，并且错误信息带列号。
-
-## 支持的语言子集（必须与 B5 生成的 Python 代码保持一致）
-
-| 类别 | 允许 |
-|---|---|
-| 字面量 | int / float / str / bool / None，list / tuple / dict / set |
-| 变量 | 已定义的名字（不接受下划线开头的名字、不接受属性访问） |
-| 算术 | ``+ - * / // % **``（幂指数 ≤ 64，整型结果 ≤ 4096 位） |
-| 比较 | ``== != < <= > >= in not in`` |
-| 布尔 | ``and or not``（短路，返回操作数，与 Python 一致） |
-| 三元 | ``a if cond else b``（惰性求值） |
-| 下标 | ``x[i]``、切片 ``x[a:b:c]`` |
-| 函数调用 | abs/all/any/bool/float/int/len/max/min/range/round/sorted/str/sum |
-
-**刻意不支持**：属性访问（`x.y`）、lambda、推导式、生成器、f-string、
-`**kwargs` / `*args`、赋值表达式 `:=`、集合运算、位运算。
-这些都是"LLM 有可能生成但演示用不上"的语法，宁可直接报错也不放开口子。
-
-## 三个入口
-
-- ``evaluate(expr, variables)``：求一个表达式的值（CONDITION / OUTPUT 用）。
-- ``run_assignment(statement, variables)``：执行赋值（PROCESS 用），
-  支持 ``total = 0``、``i = i + 1``、``i += 1``、以及分号分隔的多条赋值。
-- ``validate_expression`` / ``validate_assignment``：**只校验不求值**（A8 逻辑诊断用），
-  能在执行前把语法错、白名单外语法、未声明变量一次性报出来。
-"""
 
 from __future__ import annotations
 
@@ -48,18 +10,12 @@ from typing import Any, Final
 
 from engines.errors import AssignmentError, ExpressionError
 
-# ---------------- 资源上限（防止 LLM 生成奇怪东西把进程拖死） ----------------
-
-#: 单个表达式 / 赋值语句的最大字符数
 MAX_EXPRESSION_LENGTH: Final = 2000
-#: AST 节点总数上限（防止超长链式表达式）
 MAX_AST_NODES: Final = 400
 #: 整型运算结果的最大二进制位数（约 1233 位十进制，远超演示需要）
 MAX_INT_BITS: Final = 4096
-#: ``**`` 的指数上限（挡 ``2 ** 10 ** 9`` 这类内存炸弹）
 MAX_POW_EXPONENT: Final = 64
 
-#: 允许调用的内建函数（全部是纯函数，无副作用、无 IO）
 SAFE_FUNCTIONS: Final[dict[str, Any]] = {
     "abs": abs,
     "all": all,
@@ -115,7 +71,6 @@ _CMP_OPS: Final[dict[type, Any]] = {
 }
 
 
-# ==================== 对外入口 ====================
 
 
 def evaluate(expression: str, variables: Mapping[str, Any]) -> Any:
@@ -162,7 +117,6 @@ def validate_assignment(
     if not module.body:
         raise AssignmentError("赋值语句里没有可执行的内容", expression=text)
 
-    # 同一语句串里"先赋值后使用"（``a = 1; a += 1``）要算已声明，故用可变副本逐个累积
     known: set[str] | None = set(known_names) if known_names is not None else None
 
     targets: list[str] = []
@@ -280,7 +234,6 @@ def eval_node(node: ast.AST, variables: Mapping[str, Any], expression: str = "")
             return _apply(_UNARY_OPS[type(node.op)], (operand,), node, expression)
 
         case ast.BoolOp():
-            # 与 Python 一致：and/or 返回操作数本身，并且短路
             if isinstance(node.op, ast.And):
                 result: Any = True
                 for value_node in node.values:
@@ -305,7 +258,6 @@ def eval_node(node: ast.AST, variables: Mapping[str, Any], expression: str = "")
             return True
 
         case ast.IfExp():
-            # 惰性：只求值被选中的分支，与 Python 一致
             branch = node.body if eval_node(node.test, variables, expression) else node.orelse
             return eval_node(branch, variables, expression)
 
@@ -341,11 +293,9 @@ def eval_node(node: ast.AST, variables: Mapping[str, Any], expression: str = "")
                 ) from None
 
         case _:
-            # 校验阶段已拦住一切非白名单节点，走到这里说明 _Checker 有漏洞
             raise _fail(node, expression, f"内部错误：未处理的节点 {type(node).__name__}")
 
 
-# ==================== 解析 ====================
 
 
 def _parse(expression: str) -> ast.Expression:
@@ -381,7 +331,6 @@ def _parse_statements(text: str) -> ast.Module:
         ) from None
 
 
-# ==================== 白名单校验 ====================
 
 
 class _Checker(ast.NodeVisitor):
@@ -408,7 +357,6 @@ class _Checker(ast.NodeVisitor):
             f"列表字面量与 {_FUNCTION_HINT} 函数调用",
         )
 
-    # ---- 叶子 ----
 
     def visit_Expression(self, node: ast.Expression) -> None:
         self._tick(node)
@@ -434,7 +382,6 @@ class _Checker(ast.NodeVisitor):
         if self.known_names is not None and node.id not in self.known_names:
             self._unknown_name(node)
 
-    # ---- 运算 ----
 
     def visit_BinOp(self, node: ast.BinOp) -> None:
         self._tick(node)
@@ -471,7 +418,6 @@ class _Checker(ast.NodeVisitor):
         self.visit(node.body)
         self.visit(node.orelse)
 
-    # ---- 调用 ----
 
     def visit_Call(self, node: ast.Call) -> None:
         self._tick(node)
@@ -498,7 +444,6 @@ class _Checker(ast.NodeVisitor):
                 raise _fail(node, self.expression, "函数调用不支持 *args 展开")
             self.visit(arg)
 
-    # ---- 容器与下标 ----
 
     def visit_List(self, node: ast.List) -> None:
         self._tick(node)
@@ -528,7 +473,6 @@ class _Checker(ast.NodeVisitor):
         self.visit(node.value)
         self._visit_slice(node.slice)
 
-    # ---- 内部 ----
 
     def _visit_slice(self, node: ast.AST) -> None:
         """下标部分：普通表达式 / 切片 / 多维下标组成的元组。"""
@@ -560,7 +504,6 @@ class _Checker(ast.NodeVisitor):
         )
 
 
-# ==================== 求值细节 ====================
 
 
 def _eval_binop(node: ast.BinOp, variables: Mapping[str, Any], expression: str) -> Any:

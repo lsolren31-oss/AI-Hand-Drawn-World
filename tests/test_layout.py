@@ -1,4 +1,3 @@
-"""IR 布局测试：排出来的图要"像人排的"，而不是把节点堆在原点。"""
 
 from __future__ import annotations
 

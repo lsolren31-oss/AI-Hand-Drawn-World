@@ -1,21 +1,3 @@
-"""代码面板（共用）：一张图 → 可运行代码（五种语言），就地能看、能跑、能下载。
-
-上传页和画板页都需要"出图之后立刻看到代码"，所以抽成一份。两处的差别只有
-小标题文案和按钮 key，逻辑完全一样 —— 各写一份迟早会跑偏。
-
-三步走，对应界面上的三个按钮：
-
-1. **补全实现**：把框里的文字（「得到一个方案」「S-1」）补成真语句。规则优先，
-   认不出的才问模型 —— 所以这一步可能耗时 1~3 分钟，按钮上要写清楚；
-2. **生成代码**：按补全后的图产出单文件脚本（命令行传参、能直接下载跑）。
-   目标语言在下拉里选：Python / C / C++ / Java / JavaScript —— 只是"外观"不同，
-   控制流是同一份展开逻辑（见 ``engines/code_targets.py``）；
-3. **跑一次**：填输入就地执行，看它到底算出什么（这一步只对 Python 有效，
-   别的语言本机不一定有编译器）。
-
-缓存复用 ``session_state["code"]`` / ``["code_lang"]`` / ``["impl_report"]``：
-``state.set_graph`` 换图时会一起清空，所以不会出现"新图配旧代码"。
-"""
 
 from __future__ import annotations
 
@@ -27,7 +9,6 @@ from interface.components import ascii_slug
 
 __all__ = ["language_targets", "render"]
 
-#: 下拉里能选的目标语言（顺序 = 推荐顺序，Python 打头）
 _LANGUAGES = [target.name for target in TARGETS.values()]
 
 

@@ -1,48 +1,3 @@
-"""花括号语言 → 中间语句：C / C++ / Java / Go / 仓颉 / JS / C# / Rust / Kotlin / Swift。
-
-## 一段解析器，十个方言
-
-这些语言的控制流骨架是同一个东西：`if (cond) { }`、`while`、计数 `for`、
-花括号块。变的只有语句怎么结束、变量怎么声明、怎么打印、怎么读输入 ——
-全在 ``code_dialects.Dialect`` 里。所以本模块里**不许出现语言专名分支**
-（除了表达式改写的关键字），加语言 = 改表。
-
-## 只认教学子集，读不懂就报错
-
-| 源码 | 中间语句 |
-|---|---|
-| `int n = 5;` / `let n = 5` / `var n int = 5` / `n := 5` | ``Declare`` + ``Assign`` |
-| `int a = 1, b = 2;` | 两个 ``Declare`` + 两条 ``Assign``（逗号不是表达式的一部分） |
-| `int a[3] = {1, 2, 3};` | ``Assign``：`a = [1, 2, 3]`（花括号就是"一组值"） |
-| `n = n + 1` / `n += 1` / `n++` | ``Assign`` |
-| `if (c) { } else { }` | ``If`` |
-| `while (c) { }` | ``While`` |
-| `for (int i = 0; i < n; i++)` / `for (i in 0..n)` | ``For``（统一折成 `range(...)`） |
-| `printf` / `cout <<` / `System.out.println` / `fmt.Println` / `println!` | ``Output`` |
-| `scanf` / `cin >>` / `sc.nextInt()` / `fmt.Scan` / `readln()` | ``Input`` |
-| `return x;` | ``Return`` |
-
-读下标（`arr[j]`）可以，**写下标不行**（`arr[j] = x`）；`break` / `switch` / `try` /
-类 / 函数式 / 指针算术 / 位运算 / 三目也都不认。
-
-## 报错：一次列全，先划清责任
-
-不认的写法不是撞到第一处就抛 —— ``scan_blockers`` 先把**所有**挡路的写法扫出来，
-拼成一条「这段代码本身没有语法问题，是流程图表达不了下面这 N 处」的说明
-（每处给行号、原文、为什么画不出、怎么改）。理由很实在：撞到第一处就抛时，
-"第一处"往往只是解析器没吃下某种**合法**写法，报出来的话跟用户真正想问的
-（"我代码明明是对的"）完全对不上；而且改一行冒一行不叫排查，叫抽卡。
-
-扫描范围只算**会被读的部分**：入口函数、被调用的函数、顶层语句。没被调用的函数
-整段不进图，扫它只会制造噪音。
-
-## 表达式怎么办
-
-表达式引擎（``engines.expression``）的白名单是按 **Python** 语法定的，所以这里
-把操作符翻过去：`&&`→`and`、`||`→`or`、`!`→`not`、`true/false/null`→`True/False/None`。
-**不做语义改写**：`a / b` 在 C 里是整除、在 Python 里是真除，这里保持原样 ——
-转换器不该偷偷改变程序的意思（这条写进了 `已知边界.md`）。
-"""
 
 from __future__ import annotations
 
@@ -73,7 +28,6 @@ class Tok(NamedTuple):
     line: int
 
 
-# ---------------------------------------------------------------- 词法
 
 #: 多字符运算符，长的排前面（`..<` 必须先于 `..` 匹配）
 _OPS: tuple[str, ...] = (
@@ -112,7 +66,6 @@ def tokenize(source: str, dialect: Dialect) -> list[Tok]:
             i += 1
             continue
 
-        # 注释
         if text.startswith("//", i):
             j = text.find("\n", i)
             i = n if j < 0 else j
@@ -125,14 +78,11 @@ def tokenize(source: str, dialect: Dialect) -> list[Tok]:
             i = j + 2
             continue
 
-        # `#include <stdio.h>` 一类预处理行：整行丢掉
         if ch == "#" and dialect.key in {"c", "cpp"}:
             j = text.find("\n", i)
             i = n if j < 0 else j
             continue
 
-        # 导入行 / 包名声明：整行丢掉（不丢的话 `import java.util.Scanner;`
-        # 会被当成一条语句，报出来的错跟用户写的东西完全对不上）
         if at_line_start:
             m = _ID_RE.match(text, i)
             if m and m.group() in dialect.skip_lines:
@@ -142,7 +92,6 @@ def tokenize(source: str, dialect: Dialect) -> list[Tok]:
 
         at_line_start = False
 
-        # 字符串 / 字符字面量：原样保留（含引号），表达式重建时直接用
         if ch in "\"'`":
             j = i + 1
             while j < n:
@@ -173,7 +122,6 @@ def tokenize(source: str, dialect: Dialect) -> list[Tok]:
         if m:
             word = m.group()
             j = m.end()
-            # Rust 的 `println!`：宏名带感叹号，跟着标识符一起收
             if j < n and text[j] == "!" and not text.startswith("!=", j):
                 word += "!"
                 j += 1
@@ -197,15 +145,12 @@ def tokenize(source: str, dialect: Dialect) -> list[Tok]:
     return toks
 
 
-# ---------------------------------------------------------------- 语法
 
-#: 出现在 `(` 前面但**不是**函数定义的名字
 _NOT_FUNC = frozenset({
     "if", "while", "for", "switch", "catch", "return", "else", "do", "new",
     "print", "println", "printf", "sizeof", "readln", "readLine", "prompt",
 })
 
-#: 表达式里出现就等于"引擎办不到"的操作符，先拦下来给一句人话
 _BANNED_OPS: dict[str, str] = {
     "&": "位与 &",
     "|": "位或 |",
@@ -227,7 +172,6 @@ _KEYWORD_LITERALS: dict[str, str] = {
     "null": "None", "NULL": "None", "nil": "None", "nullptr": "None", "None": "None",
 }
 
-#: 常见外文函数 → 引擎白名单里的等价物（纯函数，语义不变）
 _FUNC_ALIASES: dict[str, str] = {
     "strlen": "len",
     "fabs": "abs",
@@ -241,7 +185,6 @@ _NO_SPACE_BEFORE = {")", "]", ",", ":", ";", "."}
 _NO_SPACE_AFTER = {"(", "[", "."}
 #: 这些词后面跟着 `(` / `[` 时必须留空格，否则 `not(a)` 在 Python 里是语法错误
 _NO_GLUE_AFTER = {"not", "and", "or", "if", "else", "in", "return"}
-#: 表达式拼接时"左边算一个完整操作数"的判据
 _OPERAND_END = re.compile(r"[\w\)\]]$")
 
 
@@ -253,7 +196,6 @@ class _Parser:
         self.top_level = False
         self.in_main = False
 
-    # ---------------- token 操作
 
     def _peek(self, k: int = 0) -> Tok:
         return self.toks[min(self.i + k, len(self.toks) - 1)]
@@ -286,7 +228,6 @@ class _Parser:
         while self._peek().kind == "nl" or self._at(";"):
             self.i += 1
 
-    # ---------------- 入口
 
     def parse_program(self) -> tuple[list[Any], list[Param], str]:
         entry = self._find_entry()
@@ -321,7 +262,6 @@ class _Parser:
         funcs = self._find_functions()
         mains = [f for f in funcs if self._is_main(f[0])]
         if mains:
-            # main 的参数（argc/argv、String[] args）是系统给的，不当输入
             name, _, idx, _ = mains[0]
             self.in_main = True
             return name, [], idx
@@ -336,7 +276,6 @@ class _Parser:
                 f"找到多个函数（{names}）但没有 main，不知道该从哪个开始。"
                 "请把入口函数改名为 main。"
             )
-        # 没有 main：顶层语句（JS / Swift 脚本）
         if any(t.kind in {"id", "num", "str"} for t in self.toks):
             return "顶层语句", [], -1
         return None
@@ -396,7 +335,6 @@ class _Parser:
                 i += 1
                 continue
             j = close + 1
-            # 跳过返回类型（仓颉 `): Int64 {`、Rust/Kotlin/Swift `) -> Int {`）
             while j < len(self.toks) and self.toks[j].kind in {"nl"}:
                 j += 1
             if j < len(self.toks) and self.toks[j].text in {":", "->"}:
@@ -457,7 +395,6 @@ class _Parser:
                 return self.d.types[word]
         return None
 
-    # ---------------- 块与语句
 
     def _parse_block(self) -> list[Any]:
         self._expect("{", "语句块要包在花括号里")
@@ -531,7 +468,6 @@ class _Parser:
             if word in {"func", "fn", "fun", "function", "def", "class", "struct",
                         "interface", "enum", "namespace", "impl", "trait", "object"}:
                 if self.top_level:
-                    # 顶层脚本里的函数 / 类定义整段跳过，只画它下面的语句
                     self._skip_definition()
                     return None
                 raise self._err(
@@ -554,13 +490,10 @@ class _Parser:
         `x = 5`（第二个是 `=`）和 `foo(a)`（第二个是 `(`）都不会误判。
         """
         if self.d.param_name_first:
-            # Go 的声明是"名字 类型"：`var total int = 0` 里 `total` 是名字，
-            # 按"未知类型"吃掉它会把整条语句读成 `int = 0`。
             return False
         nxt, after = self._peek(1), self._peek(2)
         return nxt.kind == "id" and (after.text in {"=", ";", ":", ","} or after.kind == "nl")
 
-    # ---------------- 声明
 
     def _parse_decl(self) -> Any:
         line = self._peek().line
@@ -568,7 +501,6 @@ class _Parser:
         shared_types: list[str] = []  # `int n, i, total = 0;` 里的声明类型要跟着走
         while True:
             type_words: list[str] = list(shared_types)
-            # 吃掉修饰词与类型词，直到遇到"名字"为止
             while (
                 self._peek().kind == "id"
                 and (
@@ -583,15 +515,12 @@ class _Parser:
             if self._peek().kind != "id":
                 raise self._err("声明里缺少变量名")
             name = self._next().text
-            # 数组后缀 `int a[3]` / `int[] a`：方括号对流程图没意义，跳过
             self._skip_array_suffix()
 
-            # 仓颉 / Kotlin / TS 的 `let n: Int64`
             if self._accept(":"):
                 while self._peek().kind == "id" or self._at("["):
                     type_words.append(self._next().text)
                 self._skip_array_suffix()
-            # Go 的 `var n int`
             elif self._peek().kind == "id" and self._peek().text in self.d.types:
                 type_words.append(self._next().text)
 
@@ -602,7 +531,6 @@ class _Parser:
             if self._accept("=") or self._accept(":="):
                 init = _brace_init_to_list(self._collect_expr(stop_at_comma=True))
                 if init and init[0].text == "new":
-                    # `Scanner sc = new Scanner(System.in)` 不是流程的一步
                     return None
                 out.append(self._init_to_stmt(name, init, engine_type, line))
             else:
@@ -649,7 +577,6 @@ class _Parser:
             literal=literal,
         )
 
-    # ---------------- if / while / for / return
 
     def _parse_if(self) -> If:
         line = self._peek().line
@@ -687,11 +614,9 @@ class _Parser:
 
         parts = _split_top(inner, ";")
         if len(parts) == 1:
-            # `for (i in 0..n)` / `for i in range(n)` → 区间循环
             for_part = parts[0]
             if _find_top(for_part, "in") is not None or _find_top(for_part, ":=") is not None:
                 return self._range_for(for_part, line)
-            # `for cond { }`（Go 的 while 写法）
             body = self._parse_block_or_single()
             return While(cond=self._expr(for_part), body=body, line=line)
 
@@ -744,7 +669,6 @@ class _Parser:
                 step_value = f"-{step_value}"
             # 递减方向必须写出步长：`range(3, 0)` 是空循环
             return bound, f", {step_value}"
-        # >=
         if not step_value.startswith("-"):
             step_value = f"-{step_value}"
         return f"{bound} - 1", f", {step_value}"
@@ -791,8 +715,6 @@ class _Parser:
             if pos is not None:
                 start = self._expr(right[:pos])
                 stop = self._expr(right[pos + 1 :])
-                # `0..n` 含不含右端看语言（仓颉 / Kotlin 含，Rust / Swift 不含）；
-                # `..<`、`until` 一定不含，`..=`、`...` 一定含
                 inclusive = marker in {"..=", "..."} or (
                     marker == ".." and self.d.inclusive_range
                 )
@@ -812,12 +734,9 @@ class _Parser:
             return Return(None, line)
         expr = self._collect_expr()
         if self.in_main:
-            # main 的返回值是进程退出码，不是算法的产出：`return 0;` 画成
-            # "输出 0" 会在一张干净的图上多出一个莫名其妙的框。
             return Return(None, line)
         return Return(self._expr(expr), line)
 
-    # ---------------- 赋值 / 调用 / 输出
 
     def _parse_simple(self) -> Any:  # noqa: PLR0912
         line = self._peek().line
@@ -826,13 +745,11 @@ class _Parser:
 
         lead = self._next().text
 
-        # C++ 的 `cout << a << endl` / `cin >> n`
         if lead in self.d.print_chain and self._at("<<"):
             return self._parse_chain_output(lead)
         if lead in self.d.input_chain and self._at(">>"):
             return self._parse_chain_output(lead)
 
-        # 点号链：`System.out.println` / `console.log` / `sc.nextInt`
         dotted = lead
         while self._at(".") and self._peek(1).kind == "id":
             self.i += 1
@@ -842,7 +759,6 @@ class _Parser:
             return self._parse_chain_output(dotted)
 
         if self._at("["):
-            # 下标赋值在表达式引擎里没有对应写法（见已知边界 #26）
             j = self.i
             depth = 0
             while j < len(self.toks):
@@ -886,7 +802,6 @@ class _Parser:
             return got_input
         if op in {"=", ":="}:
             return Assign(var=name, expr=self._expr(rhs), line=line)
-        # `x += 1` 整句交给引擎（赋值白名单认 +=）
         return Assign(var=name, expr="", line=line, text=f"{name} {op} {self._expr(rhs)}")
 
     def _call_statement(self, name: str, line: int) -> Any:
@@ -927,15 +842,12 @@ class _Parser:
 
     def _output_from_call(self, name: str, args: list[list[Tok]], line: int) -> Any:
         bare = name.rstrip("!")
-        # `printf("%d", x)` / `System.out.printf` / `fmt.Printf`：要解析格式串
         if bare in {"printf", "System.out.printf", "fmt.Printf"} or (
             self.d.printf_style and name == "printf"
         ):
             return self._format_output(args, line, "%")
-        # Rust 的 `println!("{}", x)`
         if name.endswith("!"):
             return self._format_output(args, line, "{}")
-        # `Console.WriteLine("x={0}", x)` 这种占位符写法
         if len(args) == 2 and _is_plain_string(args[0]) and "{" in _string_body(args[0]):
             return self._format_output(args, line, "{0}")
         if not args:
@@ -1018,7 +930,6 @@ class _Parser:
             out.append(self._next())
         return out
 
-    # ---------------- 输入识别
 
     def _as_input(self, name: str, toks: list[Tok], engine_type: str, line: int) -> Input | None:
         """判断等号右边是不是"读一个输入"，是就翻成 ``Input``。"""
@@ -1026,7 +937,6 @@ class _Parser:
             return None
         text = self._expr(toks)
 
-        # `sc.nextInt()` / `nput.next()` 这类
         suffix = re.fullmatch(r"\w+\.(\w+)\s*\(\s*\)", text)
         if suffix and suffix.group(1) in self.d.input_suffixes:
             return Input(var=name, type=_SUFFIX_TYPES.get(suffix.group(1), "any"), line=line)
@@ -1034,12 +944,9 @@ class _Parser:
         kind = _input_call_type(text)
         if kind is None:
             return None
-        # 有具体声明就以声明为准（`int n = readln()` 里读回来的是字符串，
-        # 但作者的意思是要个整数），没声明才用读入写法推出来的类型。
         declared = engine_type if engine_type not in {"", "any", None} else None
         return Input(var=name, type=declared or kind, line=line)
 
-    # ---------------- token 收集
 
     def _collect_paren(self) -> list[Tok]:
         self._expect("(", "这里应该是左括号")
@@ -1114,7 +1021,6 @@ class _Parser:
             out.append(self._next())
         return out
 
-    # ---------------- 表达式翻译
 
     def _expr(self, toks: list[Tok]) -> str:
         """token → Python 写法的表达式（引擎白名单只认 Python）。"""
@@ -1156,14 +1062,12 @@ class _Parser:
         return _join(parts)
 
 
-#: `sc.nextInt` 这类后缀 → 类型
 _SUFFIX_TYPES: dict[str, str] = {
     "nextInt": "int", "nextLong": "int", "nextDouble": "float",
     "nextFloat": "float", "next": "str", "nextLine": "str",
 }
 
 
-# ---------------------------------------------------------------- 小工具
 
 
 def _brace_init_to_list(toks: list[Tok]) -> list[Tok]:
@@ -1267,7 +1171,6 @@ def _py_string(text: str) -> str:
     return f'"{escaped}"'
 
 
-#: scanf 的格式符 → 引擎类型
 _SCAN_TYPES: tuple[tuple[str, str], ...] = (
     ("%d", "int"), ("%i", "int"), ("%u", "int"), ("%x", "int"), ("%o", "int"),
     ("%ld", "int"), ("%lld", "int"), ("%lu", "int"),
@@ -1310,7 +1213,6 @@ _INPUT_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"readLine\s*\(\s*\)\s*(?:!!?)?\s*", "str"),
     (r"prompt\s*\(.*\)", "str"),
     (r"Console\.ReadLine\s*\(\s*\)", "str"),
-    # `Integer.parseInt(readln())` / `Int64.parse(...)` / `int.Parse(Console.ReadLine())`
     (
         r"(?:int|Int32|Int64|Integer|long|Long)\s*\.\s*(?:parseInt|parse|Parse)"
         r"\s*\(\s*(?P<inner>.+)\s*\)",
@@ -1321,7 +1223,6 @@ _INPUT_PATTERNS: tuple[tuple[str, str], ...] = (
         r"\s*\(\s*(?P<inner>.+)\s*\)",
         "float",
     ),
-    # 构造式转换：Swift 的 `Int(readLine()!)`、Kotlin 的 `x.toInt()`
     (r"(?:Int|Int32|Int64|UInt|Long)\s*\(\s*(?P<inner>.+)\s*\)", "int"),
     # JS：`parseInt(prompt())` / `Number(prompt())` 在教材里都是"读个整数"，
     # 按 int 处理；真要小数就写 parseFloat，别指望它自己猜
@@ -1347,7 +1248,6 @@ def _input_call_type(text: str) -> str | None:
             if _input_call_type(inner) is None:
                 return None
         return kind
-    # Kotlin `readLine()!!.toInt()`（`!!` 已经被 _expr 丢掉，所以这里可选）
     kotlin = re.fullmatch(
         r"(?:readln|readLine)\s*\(\s*\)\s*(?:!!?\s*)?\.to(Int|Long|Double|Float)\s*\(\s*\)",
         cleaned,
@@ -1357,7 +1257,6 @@ def _input_call_type(text: str) -> str | None:
     return None
 
 
-# ---------------------------------------------------------------- 能力边界总览
 
 
 class Blocker(NamedTuple):
@@ -1369,7 +1268,6 @@ class Blocker(NamedTuple):
     how: str
 
 
-#: 出现在 `]` 后面就等于"在改数组某一位"的操作符
 _ARRAY_WRITE_OPS = frozenset({"=", "+=", "-=", "*=", "/=", "%=", "//="})
 
 #: 无条件不支持的关键字 → (为什么画不出, 怎么改)。
@@ -1584,7 +1482,6 @@ def _array_write_at(toks: list[Tok], i: int, dialect: Dialect) -> bool:
             return False
     if j >= len(toks) or toks[j].text not in _ARRAY_WRITE_OPS:
         return False
-    # `int arr[3] = {…};` 里的 arr 是"被声明的名字"，不是"改数组"
     return not _declaration_before(toks, i, dialect)
 
 

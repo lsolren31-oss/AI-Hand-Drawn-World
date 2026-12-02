@@ -1,16 +1,3 @@
-"""边界值测试用例生成 + 执行验证（B7）。
-
-对外契约（冻结）::
-
-    generate_cases(graph: FlowGraph) -> list[TestCase]
-    run_and_verify(graph: FlowGraph, executor) -> TestReport
-
-- 用例从 INPUT 节点与 CONDITION/WHILE/FOR 表达式推导边界值（0、负数、边界 ±1、典型值）。
-- expected 由 B5 代码生成路径独立计算（与 A 的解释器互为参照实现）。
-- ``executor`` 只按 ``executor.run(graph, inputs) -> ExecutionResult`` 调用，不依赖内部结构。
-  真实引擎用 ``DispatchExecutor``（包装 A 的公共入口 dispatch.run_graph）；
-  ``CodeExecutor`` 基于 B5 生成代码，作为期望值的参照实现路径。
-"""
 
 from __future__ import annotations
 

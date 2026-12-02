@@ -1,16 +1,3 @@
-"""命令行入口（main.py）测试 —— A10 回归测试的一部分。
-
-每个子命令都要有一条"能跑通"的断言。理由是这些路径没有任何其它测试能覆盖：
-它们只在人敲命令时才执行，一旦 `services` 换了签名、`config` 改了字段名，
-CI 依然全绿，而演示现场第一条命令就炸。
-
-约定：
-- 用 ``capsys`` 断言输出，不读外网、不启界面（`ui` 只测"未就绪"这条降级路径）；
-- `run` / `validate` 用仓库自带 fixture，必要时拿 ``tmp_path`` 造坏图；
-- 返回码是契约的一部分：0 成功 / 1 业务失败 / 2 图读不进来。
-- `demo` 的细项（案例清单契约、四关、失败信息）在 ``test_demo_cases.py`` 里，
-  这里只保证子命令挂上了、能跑。
-"""
 
 from __future__ import annotations
 
@@ -24,7 +11,6 @@ import main as cli
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ir"
 
 
-# ==================== check / version ====================
 
 
 def test_check_reports_all_pass(capsys: pytest.CaptureFixture[str]) -> None:
@@ -50,7 +36,6 @@ def test_no_subcommand_defaults_to_check(capsys: pytest.CaptureFixture[str]) -> 
     assert "环境自检" in capsys.readouterr().out
 
 
-# ==================== kinds ====================
 
 
 def test_kinds_lists_all_kinds(capsys: pytest.CaptureFixture[str]) -> None:
@@ -69,7 +54,6 @@ def test_kinds_filters_by_domain(capsys: pytest.CaptureFixture[str]) -> None:
     assert "WHILE" not in out
 
 
-# ==================== run ====================
 
 
 def test_run_prints_event_stream(capsys: pytest.CaptureFixture[str]) -> None:
@@ -153,7 +137,6 @@ def test_run_runtime_failure_returns_1(
     assert "缺少输入" in out
 
 
-# ==================== validate ====================
 
 
 def test_validate_clean_graph_returns_0(capsys: pytest.CaptureFixture[str]) -> None:
@@ -244,7 +227,6 @@ def test_validate_unreadable_file_returns_2(
     assert "无法读取" in capsys.readouterr().out
 
 
-# ==================== ui ====================
 
 
 def test_ui_reports_pending_when_app_missing(
@@ -259,7 +241,6 @@ def test_ui_reports_pending_when_app_missing(
     assert "成员 C" in out
 
 
-# ==================== 内部工具 ====================
 
 
 @pytest.mark.parametrize(
@@ -295,7 +276,6 @@ def test_display_helpers_count_cjk_as_two_columns() -> None:
     assert cli._pad("abcdef", 3) == "abcdef"  # 超宽不截断
 
 
-# ==================== roadmap ====================
 
 from diagram import LOOKS  # noqa: E402  （放在这一节下面，读起来才知道是给谁用的）
 
@@ -421,7 +401,6 @@ def test_roadmap_list_icons_needs_no_spec_file(capsys: pytest.CaptureFixture[str
     assert "person" in out, "老的 8 个线框图标也得列出来（它们还能用）"
 
 
-# ---------------------------------------------------------------- roadmap --from-text
 
 
 def test_roadmap_from_text_writes_svg_and_spec(tmp_path, monkeypatch, capsys) -> None:

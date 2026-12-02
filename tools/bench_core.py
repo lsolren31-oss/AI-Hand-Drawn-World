@@ -1,15 +1,3 @@
-"""核心链路压测（D10）—— 大图与长循环的耗时 / 内存 / 事件数。
-
-为什么要有这个脚本：`pytest` 只保证"对不对"，不保证"卡不卡"。D10 之前
-「求和 1..1000」会撞 1000 步上限报"疑似死循环"，而 15 万步的图会把
-69 MB 事件留在内存里、并把总耗时从 1.8 s 拖到 12.7 s（GC 分代回收被拖垮）。
-这些现象在功能测试里全都看不出来。
-
-用法::
-
-    .venv\\Scripts\\python.exe tools\\bench_core.py            # 打印表格
-    .venv\\Scripts\\python.exe tools\\bench_core.py --check     # 超阈值时非零退出（可进 CI）
-"""
 
 from __future__ import annotations
 
@@ -28,7 +16,6 @@ from engines.logic_validator import validate_graph  # noqa: E402
 from engines.test_generator import run_and_verify  # noqa: E402
 from ir.flow_ir import FlowGraph, parse_graph  # noqa: E402
 
-#: 单次执行的时间上限（秒）。机器差异大，留足余量，只抓"数量级退化"。
 SLOW_SECONDS = 5.0
 
 

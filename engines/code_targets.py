@@ -1,28 +1,3 @@
-"""生成目标语言：同一张图 → 不同语言的源代码。
-
-## 为什么是一层"目标语言"而不是几份生成器
-
-``code_generator`` 里那套「沿边走、遇判断分叉、遇循环缩进」的**控制流展开逻辑**
-跟语言无关，只有"长什么样"跟语言有关：块怎么开闭、语句怎么结束、变量怎么声明、
-打印怎么写、表达式里的 ``and`` 在 C 里写成 ``&&``。所以这里只抽出后者，前者不动。
-
-形状上和输入端对称：``inputs/code_dialects`` 是"十门语言 → 一份中间语句"，
-这里是"一份 IR → 几门语言"。**加一门语言 = 加一个 Target 子类**。
-
-## 只生成验证过能跑的语言
-
-支持 Python / C / C++ / Java / JavaScript —— 这五种本机有运行时，
-``tests/test_code_targets.py`` 会**真的编译并运行**生成物、和 Python 版对答案。
-Go / 仓颉 / Rust / Kotlin / Swift 只做"读"不做"写"：机器上没有编译器，
-生成出来的东西自己没跑过就交出去，等于把风险转给用户。
-
-## 语义边界（写在 `已知边界.md` 里）
-
-- 表达式**逐节点翻译**，不做语义改写：``a / b`` 在 C / Java 里是整除，
-  在 Python 里是真除 —— 这个差别保留原样，和读入方向同一条原则。
-- 列表 / 字典 / 切片 / 下标赋值只支持 Python：C / Java 的定长数组表达不了
-  "往列表里塞一个"。遇到就报错说清楚，不生成半截代码。
-"""
 
 from __future__ import annotations
 
@@ -38,7 +13,6 @@ class CodeGenError(Exception):
     """代码生成失败（图结构无法映射为结构化代码）。"""
 
 
-#: 缩进：五种语言都用 4 空格，统一。制表符会因编辑器不同而错位。
 INDENT = "    "
 
 
@@ -60,7 +34,6 @@ def _decls(graph: Any) -> dict[str, _Decl]:
     return out
 
 
-#: 赋值语句：`名字 = 表达式` / `名字 += 表达式`（`==` 不匹配）
 _ASSIGN_RE = re.compile(
     r"^\s*([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*(\+=|-=|\*=|/=|%=)?=(?!=)\s*(.+)$"
 )
@@ -164,7 +137,6 @@ def _kind_of(node: ast.AST, kinds: dict[str, str]) -> str:
     return "unknown"
 
 
-# ---------------------------------------------------------------- 目标语言
 
 
 class Target:
@@ -173,19 +145,14 @@ class Target:
     key = ""
     name = ""
     ext = ".txt"
-    #: 文件头里那句"怎么跑"
     run_hint = ""
-    #: 界面上代码块的高亮语言（pygments 词法名）
     highlight = "text"
-    #: 下载时的 mime
     mime = "text/plain"
 
-    # ---- 表达式
     def expr(self, source: str) -> str:
         """把 IR 里的 Python 写法表达式翻成目标语言。"""
         return source
 
-    # ---- 语句
     def stmt(self, code: str) -> str:
         """一条普通语句（赋值等）。"""
         return code
@@ -213,7 +180,6 @@ class Target:
         """循环体里撞上 END 时的收尾语句。"""
         return "return _result"
 
-    # ---- 输出与变量
     def output(self, expr: str, kinds: dict[str, str]) -> list[str]:
         """打印一个表达式。``kinds`` 是 变量名 → 声明类型。
         C 那种要占位符的语言得靠它挑 ``%d`` 还是 ``%g``，其余语言用不上。
@@ -224,12 +190,10 @@ class Target:
         """没有 OUTPUT 节点时，结束前把变量终值打出来。"""
         raise NotImplementedError
 
-    # ---- 整份程序
     def wrap(self, body: list[str], *, graph: Any, input_vars: list[str]) -> str:
         raise NotImplementedError
 
 
-# ---------------------------------------------------------------- Python
 
 
 class PythonTarget(Target):
@@ -337,10 +301,8 @@ def _python_main(input_vars: list[str], decls: dict[str, _Decl]) -> list[str]:
     ]
 
 
-# ---------------------------------------------------------------- 花括号语言
 
 
-#: 只做"同名翻译"的运算符
 _SAME_OPS = {
     ast.Add: "+",
     ast.Sub: "-",
@@ -355,7 +317,6 @@ _SAME_OPS = {
     ast.GtE: ">=",
 }
 
-#: 引擎白名单里的 14 个函数 → 花括号语言里能对上的那几个
 _UNSUPPORTED_CALLS = {
     "sum": "求和没有固定类型的等价物",
     "sorted": "排序要额外数据结构",
@@ -374,16 +335,12 @@ class BraceTarget(Target):
     "动态容器"，C 和 Java 的定长数组表达不了，遇到就报错（不生成半截代码）。
     """
 
-    #: ``and`` / ``or`` / ``not`` 的写法
     and_op = "&&"
     or_op = "||"
     not_op = "!"
-    #: 布尔字面量
     true_lit = "true"
     false_lit = "false"
-    #: 数学函数前缀：C 用 fabs，Java/JS 用 Math.abs
     math_prefix = ""
-    #: 支持 ``str + str`` 吗
     string_concat = True
 
     def expr(self, source: str) -> str:
@@ -572,9 +529,6 @@ def _call(node: ast.Call, t: BraceTarget, whole: str) -> str:
         sep = ", "
         return f"{t.math_prefix}{name}({sep.join(args)})"
     if name == "len":
-        # 列表 / 字典在进到这里之前就被拦了（见 _node 的动态容器分支），
-        # 剩下能到 len() 的只有字符串，而四门语言都有字符串长度——
-        # 所以不用"这门语言支不支持 len"的开关，直接问它怎么拼。
         return t.strlen(args[0]) if len(args) == 1 else f"len({', '.join(args)})"
     if name == "round":
         return f"{t.math_prefix}round({', '.join(args)})"
@@ -602,7 +556,6 @@ def _c_string(value: str) -> str:
     return f'"{escaped}"'
 
 
-# ---------------------------------------------------------------- C
 
 
 class CTarget(BraceTarget):
@@ -638,7 +591,6 @@ class CTarget(BraceTarget):
             return _BOOL_ARG.format(rendered)
         return rendered
 
-    #: C 系的头文件；C++ 换成自己的那套
     includes = (
         "#include <math.h>",
         "#include <stdbool.h>",
@@ -675,8 +627,6 @@ class CTarget(BraceTarget):
 
 _FORMATS = {
     "int": "%d",
-    # %.17g 而不是 %g：%g 只给 6 位有效数字，3.14r² 会被打成 28.26，
-    # 和 Python 那边的 28.259999999999998 对不上。17 位能无损回读。
     "float": "%.17g",
     "bool": "%s",
     "str": "%s",
@@ -732,7 +682,6 @@ def _c_default(kind: str, default: Any) -> str:
     return {"int": "0", "float": "0.0", "bool": "false", "str": '""'}.get(kind, "0")
 
 
-# ---------------------------------------------------------------- C++
 
 
 class CppTarget(CTarget):
@@ -761,7 +710,6 @@ class CppTarget(CTarget):
         ]
 
 
-# ---------------------------------------------------------------- Java
 
 
 class JavaTarget(BraceTarget):
@@ -833,7 +781,6 @@ def _java_default(kind: str, default: Any) -> str:
     return {"int": "0", "float": "0.0", "bool": "false", "str": '""'}.get(kind, "0")
 
 
-# ---------------------------------------------------------------- JavaScript
 
 
 class JavaScriptTarget(BraceTarget):
@@ -899,7 +846,6 @@ def _js_default(kind: str, default: Any) -> str:
     return {"int": "0", "float": "0.0", "bool": "false", "str": '""'}.get(kind, "0")
 
 
-# ---------------------------------------------------------------- 登记表
 
 
 TARGETS: dict[str, Target] = {

@@ -1,13 +1,3 @@
-"""最小复现子图（图版 delta debugging）的回归锁。
-
-要钉住三件事：
-
-1. **真的缩了**：节点数确实变少，而不是原样返回；
-2. **缩出来的是同一种失败**：错误编码集合与执行错误文本必须与原图一致 ——
-   否则"缩着缩着换了个错误"，用户最初问的问题已经被换掉了；
-3. **缩出来的图仍然合法**：能 ``parse_graph``、`START`/`END` 还在。
-   给用户看一张结构非法的图，比不给建议更糟。
-"""
 
 from __future__ import annotations
 
@@ -39,7 +29,6 @@ def _codes(graph) -> frozenset[str]:
     return frozenset(i.code for i in validate_graph(graph) if i.severity == "error")
 
 
-# ---------------------------------------------------------------- 造失败
 
 
 def _with_dead_loop():
@@ -69,7 +58,6 @@ def _with_div_zero():
     return parse_graph(payload)
 
 
-# ---------------------------------------------------------------- 静态诊断
 
 
 def test_dead_loop_shrinks_to_the_cycle_itself() -> None:
@@ -125,7 +113,6 @@ def test_minimal_graph_reports_itself_as_minimal() -> None:
     assert repro.summary().startswith("已经是最小")
 
 
-# ---------------------------------------------------------------- 运行期失败
 
 
 def test_runtime_failure_shrinks_to_the_failing_step() -> None:
@@ -150,7 +137,6 @@ def test_bad_input_is_not_minimized() -> None:
     assert minimize_failure(_load("sum_to_n"), {"n": "abc"}) is None
 
 
-# ---------------------------------------------------------------- 入口与不变量
 
 
 def test_minimize_prefers_diagnosis_over_execution() -> None:
@@ -175,7 +161,6 @@ def test_repro_is_frozen_and_cheap_to_inspect() -> None:
         repro.removed = ()  # type: ignore[misc]
 
 
-# ---------------------------------------------------------------- 命令行入口
 
 
 def test_cli_prints_the_minimal_repro_and_writes_it_out(

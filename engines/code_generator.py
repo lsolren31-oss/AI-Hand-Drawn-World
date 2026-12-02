@@ -1,18 +1,3 @@
-"""IR → 可运行代码生成（B5/B6），支持多种目标语言。
-
-对外契约（冻结）::
-
-    generate(graph: FlowGraph, language: str = "python") -> str
-
-- flowchart：结构化代码生成（顺序 / if-else / while / for），INPUT 节点作为入口
-  参数，OUTPUT 节点打印（并记录返回值）；不使用 eval。
-- workflow：生成编排脚本，内嵌 IR payload 并调用受控执行器（A 的 Executor），
-  并行 / 汇合 / 重试由调度器负责，不内联裸业务逻辑。
-
-**控制流展开只写一遍**（``_FlowchartEmitter``），语言差异全在
-``engines/code_targets.py``：块怎么开闭、语句怎么结束、变量怎么声明、表达式里的
-``and`` 在 C 里写成 ``&&``。加一门语言 = 加一个 Target 子类。
-"""
 
 from __future__ import annotations
 
@@ -182,7 +167,6 @@ class _FlowchartEmitter:
         kind = node.kind
         if kind == NodeKind.PROCESS:
             code = str(_param(node, "assign", "code", "expr"))
-            # 一个 PROCESS 框里可能写了多行；每行都要各自收尾（`;` 或什么都不加）
             return [self.t.stmt(line) for line in code.splitlines()] or [self.t.empty_stmt()]
         if kind == NodeKind.OUTPUT:
             if "expr" in node.params:
@@ -207,7 +191,6 @@ class _FlowchartEmitter:
             kind = node.kind
             if kind == NodeKind.END:
                 if in_loop:
-                    # 循环体里撞上 END：直接收尾（Python 返回 _result，其它语言 return 0）
                     self._line(indent, self.t.loop_exit_return())
                 return
             if node_id in stop:

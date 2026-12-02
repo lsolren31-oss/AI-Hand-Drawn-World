@@ -1,12 +1,3 @@
-"""画板页（C）—— 用户亲手画流程图，再生成可执行的 IR。
-
-为什么单独一页而不是塞进「上传 / 识别」的标签页：画布需要整幅宽度。
-塞进 490px 的右栏里，一个框只剩不到一个字宽，画图变成拼手速。
-
-和另外三条通道的关系：**殊途同归**。这里产出同样是一张 ``FlowGraph``，
-放进 ``state.set_graph`` 之后，校正 / 执行 / 报告三页完全不知道（也不需要知道）
-这张图是画出来的还是拍出来的。
-"""
 
 from __future__ import annotations
 
@@ -118,8 +109,8 @@ def _result() -> None:
 
     col_edit, col_run, col_clear, _ = st.columns([1, 1, 1, 2.2])
     if col_edit.button("去人工校正 →", type="primary", width="stretch"):
-        state.goto("editor")
-    if col_run.button("直接执行 →", width="stretch"):
+        state.goto("upload")
+    if col_run.button("去流程展示 →", width="stretch"):
         state.goto("execution")
     if col_clear.button("清空当前图", width="stretch"):
         state.clear_graph()

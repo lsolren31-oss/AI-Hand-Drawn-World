@@ -1,31 +1,3 @@
-"""内置节点 handler（骨架，A4 逐个填充实现）。
-
-## 用法
-
-```python
-from engines.handlers import load_default_handlers
-from ir.registry import DEFAULT_REGISTRY
-
-load_default_handlers()          # 幂等，重复调用不会重复注册
-DEFAULT_REGISTRY.assert_all_registered(graph)   # 执行前确认图里用到的节点都有 handler
-```
-
-## 为什么用显式登记而不是"import 即注册"
-
-协作规范要求"后端模块不允许在 import 时执行副作用"。装饰器自动注册本质是 import 时写全局状态，
-会让"谁往全局注册表里塞了东西"变得不可追踪。这里改成显式函数 + 每模块一张 `HANDLERS` 表：
-加载时机一目了然，测试也能给自定义 registry 单独装载。
-
-## 当前状态
-
-| 状态 | 节点 |
-|---|---|
-| 已实现（A4） | `START`、`END`、`INPUT`、`OUTPUT`、`PROCESS`、`CONDITION`、`WHILE`、`FOR` |
-| 已实现（A6） | `SUBFLOW`、`PARALLEL`、`JOIN`、`TOOL_CALL`、`HUMAN`、`WAIT`、`TRY` |
-
-`get_handler()` 对全部 15 种都能取到函数（A3 验收要求），且 15 种都有实现。
-编排类节点（PARALLEL / JOIN / TRY）的并发与等待语义在调度器里，handler 只声明意图。
-"""
 
 from __future__ import annotations
 
@@ -33,7 +5,6 @@ from engines.handlers.control import HANDLERS as _CONTROL_HANDLERS
 from engines.handlers.workflow import HANDLERS as _WORKFLOW_HANDLERS
 from ir.registry import DEFAULT_REGISTRY, NodeRegistry
 
-#: 全部内置 handler（保持枚举顺序，便于排查）
 BUILTIN_HANDLERS: dict = {**_CONTROL_HANDLERS, **_WORKFLOW_HANDLERS}
 
 

@@ -1,9 +1,3 @@
-"""内置工具适配器（A7）测试：echo / delay / http / subflow 的注册与边界。
-
-`http` 是唯一会碰外网的适配器，所以这里**不发真实请求**——用假的 ``requests.request``
-顶替，专门验三道闸门（scheme / 域名白名单 / 超时）与错误包装。理由：
-测试一旦依赖网络，CI 会在别人的网络环境里随机变红，那时候没人分得清是代码坏了还是网坏了。
-"""
 
 from __future__ import annotations
 
@@ -43,7 +37,6 @@ class _Response:
         return json.loads(self.text)
 
 
-# ==================== echo ====================
 
 
 def test_echo_returns_value_param() -> None:
@@ -59,7 +52,6 @@ def test_echo_returns_params_without_tool_key() -> None:
     assert echo_adapter(node(tool="echo", note="hi"), object()) == {"note": "hi"}
 
 
-# ==================== delay ====================
 
 
 def test_delay_reads_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,7 +93,6 @@ def test_delay_with_non_numeric_raises() -> None:
         delay_adapter(node(seconds="一会儿"), object())
 
 
-# ==================== http：闸门一 —— scheme ====================
 
 
 @pytest.mark.parametrize("params", [{}, {"tool": "http"}, {"url": "   "}])
@@ -116,7 +107,6 @@ def test_http_rejects_other_schemes(url: str) -> None:
         http_adapter(node(url=url), object())
 
 
-# ==================== http：闸门二 —— 域名白名单 ====================
 
 
 def _settings_with_hosts(monkeypatch: pytest.MonkeyPatch, hosts: list[str]) -> None:
@@ -150,7 +140,6 @@ def test_http_empty_allowlist_allows_everything(monkeypatch: pytest.MonkeyPatch)
     assert http_adapter(node(url="http://anything.test/x"), object())["status"] == 200
 
 
-# ==================== http：闸门三 —— 请求与结果 ====================
 
 
 def test_http_returns_parsed_json(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,7 +232,6 @@ def test_http_uses_default_timeout_from_settings(monkeypatch: pytest.MonkeyPatch
     assert captured["timeout"] == get_settings().http_timeout
 
 
-# ==================== 注册表 ====================
 
 
 def test_install_registers_all_builtins_once() -> None:

@@ -1,42 +1,3 @@
-"""flowchart 解释器（A4）—— 沿图逐步执行，产出可回放的事件流。
-
-## 三层分工（别越界）
-
-| 层 | 负责 | 文件 |
-|---|---|---|
-| handler | 单节点语义：赋值、求值、调工具 | `engines/handlers/*` |
-| **解释器（本文件）** | 下一步去哪、分支选边、`max_steps`、事件流 | 这里 |
-| 调度器（A6） | 并行批次、拓扑序、汇合、重试 | `engines/workflow_scheduler.py` |
-
-## 事件流契约
-
-每访问一个节点产生**一条** `StepEvent`（`step` 从 1 连续递增），字段含义见
-`engines/types.py`。C 的可视化页只消费这个列表：按 `step` 回放、高亮 `node_id`、
-用 `variables` 刷新变量表。因此：
-
-- `variables` 必须是**每一次的深拷贝快照**（`StateContext.snapshot()` 已保证），
-  否则回放时每条事件都显示最终值；
-- `next_node` 指向下一步（END / 无出边时为 None），供界面画"走到哪了"；
-- `status` 为 `failed` 时 `message` 里一定带节点 id 与原因。
-
-## 错误策略
-
-- **结构性错误直接抛**：没有 START、节点没注册 handler、workflow 域还没支持 ——
-  这些是调用方用错了，静默返回 `success=False` 会掩盖 bug。
-- **运行期错误进结果**：表达式写错、少传输入、分支选不到边 —— 属于用户数据问题，
-  返回 `ExecutionResult(success=False, error=..., events=[...])`，
-  事件流保留到出错那一步，界面才能高亮出错节点。
-
-## 用法
-
-```python
-from ir.flow_ir import load_graph
-from engines.execution_engine import execute_graph
-
-result = execute_graph(load_graph("tests/fixtures/ir/sum_to_n.flow.json"), {"n": 5})
-print(result.outputs, result.steps, len(result.events))
-```
-"""
 
 from __future__ import annotations
 
@@ -54,7 +15,6 @@ from ir.registry import DEFAULT_REGISTRY, NodeRegistry
 #: 需要按 True/False 选边的节点类型（与 ir.validation 的规则一致）
 _BRANCH_KINDS = frozenset({NodeKind.CONDITION, NodeKind.WHILE, NodeKind.FOR})
 
-#: 触发 max_steps 时在报错里回显的最近节点数
 _TRACE_LIMIT = 20
 
 #: 进度回调的最小间隔（秒）。见 ``ProgramInterpreter.run`` 的说明：
@@ -77,12 +37,9 @@ class ProgramInterpreter:
     ) -> None:
         self.graph = graph
         self.registry = registry if registry is not None else DEFAULT_REGISTRY
-        #: None → 用 config.exec_max_steps（默认 10 万步，见 config 里的说明）
         self.max_steps = max_steps
-        #: None → 用 config.exec_max_events（默认 2 万条）。超限只停止记录，执行继续。
         self.max_events = max_events
 
-    # ---------- 主流程 ----------
     def run(
         self,
         inputs: dict[str, Any] | None = None,
@@ -119,7 +76,6 @@ class ProgramInterpreter:
         events: list[StepEvent] = []
         trace: deque[str] = deque(maxlen=_TRACE_LIMIT)
         truncated = False
-        #: 上一次推进度回调的时间戳（monotonic 秒），用于 ``emit`` 里的节流。
         last_push = 0.0
 
         def emit(event: StepEvent) -> None:
@@ -166,7 +122,6 @@ class ProgramInterpreter:
 
                 next_id = self._route(current, produced)
             except NotImplementedError as exc:
-                # workflow 节点（A6/A7）尚未实现，说清楚该等谁
                 message = (
                     f"节点 {current.id}({current.kind.value}) 的 handler 尚未实现：{exc}；"
                     "工作流节点由 A6 调度器支持"
@@ -174,7 +129,6 @@ class ProgramInterpreter:
                 emit(self._event(steps, current, ctx, produced=None, status="failed", message=message))
                 return self._failure(message, ctx, events, steps, truncated=truncated)
             except EngineError as exc:
-                # 表达式错 / 缺输入 / 分支选不到边：带完整事件流返回，不抛
                 emit(
                     self._event(
                         steps, current, ctx, produced=None, status="failed", message=str(exc)
@@ -186,9 +140,6 @@ class ProgramInterpreter:
             current = None if next_id is None else self._node(next_id)
 
         if on_event is not None and events:
-            # 收尾必推一次：整张图跑得比 50ms 节流窗口还快时，上面只在第一步推了
-            # 一次，界面会停在"第 1 步"然后直接跳成已完成 —— 看起来像进度条坏了。
-            # 重复推同一步对观察者无害（步数按 event.step 记，不是自增计数）。
             on_event(events[-1])
 
         return ExecutionResult(
@@ -201,7 +152,6 @@ class ProgramInterpreter:
             events_truncated=truncated,
         )
 
-    # ---------- 前置检查 ----------
     def _prepare(self) -> None:
         """执行前确认图能跑：domain 支持、handler 齐全。"""
         if self.graph.domain is Domain.WORKFLOW:
@@ -217,7 +167,6 @@ class ProgramInterpreter:
         if self.graph.start_node is None:  # 结构校验已保证，双保险
             raise NodeExecutionError(f"图 {self.graph.name!r} 没有 START 节点")
 
-    # ---------- 路由 ----------
     def _route(self, node: Node, produced: Any) -> str | None:
         """按节点类型决定下一步。**这是解释器的核心职责，handler 不参与。**"""
         if node.kind is NodeKind.END:
@@ -255,7 +204,6 @@ class ProgramInterpreter:
             raise NodeExecutionError(f"边指向不存在的节点 {node_id!r}")
         return node
 
-    # ---------- 事件 ----------
     def _event(
         self,
         step: int,
@@ -321,7 +269,6 @@ class ProgramInterpreter:
         ctx.outputs[node.params.get("var") or node.id] = value
         return value
 
-    # ---------- 失败结果 ----------
     def _failure(
         self,
         error: str,

@@ -1,14 +1,3 @@
-"""手绘 → IR 整合（B12）。
-
-对外契约（冻结）::
-
-    to_graph(image_bytes: bytes, domain: Domain) -> FlowGraph
-
-流水线：预处理（B8）→ 形状检测（B9）→ 节点文字 OCR（B10）→ 边检测（B11）
-→ 结构补齐 → diagnose_payload 自检 → parse_graph。
-手绘结果允许不完美：``provenance.source="sketch"``、``needs_review=True``，
-由 C 的人工校正页兜底。
-"""
 
 from __future__ import annotations
 
@@ -38,9 +27,6 @@ logger = logging.getLogger("inputs.sketch_adapter")
 #: 而 OCR 大概率还能认出字（实测样本：几何 1 个 vs 文字 9 个）。
 _MIN_GEOMETRY_NODES = 6
 
-#: 填充块通道认出这么多节点时直接采信（典型电子图，不必再跑内孔通道）。
-#: 低于这个数就"两条通道比一比"——涂黑的手绘框只被它认出 3 个，
-#: 而内孔通道能认全，见 `_detect_nodes` 的说明。
 _FILL_TRUST_NODES = 5
 
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -77,8 +63,6 @@ def _ocr_texts(
 #: 负向断言保证不动 `>=` `<=` `!=` `==`。
 _SINGLE_EQUAL = re.compile(r"(?<![<>=!])=(?!=)")
 
-#: 表达式里允许出现、但**不该被声明成变量**的名字（内置函数与字面量）。
-#: 漏掉一个就会被声明成 int，反而让生成的代码跑不通。
 _EXPR_BUILTINS = frozenset(
     "True False None and or not if else in is abs len min max sum int float str bool "
     "round sorted list dict set tuple range any all print".split()
@@ -186,7 +170,6 @@ def _build_node(
             if _IDENT_RE.fullmatch(target):
                 variables.setdefault(target, {"type": "int", "default": 0})
         else:
-            # 读不出赋值语句：退成"把原文存进一个变量"的常量步骤。
             params = _placeholder_assign(text, index, variables)
 
     # 兜底：任何 PROCESS 节点都必须带 assign|expr|code，否则结构校验 S008 直接报错。
@@ -259,7 +242,6 @@ def _repair_structure(payload: dict[str, Any]) -> int:
         edges.append({"from": frm, "to": to, "inferred": True, **kw})
         added_count += 1
 
-    # 非分支节点不得有 conditional 出边
     for edge in edges:
         if edge.get("type") == "conditional" and kinds.get(edge["from"]) != "CONDITION":
             edge.pop("type", None)
@@ -321,7 +303,6 @@ def _repair_structure(payload: dict[str, Any]) -> int:
             nxt = end_id
         add(nid, nxt)
 
-    # 分支节点：恰好两条 True/False conditional 出边
     for nid in ids:
         if kinds[nid] != "CONDITION":
             continue
@@ -344,7 +325,6 @@ def _repair_structure(payload: dict[str, Any]) -> int:
             edge["label"] = label
             edge["type"] = "conditional"
 
-    # 清理指向不存在节点 / 自环的边
     id_set = set(ids)
     payload["edges"] = [
         e for e in edges if e["from"] in id_set and e["to"] in id_set and e["from"] != e["to"]
@@ -407,7 +387,6 @@ def _converge_fanout(payload: dict[str, Any]) -> tuple[int, int]:
         if len(outs) <= 1:
             continue
 
-        # ① 无损删：删完还都走得到，就是多读的边
         kept = list(outs)
         for edge in reversed(outs[1:]):
             edges.remove(edge)
@@ -420,7 +399,6 @@ def _converge_fanout(payload: dict[str, Any]) -> tuple[int, int]:
         if len(kept) <= 1:
             continue
 
-        # ② 铺二叉判断链：原节点只留一条出边通到第一个合成分叉点
         for edge in kept:
             edges.remove(edge)
         splits = [f"split_{nid}_{i}" for i in range(len(kept) - 1)]
@@ -601,9 +579,6 @@ def _augment_with_text(
     if recognizer is None or geometry_nodes >= _MIN_GEOMETRY_NODES:
         return binary, shapes, False
     if get_settings().vlm_ready:
-        # 配了 VLM 就不在这里跑 OCR：CV 拓扑救不回来时反正要换 VLM 通道，
-        # OCR 补的节点会连 CV 结果一起被丢掉——而纯 CPU paddle 跑整图 OCR
-        # 的那几分钟是实打实计在「读图」步骤头上的。VLM 不可用才回退到补节点。
         return binary, shapes, False
     try:
         regions = recognizer.recognize_regions(processed.corrected)
@@ -623,7 +598,6 @@ def _augment_with_text(
     return binary, reading_order(merged), True
 
 
-#: 文字连通块的判据：超过这个尺寸的墨迹块是框线 / 连线，不是字。
 _TEXT_MAX_AREA = 900
 _TEXT_MAX_SIDE = 52
 #: 一个"文字区域"至少要这么多墨迹像素，否则是噪点聚出来的假区域。
@@ -812,9 +786,6 @@ def _to_graph_cv(
             f"识别出 {len(node_shapes)} 个节点，但一条连线都没识别出来，无法确定流程走向。"
             "请确认节点之间有带箭头的连线，且连线两端靠近节点边框"
         )
-    # 节点是 OCR 文字块补出来的（没有轮廓证据）时，对拓扑更保守：
-    # 边太少意味着连线本身也没认出来，此时 _repair_structure 会按阅读顺序
-    # 硬串出一条"看起来能跑"的链——那正是本项目最不该产出的东西。
     if used_text_channel:
         min_edges = max(1, len(node_shapes) // 3)
         if len(edges) < min_edges:
@@ -900,8 +871,6 @@ def _try_vlm(image: Any) -> tuple[Any | None, str]:
     return None, "VLM 未返回结果"
 
 
-#: 文字明确表示"起点 / 终点"时的认定。只做**整词**匹配（去标点后完全相等），
-#: 免得"结束判断"这种标签被误判成终点。
 _START_WORDS = frozenset({"开始", "起点", "起始", "start", "begin", "entry"})
 _END_WORDS = frozenset({"结束", "终点", "终止", "完成", "end", "finish", "exit", "done"})
 _PUNCT = re.compile(r"[\s，。、,.!！?？：:；;（）()\[\]【】]")
@@ -945,8 +914,6 @@ def _reading_to_payload(reading: Any, positions: list[tuple[int, int, int, int]]
     for index, item in enumerate(reading.nodes):
         bbox = positions[index] if index < len(positions) else (0, 0, 80, 24)
         kind = _refine_kind(item.kind, item.label)
-        # 文字已经说清是起止，就绕过 role 直接定下来。START 只留第一个：
-        # 一张图两个入口会让 start_node 取谁变成运气问题，第二个退回普通流程节点。
         forced = kind if kind in ("START", "END") else None
         if forced == "START":
             if forced_start:
@@ -970,14 +937,10 @@ def _reading_to_payload(reading: Any, positions: list[tuple[int, int, int, int]]
         if edge.source == edge.target:
             continue
         src, dst = f"n{edge.source}", f"n{edge.target}"
-        # 终点没有"下一步"，起点没有"上一步"。模型看图时会把它看到的相邻关系
-        # 一路写成边，于是一张图三处「结束」就长出 `结束 → 结束`，最后卡在 E003。
-        # 文字已经把这两类节点的性质说死了，这类边一律丢弃，不交给结构补齐去修。
         if kind_of.get(src) == "END" or kind_of.get(dst) == "START":
             dropped.append(f"{src}({kind_of.get(src)})->{dst}({kind_of.get(dst)})")
             continue
         item: dict[str, Any] = {"from": src, "to": dst}
-        # IR 只认 True/False；图上的 是/否/Y/N 用既有映射归一化
         label = _LABEL_MAP.get(edge.label.strip().lower()) if edge.label else None
         if label:
             item["label"] = label
@@ -1011,8 +974,6 @@ def _to_graph_from_reading(
 
     _binary, shapes = _select_binary(processed)
     hints = _text_hint_boxes(getattr(processed, "binary", None))
-    # OCR 只是位置参照，而纯 CPU paddle 跑一次整图 OCR 以分钟计：CV 的墨迹证据
-    # （真实轮廓 + 文字块）够给节点定位时就不跑它，证据太少才回退整图 OCR。
     free_evidence = [s for s in shapes if getattr(s, "contour", None) is not None]
     regions: list[Any] = []
     if recognizer is not None and len(free_evidence) + len(hints) < max(4, len(reading.nodes) // 2):
@@ -1035,7 +996,6 @@ def _to_graph_from_reading(
     )
     payload = _reading_to_payload(reading, positions, domain)
 
-    # 不做 _repair_orientation：VLM 的边方向来自看图，比墨迹密度可靠，翻它反而会错。
     before = {(e["from"], e["to"]) for e in payload["edges"]}
     fabricated = _repair_structure(payload)
     budget = _fabricate_budget(len(payload["nodes"]))
@@ -1053,8 +1013,6 @@ def _to_graph_from_reading(
             edge["from"], labels.get(edge["from"], "?"), edge["to"], labels.get(edge["to"], "?"),
         )
 
-    # 多路分叉 → 二叉判断链（流程图 IR 表达不了 N 叉）。放在补齐告警之后，
-    # 两者的日志措辞不同：一个是"图里没这条线"，一个是"这里是个分叉点"。
     split_nodes, split_edges = _converge_fanout(payload)
 
     errors = diagnose_payload(payload)
@@ -1089,9 +1047,6 @@ def _to_graph_from_reading(
     return graph
 
 
-#: 模型自评分低于这个值的节点算"这一格没看清"，值得让人核对。
-#: 0.7 不是拍出来的：读对的中文标签普遍报 0.85~0.98，读错的报 0.3~0.6；
-#: 阈值再高会把正常标签也列进来，清单就没人看了。
 _LOW_CONFIDENCE = 0.7
 
 #: 与 OCR 的最佳相似度低于这个值时，认为"两条路读法不一致"。
@@ -1131,7 +1086,6 @@ def _fill_report(
         if texts:
             score = best_similarity(label, texts)
             if score < _DISAGREE:
-                # 只记相似度最高的那条 OCR 读法，方便人对照"模型说 A、OCR 说 B"
                 closest = max(texts, key=lambda t: best_similarity(label, [t]))
                 disagree.append({"label": label, "ocr": closest, "score": round(score, 2)})
 
@@ -1167,7 +1121,6 @@ def _relayout(graph: FlowGraph) -> FlowGraph:
     return graph
 
 
-#: 占位标签：`_build_node` 在"框认出来了、字没读到"时写的 `节点N`。
 _PLACEHOLDER_LABEL = re.compile(r"^节点\d+$")
 
 
@@ -1309,13 +1262,10 @@ def to_graph(
             ) from vlm_error
         return _relayout(graph)
 
-    # CV 没抛错 ≠ 读到了东西：框和连线都在、字一个没读到时它照样"成功"。
-    # 这一步把那种图交给 VLM 再读一次（见 _retry_with_vlm_when_unlabeled）。
     graph = _relayout(
         _retry_with_vlm_when_unlabeled(graph, processed, recognizer, domain, report)
     )
     if report is not None and "mode" not in report:
-        # 一路走完 CV、也没触发"全编号标签"重读：如实标成 CV 通道。
         report.update(
             {
                 "mode": "cv",

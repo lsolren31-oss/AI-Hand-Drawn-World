@@ -1,22 +1,3 @@
-"""人工校正页（C4，工作量最大的一页）。
-
-**在图上直接改**：左边是画布，点哪个框，下面那一条就变成那一步的设置
-（它是什么 / 图上的字 / 具体做什么 / 下一步去哪）。没有一长串表格，没有 JSON，
-一次只出现一个节点的控件。
-
-"把 IR 藏起来"不是另一套模型：面板读写 `session_state` 里同一批行
-（``editor_nodes`` / ``editor_edges`` / ``editor_vars``），也走同一个
-``_payload`` → ``parse_graph_soft`` → 实时校验。
-
-**两个刻意的设计选择**：
-
-1. **改表不立刻写回会话里的图**。编辑只影响"草稿 payload"，点「应用修改」才写回。
-   否则每敲一个字就重建图、重置执行结果，用户会觉得页面在抽搐。
-   但校验是**实时**的 —— 每次都拿草稿跑一遍 ``parse_graph_soft``，
-   错了立刻标出来。
-2. **草稿永远存得下**。结构不合法时 ``FlowGraph`` 构造不出来，
-   这时走 ``project_store.save_payload`` 存原始 JSON，不让用户丢工作。
-"""
 
 from __future__ import annotations
 
@@ -34,20 +15,19 @@ from storage import project_store as store
 
 __all__ = ["render"]
 
-#: 分支 label 的合法取值（IR 只认这两个）
 _BRANCH_LABELS = {"True", "False"}
 
 
-def render() -> None:
+def render(embedded: bool = False) -> None:
     state.ensure()
     svc = state.service()
     graph = state.graph()
 
-    # 这一页不放徽章：编辑面板要能挤进首屏，比多两枚标签值钱
-    c.hero(
-        "人工校正",
-        "点图上哪个框，下面就改那一步：它是什么、图上的字、下一步去哪。",
-    )
+    if not embedded:
+        c.hero(
+            "人工校正",
+            "点图上哪个框，下面就改那一步：它是什么、图上的字、下一步去哪。",
+        )
 
     if graph is None:
         c.empty_state("还没有可校正的图", "先到「上传 / 识别」生成一张，或在左上示例图里载入一份")
@@ -68,13 +48,11 @@ def render() -> None:
         placeholder="项目名",
     )
 
-    # 画布占满整行：图本来就宽，挤进左 2/3 里会横向截断，看着像画坏了。
     canvas_slot = st.container()
     node_df, edge_df, var_df = simple_editor.frames()
 
     payload, field_errors = _payload(node_df, edge_df, var_df, graph, name)
 
-    # ---- 校验（纯计算，不碰会话里的图）----
     draft, struct_errors = parse_graph_soft(payload)
     errors = field_errors + struct_errors
     issues = svc.validate(draft) if draft is not None else []
@@ -94,7 +72,6 @@ def render() -> None:
         simple_editor.variables(epoch)
 
 
-# ---------------------------------------------------------------- 表格
 
 
 def _ensure_rows(graph) -> None:
@@ -140,7 +117,6 @@ def _ensure_rows(graph) -> None:
     st.session_state["_editor_epoch"] = st.session_state.get("_editor_epoch", 0) + 1
 
 
-# ---------------------------------------------------------------- 草稿 → payload
 
 
 def _payload(
@@ -258,7 +234,6 @@ def _parse_scalar(raw: Any) -> Any:
         return text
 
 
-# ---------------------------------------------------------------- 右栏
 
 
 def _metrics(graph, errors: list[str], issues) -> None:
@@ -316,11 +291,8 @@ def _clickable_canvas(graph) -> None:
         selected = None
         st.session_state["editor_selected"] = None
 
-    # 图自己会缩，尺寸不用再算；只把操作方式写在上面一行，省得有人不知道能放大
     st.caption("滚轮缩放 · 空格+拖动平移 · 双击复位 · 点框直接改")
 
-    # 高度不再由这里算死：画布组件把图按容器宽度等比缩放，高度随之（height="content"）。
-    # 以前固定 300px + 自然像素宽，宽图就是双向滚动条 + 上下截断，像渲染坏了。
     picked = graph_edit.canvas(
         graph_edit.svg_for_canvas(graph, selected), key="editor_canvas", stem=graph.name
     )
@@ -342,7 +314,6 @@ def _issue_block(title: str, rows: list[str], tone: str) -> None:
                   f"{items}")
 
 
-# ---------------------------------------------------------------- 动作
 
 
 def _actions(payload: dict[str, Any], draft, errors: list[str], name: str) -> None:
@@ -362,7 +333,6 @@ def _actions(payload: dict[str, Any], draft, errors: list[str], name: str) -> No
 
     with col_save:
         if st.button("保存为项目", width="stretch"):
-            # 结构不合法也要能存：走宽松通道，绝不丢用户的工作
             try:
                 if draft is not None:
                     project_id = state.service().save_project(draft, name)

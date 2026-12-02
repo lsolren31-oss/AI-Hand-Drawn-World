@@ -1,12 +1,3 @@
-"""会话状态中心（C）。
-
-Streamlit 每次交互都会**把整个脚本从头跑一遍**，任何存在局部变量里的东西
-（当前图、执行结果、回放游标）下一次点击就没了。所以状态必须统一放
-``st.session_state``，而且**键名集中在这里**，别散落在五个页面里靠字符串对齐。
-
-顺带把 ``service`` 也收在这里：``app.py`` 只负责决定"用哪个实现"，
-页面通过 ``state.service()`` 拿，D9 切真实服务时页面一行都不用改。
-"""
 
 from __future__ import annotations
 
@@ -94,8 +85,6 @@ def set_graph(graph_obj: FlowGraph | None, *, origin: str = "manual") -> None:
     """
     st.session_state["graph"] = graph_obj
     st.session_state["graph_origin"] = origin
-    # 后台任务也跟着图走：换图时还留着一个跑在旧图上的任务，它跑完会把
-    # "上一张图的回放"写进会话，页面却拿新图去高亮 —— 比不跑更糟。
     from interface import runner  # 延迟 import：runner 会反向 import state（跳转用）
 
     runner.cancel("exec")
@@ -107,12 +96,10 @@ def set_graph(graph_obj: FlowGraph | None, *, origin: str = "manual") -> None:
     st.session_state["cursor"] = 0
     st.session_state["playing"] = False
     st.session_state["editor_dirty"] = False
-    # 生成的代码 / 测试报告同样绑在"这张图"上：换图不清理，报告页会拿旧图的结果冒充新图
     st.session_state["code"] = ""
     st.session_state["code_lang"] = ""
     st.session_state["test_report"] = None
     st.session_state["impl_report"] = None
-    # 卷子同样绑在"这张图"上：换图还留着旧题，判分就会拿新图去跑旧条件，答案对不上
     st.session_state["quiz"] = None
     st.session_state["quiz_answers"] = {}
     if graph_obj is None:

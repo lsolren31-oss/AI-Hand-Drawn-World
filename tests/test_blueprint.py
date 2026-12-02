@@ -1,17 +1,3 @@
-"""「功能图 → 能跑的程序」的回归锁（B18）。
-
-要钉住的四件事：
-
-1. **识别**：`step1 = '注册'`（画板转出来的占位）与裸写「注册」都算功能块；
-   一条真赋值（`total = total + i`）不算 —— 不能把程序当成功能图再展开一遍；
-2. **真的能跑**：注册 / 登录展开后执行到底，输出是"注册成功""登录成功"，
-   不是"跑完了但什么都没发生"；
-3. **占位必须可见**：认不出的功能要出"部分可实现"，输出里带"占位"字样；
-   把它算成"可实现"就是骗人（用户以为想法验过了，实际只跑了个空壳）；
-4. **不许悄悄丢框**：功能框与普通框混用时拒绝展开，而不是把普通框删掉后说"可实现"；
-5. **用例逐条算账**：一条用例只覆盖一条路径，所以 `Case` 是列表；哪条不过要点名，
-   没给期望的只能算"跑通"（不能算通过）。
-"""
 
 from __future__ import annotations
 
@@ -61,7 +47,6 @@ def _graph(blocks: list[str], *, name: str = "用户中心", variables: dict | N
     )
 
 
-# ---------------------------------------------------------------- 识别
 
 
 def test_placeholder_assign_is_recognized_as_a_function() -> None:
@@ -97,7 +82,6 @@ def test_real_statement_is_not_a_function_block() -> None:
     assert realize(graph) is None
 
 
-# ---------------------------------------------------------------- 展开与运行
 
 
 def test_register_then_login_runs_to_the_end() -> None:
@@ -190,7 +174,6 @@ def test_mixed_graph_is_refused_instead_of_dropping_frames() -> None:
     assert realize(graph) is None, "混用时 realize 也必须拒绝，不能偷偷丢框"
 
 
-# ---------------------------------------------------------------- 产物质量
 
 
 def test_realized_graph_is_structurally_legal() -> None:
@@ -241,7 +224,6 @@ def test_prove_never_raises_on_a_broken_graph() -> None:
     assert "E004" in proof.detail or "出口" in proof.detail, proof.detail
 
 
-# ---------------------------------------------------------------- 门面与命令
 
 
 def test_facade_exposes_realize_and_prove() -> None:
@@ -310,7 +292,6 @@ def test_function_block_is_a_plain_dataclass() -> None:
     assert block.node_id == "n3" and block.name == "登录" and block.origin_label == "功能块"
 
 
-# ---------------------------------------------------------------- 一句话描述
 
 
 def test_spec_sentence_is_translated_to_a_condition() -> None:
@@ -365,7 +346,6 @@ def test_spec_that_cannot_be_used_is_reported_not_ignored() -> None:
     assert blocked and "计算" in blocked[0].problem
 
 
-# ---------------------------------------------------------------- 期望输出
 
 
 def test_matching_expectation_upgrades_to_verified() -> None:
@@ -412,10 +392,6 @@ def test_cli_expect_changes_the_exit_code(
     assert "与预期不符" in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------- 多条用例
-#
-# 一条用例只证明一条路径。注册的两个分支（密码够长 / 太短）是**相反**的结论，
-# 只验一条等于只验了一半 —— 而且恰好是最容易通过的那一半。
 
 
 def test_two_cases_on_opposite_branches_both_pass() -> None:
@@ -458,7 +434,6 @@ def test_missing_expectation_is_ran_not_passed() -> None:
     assert proof.cases[0].status == "跑通"
     assert proof.cases[0].passed is False
     assert proof.cases[0].ran is True
-    # 一条都没验结果 → 结论退回三段，而不是「已验证」
     assert proof.verdict == "可实现", proof.detail
 
 
@@ -512,7 +487,6 @@ def test_a_case_that_crashes_is_reported_per_case() -> None:
     mixed = prove(dividing, cases=[Case({"n": 0}, "50"), Case({"n": 2}, "50")])
     assert [item.status for item in mixed.cases] == ["跑不通", "通过"]
     assert mixed.verdict == "部分验证通过", mixed.detail
-    # 有一条挂了就不该说"跑到底了"——即使另一条跑得很顺
     assert mixed.runnable is False
 
 
@@ -608,10 +582,6 @@ def test_cli_refuses_to_mix_case_and_expect(
     assert "别混用" in capsys.readouterr().out
 
 
-# ---------------------------------------------------------------- 用例文件
-#
-# 页面手写最多 8 行，真实业务几十组边界。文件才是这些用例的归宿：
-# 能手写、能进版本库、能在命令行直接跑。
 
 
 def _write_cases(path: Path, rows: list[dict]) -> Path:
@@ -681,10 +651,6 @@ def test_cli_reports_a_broken_cases_file_instead_of_running_nothing(
     assert "用例文件读不懂" in said and "第 1 条" in said
 
 
-# ---------------------------------------------------------------- 补用例骨架
-#
-# 覆盖提示说到"这条分支没人走过"就停了。`suggest` 是后半句：替用户试出一组
-# **真能走到它**的输入 —— 但期望留空，抄一份现有输出进去那条用例就永远会绿。
 
 
 def test_cli_suggest_writes_a_skeleton_with_empty_expectations(
@@ -777,10 +743,6 @@ def test_cli_saves_the_cases_it_ran(tmp_path: Path) -> None:
     assert load_cases(saved)[0].expect == "注册成功"
 
 
-# ---------------------------------------------------------------- 分支覆盖
-#
-# "5 条用例全过"只证明那 5 条路。覆盖把**图的分支**和**走过的路径**对齐，
-# 直接点名哪条路一条用例都没走过 —— 那才是最容易藏 bug 的地方。
 
 
 def test_trial_run_reports_which_branches_were_left_unwalked() -> None:
@@ -843,10 +805,6 @@ def test_cli_prints_the_unwalked_branches(
     assert "没人走过" in said
 
 
-# ---------------------------------------------------------------- 覆盖看板：这条分支是谁走到的
-#
-# `4/4 走到` 有两种来历：4 条用例都是你自己想的，或者其中 2 条是系统按没走到的分支
-# 补出来的。后者不是坏事，但是两回事 —— 混在一个数字里，用户会以为"我自己想全了"。
 
 
 def test_prove_counts_the_branches_covered_by_suggested_cases() -> None:
@@ -913,7 +871,6 @@ def test_cli_says_how_many_branches_were_merely_borrowed(
         ],
     )
 
-    # 1 条通过 + 1 条只跑通 = 部分验证通过，所以返回码是 1（这里只看打印的内容）
     assert cli.main(["prove", str(src), "--cases-file", str(cases)]) == 1
     said = capsys.readouterr().out
     assert "来源：自己写的 1 条 / 靠补的 1 条" in said

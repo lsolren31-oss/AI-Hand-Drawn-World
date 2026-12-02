@@ -1,23 +1,3 @@
-"""技术路线图渲染器（``diagram/``）的测试。
-
-这张图是要印进论文的，所以错误的代价不是"报个 bug"，而是"印出来才发现字叠在一起"。
-下面按**会真的发生**的坏法分组，每组都对应一次实际踩到的坑：
-
-1. **spec 校验**：位置要说清是第几行第几列。图里少一个字没人看得出，标题填错栏
-   却会安静地印出去。
-2. **量高 = 绘制**：`_panel_height` 与 `_draw_panel_content` 各算一遍高度，只要两边
-   对着同一份内容给出不同答案，最后一张卡片的字就会压到边框上（或下面空一大块）。
-   这条靠"同一函数产出的数字"保证，测试锁的是**产物里没有越界坐标**。
-3. **chip 不丢失**：早先版本放不下就 `break`，那排标签会静默消失 —— 图上少两个标签
-   不会报错，只有人在答辩时才会发现"我明明写了"。
-4. **印刷字号**：正文磅数只跟印刷宽度有关，跟 ``width`` 无关。这条最容易想反，
-   一旦哪天有人把 ``width`` 当成"字号旋钮"，图会悄无声息地小一半。
-5. **外观不雷同**：风格由内容指纹决定（可复现，重出不跳变），18 套组合都要能出图、
-   两两不同；颜色是算出来的，深色字/浅底必须过 WCAG AA；四个槽位要靠色相分开
-   （亮度分不开它们）；三种版式必须是结构级差异，不能只是换了配色。
-
-所有断言只看 SVG 文本本身（不引浏览器、不引 cairo），因此跑在 CI 的无依赖环境里。
-"""
 
 from __future__ import annotations
 
@@ -37,7 +17,6 @@ SVG_NS = "{http://www.w3.org/2000/svg}"
 EXAMPLE = Path(__file__).resolve().parent.parent / "data" / "examples" / "sketch2world.roadmap.json"
 
 
-# ---------------------------------------------------------------- 造 spec 的小工具
 
 
 def _minimal(**over: object) -> dict:
@@ -60,7 +39,6 @@ def _rects(svg: str) -> list[dict[str, float]]:
     return out
 
 
-# ---------------------------------------------------------------- 1. spec 校验
 
 
 def test_roadmap_requires_title_and_columns() -> None:
@@ -132,7 +110,6 @@ def test_cell_accepts_plain_string_and_object() -> None:
     assert roadmap.rows[0].cells[1].chips == ["标签"]
 
 
-# ---------------------------------------------------------------- 2. 渲染出的 SVG 结构
 
 
 def test_render_emits_well_formed_svg_with_matching_viewbox() -> None:
@@ -188,7 +165,6 @@ def test_render_survives_empty_footer_and_missing_panels() -> None:
     ET.fromstring(render(roadmap))
 
 
-# ---------------------------------------------------------------- 3. 折行与 chip
 
 
 def test_wrap_keeps_every_line_inside_the_width() -> None:
@@ -242,7 +218,6 @@ def test_long_panel_title_wraps_instead_of_overflowing() -> None:
     assert measure(long)[1] >= measure(short)[1]
 
 
-# ---------------------------------------------------------------- 4. 印刷字号
 
 
 def test_body_pt_at_a4_column_is_readable() -> None:
@@ -268,7 +243,6 @@ def test_physical_falls_back_to_96dpi_without_print_cm() -> None:
     assert info["width_cm"] == pytest.approx(roadmap.width / 96 * 2.54, rel=0.01)
 
 
-# ---------------------------------------------------------------- 5. 读写往返
 
 
 def test_save_then_load_roundtrips(tmp_path: Path) -> None:
@@ -348,7 +322,6 @@ def test_committed_example_svg_matches_its_spec() -> None:
         )
 
 
-# ---------------------------------------------------------------- 5. 外观：18 套组合 / 3 种版式
 
 
 def _wide_rects(svg: str) -> int:
@@ -486,7 +459,6 @@ def test_theme_slots_stay_apart_in_hue(theme: str) -> None:
     assert min(gaps) >= 25, f"{theme} 有两列色相只差 {min(gaps):.0f}°，印小了分不开"
 
 
-# ---------------------------------------------------------------- 6. 零件：装置链 / 说明框 / 分叉 / 贴图
 
 
 PROTOCOL = Path(__file__).resolve().parent.parent / "data" / "examples" / "protocol.roadmap.json"
@@ -681,8 +653,6 @@ def test_protocol_example_renders_without_overflow() -> None:
     assert len(roadmap.rows) == 9
     width, height = measure(roadmap)
     doc = render(roadmap)
-    # 只看顶层矩形：装置图标的坐标是 <g transform> 里的局部坐标（-50~50），
-    # 拿局部坐标去比画布边界会得到一堆假越界。
     for rect in _top_rects(doc):
         assert rect["x"] >= -0.5, rect
         assert rect["x"] + rect["width"] <= width + 0.5, rect

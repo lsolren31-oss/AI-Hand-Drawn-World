@@ -1,18 +1,3 @@
-"""控制流节点的 handler（A4 实现）。
-
-签名统一为 ``(node: Node, ctx: ExecutionContext) -> Any``，返回值即节点产出：
-
-- 普通节点返回产出值（可为 None）；
-- 分支节点（`CONDITION` / `WHILE` / `FOR`）**返回 bool**，由解释器按 True/False 选出边。
-
-handler 只做"单节点语义"，**不决定下一步去哪**——路由、`max_steps`、事件流都在
-解释器（`engines/execution_engine.py`）里。这条边界必须守住，否则循环没法被
-`max_steps` 兜住，也产生不出逐步事件。
-
-错误处理约定：handler 内部把 `ExpressionError` / `AssignmentError` 统一包成
-`NodeExecutionError`，消息里带节点 id —— 解释器只负责把它转成 failed 事件，
-不用再猜是哪个节点出的问题。
-"""
 
 from __future__ import annotations
 
@@ -28,16 +13,13 @@ from engines.expression import evaluate, run_assignment
 from ir.flow_ir import Node, NodeKind
 from ir.registry import ExecutionContext, Handler
 
-#: FOR 循环迭代状态在 variables 里的键前缀（用完即删）
 _FOR_KEY_PREFIX = f"{INTERNAL_PREFIX}for_"
 
-#: FOR 迭代的可迭代对象最长长度（防止 ``range(1, 10**9)`` 直接撑爆内存）
 _MAX_ITER_ITEMS = 100_000
 
 _MISSING = object()
 
 
-# ==================== 工具 ====================
 
 
 def _param(node: Node, *keys: str) -> Any:
@@ -80,7 +62,6 @@ def _cond(node: Node, ctx: ExecutionContext) -> bool:
     return bool(_eval(node, ctx, expression))
 
 
-# ==================== 端点 ====================
 
 
 def handle_start(node: Node, ctx: ExecutionContext) -> Any:
@@ -93,7 +74,6 @@ def handle_end(node: Node, ctx: ExecutionContext) -> Any:
     return None
 
 
-# ==================== 输入 / 输出 ====================
 
 
 def handle_input(node: Node, ctx: ExecutionContext) -> Any:
@@ -128,11 +108,9 @@ def handle_output(node: Node, ctx: ExecutionContext) -> Any:
             f"节点 {node.id}(OUTPUT) 缺少参数 expr|value；当前 params 为 "
             f"{sorted(node.params) or '<空>'}"
         )
-    # 非字符串参数视为字面量（例如 JSON 里写 "value": 42）
     return _eval(node, ctx, raw) if isinstance(raw, str) else raw
 
 
-# ==================== 计算 ====================
 
 
 def handle_process(node: Node, ctx: ExecutionContext) -> Any:
@@ -148,7 +126,6 @@ def handle_process(node: Node, ctx: ExecutionContext) -> Any:
     return updated
 
 
-# ==================== 分支 ====================
 
 
 def handle_condition(node: Node, ctx: ExecutionContext) -> bool:
@@ -227,7 +204,6 @@ def _materialize(node: Node, ctx: ExecutionContext, source: Any) -> list[Any]:
     return items
 
 
-#: kind → handler。新增控制流节点时在此登记。
 HANDLERS: dict[NodeKind, Handler] = {
     NodeKind.START: handle_start,
     NodeKind.END: handle_end,

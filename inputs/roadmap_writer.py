@@ -1,23 +1,3 @@
-"""一句话 / 一段流程 / 一张草稿 → 技术路线图 spec（论文插图）。
-
-对外契约::
-
-    compose(text)                    -> Composed   # 文字
-    compose_from_image(raw, name)    -> Composed   # 草稿图片（走 VLM）
-
-**为什么是"生成一张图的数据"，而不是"生成一张图"**：路线图渲染器
-（``diagram/svg.py``）已经能把 spec 画成论文级 SVG，缺的只是"把人的话变成
-spec"这一步。所以这里只产出 ``Roadmap``，外观、折行、字号、纸张全交给渲染器 ——
-换个版式不用改这里，换个说法也不用改渲染器。
-
-**两条路，都要能出图**：
-
-1. 配了 key → LLM 结构化输出 + ``Roadmap.validate()`` 把关，不合格把错误回喂重试一次；
-2. 没配 key / 调不通 → 本地"骨架"兜底：把文字拆成有序步骤，排成单列流程图。
-
-第 2 条不是敷衍。真实场景里"没配 key"和"网络断了"都会发生，那时**给一张能用的
-图 + 一句实话**，比一句"LLM 不可用"有用得多；而且它保证这条链路永远有回归测试。
-"""
 
 from __future__ import annotations
 
@@ -49,13 +29,11 @@ class Composed:
     roadmap: Roadmap
     source: str = "llm"          # llm / skeleton
     warning: str = ""
-    #: AI 总监的选型结果（用户选固定模板时为空）
     template_name: str = ""
     template_reason: str = ""
     template_new: bool = False
 
 
-# ---------------------------------------------------------------- 提示词
 
 
 def _system_prompt() -> str:
@@ -174,10 +152,8 @@ def _client() -> Any:
     return LLMClient()
 
 
-# ---------------------------------------------------------------- 本地骨架
 
 
-#: "第一步" / "1." / "①" / "（1）" / "一、" —— 用户写流程时最常用的五种编号
 _NUMBERED = re.compile(
     r"^\s*(?:第\s*[0-9一二三四五六七八九十]+\s*步[、.:：]?"
     r"|[0-9]{1,2}\s*[.、)）]"
@@ -186,8 +162,6 @@ _NUMBERED = re.compile(
 )
 _BULLET = re.compile(r"^\s*(?:[-*·•—–]|\u2022)\s*")
 _PAREN = re.compile(r"[（(]([^）)]{2,24})[）)]")
-#: 带单位的数字片段（`37℃` / `5000 rpm` / `16 h` / `0.5 mM` / `OD600 0.6`）。
-#: 写流程的人顺手就把条件写在句子里，不一定加括号 —— 只认括号会漏掉一大半。
 _PARAM_UNITS = (
     "℃", "°C", "rpm", "r/min", "h", "hr", "min", "sec", "s", "mL", "ml", "μL", "μl", "L",
     "mM", "μM", "nM", "mg", "g", "kg", "ng", "μg", "OD", "v/v", "w/v", "%", "×g", "g/L",
@@ -275,7 +249,6 @@ def _split_steps(text: str) -> tuple[str, list[tuple[str, list[str]]], str]:
             body = _NUMBERED.sub("", _BULLET.sub("", line)).strip()
             if not body:
                 continue
-            # 编号行起新步骤；要点行挂到当前步骤下面
             if _BULLET.match(line) and steps and not _NUMBERED.match(line):
                 steps[-1][1].append(body)
             else:
@@ -288,9 +261,6 @@ def _split_steps(text: str) -> tuple[str, list[tuple[str, list[str]]], str]:
             steps.append((line, []))
 
     if len(steps) <= 1:
-        # 一段话：先按句号/分号切；一整句都不带标点时按逗号切。
-        # 用户经常写"先…，然后…，最后…"这种一句到底的流程，只认句号会得到
-        # 一整段挤在第一步里（图上就是一格 80 字，挤成一条）。
         body = "".join(lines)
         parts = [p.strip() for p in _SENTENCE_END.split(body) if p.strip()]
         if len(parts) <= 1 and len(body) > 40:
@@ -328,8 +298,6 @@ def _skeleton(text: str) -> Roadmap:
         # 参数框是补充，正文才是这一步在做什么
         if kept:
             plain = "，".join(kept)
-        # "做什么：怎么做" 是写流程最常用的句式（"过夜培养：菌液 1:100 转接"）。
-        # 先认冒号；没有冒号才退到"第一个逗号前是动作，后面是条件"。
         name, rest = _name_and_body(plain)
         name = _short(name, 8) or f"第 {index} 步"
 
@@ -363,7 +331,6 @@ def _skeleton(text: str) -> Roadmap:
     return roadmap
 
 
-# ---------------------------------------------------------------- 对外
 
 
 def compose(

@@ -1,16 +1,3 @@
-"""手绘识别鲁棒性压测：在合成图上做「畸变矩阵」，定位到底哪一阶段在崩。
-
-跑法（必须带 cv2 的环境）：:
-
-    .venv-cv/Scripts/python.exe tools/stress_sketch.py
-    .venv-cv/Scripts/python.exe tools/stress_sketch.py --save   # 失败图存到 logs/stress_failures
-
-判定分四层，便于归因：
-- 形状：detect_shapes 的节点数与类别序列是否与预期一致
-- 连线：detect_edges 的输出条数 / 端点是否与预期一致
-- IR  ：to_graph 是否成功、diagnose_payload 是否零错误、逻辑诊断有无 error
-- 代码：generate() 的产物能否编译执行
-"""
 
 from __future__ import annotations
 
@@ -35,7 +22,6 @@ from ir import Domain, diagnose_payload  # noqa: E402
 
 EXPECTED_KINDS = ["rounded_rect", "rectangle", "diamond", "parallelogram", "rounded_rect"]
 
-#: 逻辑坐标下的标准场景（一行 5 个节点、4 段箭头）
 SCENE = [
     ("rounded_rect", 90, 150, 140, 74),
     ("rectangle", 320, 150, 150, 74),

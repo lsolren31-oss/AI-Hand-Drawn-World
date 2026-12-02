@@ -1,17 +1,3 @@
-"""workflow DAG 调度器（A6）与工具适配器（A7）测试。
-
-D5/D6 的验收口径："并行 / 汇合 / 重试 / 补偿都能跑，且事件流和 flowchart 一致"。
-因此这里既验证结果（outputs / success），也验证**调度行为本身**：
-
-- 并行：两条 delay 分支的总耗时明显小于两倍单条耗时（真的并发，不是串行）；
-- 汇合：JOIN 的事件步号一定在两条分支之后；
-- 条件：没选中的分支出现 `status="skipped"` 事件，且汇合点仍能继续；
-- 补偿：TRY 的 error 分支只在失败时执行一次，正常路径下不执行；
-- 重试：`node.retry.times` 生效，用尽后失败并带节点 id；
-- 审批：`HUMAN` 默认自动通过，显式拒绝时返回"待审批"并提示重跑参数。
-
-外部动作一律用 `echo` / `delay` / 自定义假适配器，**测试不碰网络**。
-"""
 
 from __future__ import annotations
 
@@ -69,7 +55,6 @@ def linear(*, tool: str = "echo", value: object = "ok") -> object:
     )
 
 
-# ==================== 1. 线性执行 ====================
 
 
 def test_linear_workflow_runs_end_to_end() -> None:
@@ -91,7 +76,6 @@ def test_events_use_same_contract_as_flowchart() -> None:
     assert result.events[-1].action == "结束"
 
 
-# ==================== 2. 并行与汇合 ====================
 
 
 def _diamond(seconds: float) -> object:
@@ -135,7 +119,6 @@ def test_join_runs_after_all_branches() -> None:
     assert join_event.result == {"joined": ["w1", "w2"]}
 
 
-# ==================== 3. 条件分支 ====================
 
 
 def _conditional(expr: str) -> object:
@@ -180,7 +163,6 @@ def test_false_branch_taken() -> None:
     assert status["yes"] == "skipped"
 
 
-# ==================== 4. TRY 异常补偿 ====================
 
 
 def _try_graph(tool: str) -> object:
@@ -242,7 +224,6 @@ def test_failure_without_try_aborts_workflow() -> None:
     assert result.events[-1].status in {"failed", "skipped"}
 
 
-# ==================== 5. 重试 ====================
 
 
 @pytest.fixture
@@ -296,7 +277,6 @@ def test_retry_exhausted_reports_failure(flaky_adapter) -> None:
     assert result.error is not None and "临时故障" in result.error
 
 
-# ==================== 6. 等待与审批 ====================
 
 
 def test_wait_reports_actual_seconds() -> None:
@@ -314,7 +294,6 @@ def test_wait_reports_actual_seconds() -> None:
 
 
 def test_wait_requires_duration() -> None:
-    # 结构校验要求 WAIT 带 seconds|ms，这里绕过校验模拟"图上被改坏"
     broken = FlowGraph.model_validate(
         {
             "domain": "workflow",
@@ -365,7 +344,6 @@ def test_human_explicit_approval() -> None:
     assert result.events[1].result["mode"] == "input"
 
 
-# ==================== 7. 子流程 ====================
 
 
 def test_subflow_runs_and_exposes_outputs() -> None:
@@ -407,7 +385,6 @@ def test_subflow_missing_reference_fails_loudly() -> None:
     result = run_graph(main)
     assert not result.success
     assert result.error is not None and "找不到子流程" in result.error
-    # 传了就能跑
     assert run_graph(main, subflows={"sum": sub}).success
 
 
@@ -427,7 +404,6 @@ def test_subflow_recursion_is_capped() -> None:
     assert result.error is not None and "嵌套超过" in result.error
 
 
-# ==================== 8. 适配器层 ====================
 
 
 def test_builtin_adapters_are_registered() -> None:
@@ -460,7 +436,6 @@ def test_http_adapter_enforces_host_whitelist(monkeypatch) -> None:
     assert "白名单" in str(exc.value)
 
 
-# ==================== 9. domain 分派与门面 ====================
 
 
 def test_scheduler_rejects_flowchart_domain() -> None:
@@ -522,7 +497,6 @@ def test_workflow_fixture_runs_via_cli_contract() -> None:
     assert steps["join"] > steps["warmup"]
 
 
-# ==================== TOOL_CALL 结果绑定（Node.outputs） ====================
 
 
 def _binder_graph(outputs: dict | None, expr: str, variables: dict | None = None) -> object:

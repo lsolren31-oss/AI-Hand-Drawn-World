@@ -1,13 +1,3 @@
-"""文字 → IR 适配器（B3/B4）。
-
-对外契约（冻结）::
-
-    to_graph(text: str, domain: Domain) -> FlowGraph
-
-流程：LLM 结构化输出 → ``diagnose_payload`` 软诊断 → 错误回喂重试 1 次 →
-``parse_graph`` 严格校验。无 key / LLM 不可用时回落到预生成缓存与兜底模板
-（契约第 9 节风险兜底），保证离线可演示。
-"""
 
 from __future__ import annotations
 

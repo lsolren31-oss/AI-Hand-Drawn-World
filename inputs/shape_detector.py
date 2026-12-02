@@ -1,8 +1,3 @@
-"""手绘形状检测（B9）：矩形 / 菱形 / 圆角矩形 / 平行四边形 / 箭头 五类。
-
-输入为二值图（墨迹=白，来自 image_processor.binarize）。
-分类基于轮廓多边形逼近 + 角度 / 顶点位置 / 凸缺陷分析，规范样本准确率 ≥ 80%。
-"""
 
 from __future__ import annotations
 
@@ -12,7 +7,6 @@ from typing import Any
 
 from inputs.image_processor import ImageProcessError, _cv2, _np
 
-#: 五类形状标签
 SHAPE_KINDS = ("rectangle", "diamond", "rounded_rect", "parallelogram", "arrow")
 
 _MIN_AREA = 200  # 像素面积下限：过滤噪点与文字笔画
@@ -92,7 +86,6 @@ def _classify(contour: Any, binary_shape: tuple[int, int]) -> tuple[str, float]:
     extent = area / max(w * h, 1)
     n_raw = len(cv2.approxPolyDP(contour, 0.03 * peri, True))
 
-    # 箭头：凹多边形，凸缺陷深（典型 7 顶点）
     if 5 <= n_raw <= 9:
         hull_idx = cv2.convexHull(contour, returnPoints=False)
         if hull_idx is not None and len(hull_idx) > 3:
@@ -104,7 +97,6 @@ def _classify(contour: Any, binary_shape: tuple[int, int]) -> tuple[str, float]:
 
     vertices = _quad_approx(contour, peri)
     if vertices is not None:
-        # 圆角检测：四边形边是弦，切过圆弧时 轮廓面积/四边形面积 明显 > 1
         quad_area = 0.5 * abs(sum(
             int(vertices[i][0]) * int(vertices[(i + 1) % 4][1])
             - int(vertices[(i + 1) % 4][0]) * int(vertices[i][1])
@@ -127,7 +119,6 @@ def _classify(contour: Any, binary_shape: tuple[int, int]) -> tuple[str, float]:
             return "parallelogram", 0.8
         return "rectangle", 0.55
 
-    # 无稳定四边形：用极值点做菱形兜底判定
     points = contour.reshape(-1, 2)
     extremes = np.array([
         points[points[:, 1].argmin()], points[points[:, 1].argmax()],
@@ -136,7 +127,6 @@ def _classify(contour: Any, binary_shape: tuple[int, int]) -> tuple[str, float]:
     if 0.4 <= extent <= 0.65 and _is_diamond(extremes, (x, y, w, h)):
         return "diamond", 0.7
 
-    # 圆角矩形 / 椭圆终止符：extent 高、轮廓圆滑
     circularity = 4 * math.pi * area / max(peri * peri, 1)
     if extent >= 0.6 and circularity >= 0.55:
         return "rounded_rect", 0.75
@@ -175,7 +165,6 @@ def _reading_order(shapes: list[DetectedShape]) -> list[DetectedShape]:
     along = centered @ axis
     across = centered @ normal
 
-    # 行容差：跟节点自身高度走，比固定像素值更适应不同分辨率
     tolerance = max(20.0, 0.6 * float(np.median([s.bbox[3] for s in shapes])))
     order = [int(i) for i in np.argsort(across)]
     rows: list[list[int]] = [[order[0]]]
@@ -208,7 +197,6 @@ def detect_filled_shapes(image: Any) -> tuple[list[DetectedShape], Any] | None:
     background = float(np.median(gray))
     mask = (np.abs(gray.astype(np.int16) - background) > _FILL_BG_TOLERANCE).astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8), iterations=1)
-    # 开运算（圆盘核）抹掉细连线与文字笔画，只留填充块
     blocks = cv2.morphologyEx(
         mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     )
@@ -220,7 +208,6 @@ def detect_filled_shapes(image: Any) -> tuple[list[DetectedShape], Any] | None:
         x, y, w, h, area = (int(v) for v in stats[index][:5])
         if area < _FILL_MIN_AREA or min(w, h) < _FILL_MIN_SIDE:
             continue
-        # UI 边框/工具条往往贴着图像边缘，节点不会
         if x <= 2 or y <= 2 or x + w >= width - 2 or y + h >= height - 2:
             continue
         if area / (w * h) < _FILL_MIN_RATIO:  # 工具栏、文字行等细长块填充率低
@@ -257,7 +244,6 @@ def detect_shapes(binary: Any) -> list[DetectedShape]:
     cv2, np = _cv2(), _np()
     if binary is None or getattr(binary, "ndim", 0) != 2:
         raise ImageProcessError("detect_shapes 需要二维二值图")
-    # 闭运算连接手绘断笔
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
     closed = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel, iterations=2)
     contours, hierarchy = cv2.findContours(closed, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)

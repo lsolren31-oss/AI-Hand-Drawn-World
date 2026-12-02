@@ -1,8 +1,3 @@
-"""手绘图像预处理（B8）：灰度、去噪、自适应二值化、透视矫正。
-
-cv2 / numpy 为可选重依赖（requirements-cv.txt），全部**惰性导入**：
-未安装时 import 本模块不报错，调用处理函数才抛 ``ImageProcessError``。
-"""
 
 from __future__ import annotations
 

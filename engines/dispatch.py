@@ -1,15 +1,3 @@
-"""执行入口分派（A6）—— 按 ``domain`` 选解释器或调度器。
-
-为什么要单独一个文件：`services.AppService.execute`、`main.py run`、子流程递归
-三处都需要"给一张图，跑出结果"，如果各自写 if/else，domain 一变就要改三处。
-
-| domain | 执行者 | 语义 |
-|---|---|---|
-| `flowchart` | `ProgramInterpreter` | 有环，按边逐跳，一次一步 |
-| `workflow` | `WorkflowScheduler` | DAG，按批推进，可并行 / 汇合 / 补偿 |
-
-子流程（`SUBFLOW`）通过 ``subflows`` 传入；``depth`` 由引擎维护，防止循环引用。
-"""
 
 from __future__ import annotations
 

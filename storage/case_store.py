@@ -1,45 +1,3 @@
-"""验收用例的落盘格式（B18 续）—— 一个 `.cases.json` 装一组「输入 → 期望输出」。
-
-## 为什么需要文件
-
-页面上手写的用例最多 8 行。真实业务动辄几十组（各种边界、各种反例），
-而用例的价值恰恰在**数量**上：写得越全，`已验证` 才越有意义（见 ``docs/已知边界.md`` #67）。
-手写 30 行在界面上既卡又改不动，所以给一个纯文本格式：能手写、能进版本库、能手改、
-能在命令行直接跑。
-
-## 文件长什么样
-
-```json
-{
-  "version": 1,
-  "graph": "用户中心",
-  "cases": [
-    {"label": "密码够长", "inputs": {"user": "alice", "pwd": "abcdefgh"}, "expect": "注册成功"},
-    {"label": "密码太短", "inputs": {"user": "alice", "pwd": "abc"}, "expect": "密码太短"},
-    {"label": "覆盖 …False 分支", "inputs": {"pwd": "a"}, "expect": "", "origin": "witness"}
-  ]
-}
-```
-
-``origin`` 可选（``user`` 自己写的 / ``witness`` 系统补的 / ``trial`` 试跑），**只在不是
-``user`` 时写出来** —— 它是给覆盖看板分账用的：``分支 4/4 走到`` 里有多少是系统按没走到的
-分支挑的输入，用户有权知道（见 ``docs/已知边界.md`` #81）。缺省当 ``user``：宁可少标一条，
-也不把用户自己想出来的用例说成机器补的。写成别的值直接报错 —— 那不是"标错了"，是"以为标上了"。
-
-顶层的 ``version`` / ``graph`` / ``note`` 都只为"人看懂"服务，解析时忽略
-（``version`` 存在且不是 1 时报错——那是另一套格式，不能猜）。
-也接受**裸数组**（``[{"inputs": …}, …]``），因为那份文件多半是脚本生成的。
-
-## 三条硬规矩
-
-1. **读不懂就报错，不猜**：错在哪一条、哪个字段，消息里要说清楚。
-   悄悄跳过一条的后果是"导入了 30 条、跑了 29 条"，而用户以为验全了。
-2. **空的用例文件算错**：0 条用例导进去，用户会以为"导成功了"，
-   实际什么都没验。这种"看起来成功的空动作"是这个项目一直在防的东西。
-3. **``expect`` 只收字符串和数字**：``true`` / ``false`` 明确报错，让他写「真」「假」。
-   因为判定口径是"显示成什么样就写什么样"（``docs/已知边界.md`` #70），
-   布尔输出在界面上显示为「真」，写 ``true`` 永远不可能命中，留着它等于留个坑。
-"""
 
 from __future__ import annotations
 
@@ -60,11 +18,8 @@ __all__ = [
     "save_cases",
 ]
 
-#: 用例文件后缀。与图文件 ``.flow.json`` 一样走"双后缀"，一眼能看出装的是什么。
 CASE_SUFFIX = ".cases.json"
 
-#: 一个文件最多装多少条。拦住"误把一个日志文件当用例导进来"这种事，
-#: 也顺手给页面一个明确的拒绝理由（比悄悄截断诚实）。
 MAX_CASES = 200
 
 #: 能读懂的格式版本。别的版本是另一套字段，不能猜。
@@ -75,7 +30,6 @@ class CaseFileError(ValueError):
     """用例文件读不懂。消息是给人看的，必须能指到"第几条、哪个字段"。"""
 
 
-# ---------------------------------------------------------------- 解析
 
 
 def _coerce_expect(raw: Any, where: str) -> str:
@@ -111,7 +65,6 @@ def _coerce_one(raw: Any, index: int) -> Case:
     if not isinstance(raw, dict):
         raise CaseFileError(f"{where} 应该是对象，收到 {type(raw).__name__}")
 
-    # 「没写 inputs / expect 字段」与「写了但是 null」都当空，但字段名要认全
     unknown = set(raw) - {"inputs", "expect", "label", "note", "origin"}
     if unknown:
         names = "、".join(sorted(unknown))
@@ -182,7 +135,6 @@ def parse_cases(text: str) -> list[Case]:
     return [_coerce_one(item, index) for index, item in enumerate(items, start=1)]
 
 
-# ---------------------------------------------------------------- 落盘
 
 
 def dump_cases(cases: list[Case], *, graph_name: str = "") -> str:
@@ -198,7 +150,6 @@ def dump_cases(cases: list[Case], *, graph_name: str = "") -> str:
             row["label"] = item.label.strip()
         row["inputs"] = dict(item.inputs)
         row["expect"] = item.expect
-        # 只在"不是人写的"时才写出来：文件干净，人改的时候也不会被一堆 user 呛到
         if item.origin and item.origin != ORIGIN_USER:
             row["origin"] = item.origin
         rows.append(row)

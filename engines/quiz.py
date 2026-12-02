@@ -1,32 +1,3 @@
-"""从一张图出题，并用执行引擎当判题器。
-
-## 为什么这件事只有这个项目能做
-
-大多数教学产品的题库是**人工编好、答案写死**的。这里不是：题从**学生自己刚画的图**里长出来，
-答案由**执行引擎**算出来，判分也由执行引擎做。所以：
-
-- 题库不用维护——图变了，题跟着变；
-- 答案不会错——答案是"跑出来的"，不是"背下来的"；
-- 判分不看字符串——填空题交上来一个新条件，**把它塞回图里真跑一遍**，输出对得上才算对。
-
-## 三种题（都由同一次执行派生，口径一致）
-
-| 类型 | 问什么 | 答案从哪来 | 判分 |
-|---|---|---|---|
-| ``output`` | 给定输入，最后输出什么 | ``ExecutionResult.outputs`` | 数值/文本比对 |
-| ``trace`` | 循环体执行了几次 | 事件流里循环头的访问次数 − 1 | 整数比对 |
-| ``fill`` | 把挖掉的条件补回来 | 原图的条件表达式 | **把学生的条件塞回去真跑** |
-
-``fill`` 是重点：写 ``i < n``、``i <= n - 1``、``n > i`` 都算对——只要在这个输入下跑出同样的结果。
-字符串比对做不到这一点；而"语义判分"正是执行引擎免费提供的能力。
-
-## 边界
-
-- 只支持 flowchart：workflow 是任务编排，没有"输出值"这种东西（同 ``generate_tests`` 的口径）。
-- 出题用的是 ``test_generator.generate_cases`` 的输入集合：边界值优先，不随机。
-  演示要的是"每次一样"，不是"每次新鲜"。
-- 判分只比**输出**，不比过程：学生写了个更绕但结果对的条件，算对。这符合"图是给人读的"定位。
-"""
 
 from __future__ import annotations
 
@@ -83,7 +54,6 @@ class Verdict:
     answer: str
 
 
-# ---------------------------------------------------------------- 取值与比对
 
 
 def _display(value: Any) -> str:
@@ -128,7 +98,6 @@ def _outputs_signature(result: Any) -> str:
     return "、".join(f"{k}={_display(v)}" for k, v in sorted(result.final_variables.items()))
 
 
-# ---------------------------------------------------------------- 出题
 
 
 def _inputs_text(inputs: dict[str, Any]) -> str:
@@ -249,7 +218,6 @@ def build_quiz(graph: FlowGraph, *, count: int = 3) -> Quiz:
     if target is not None and last is not None:
         expr = str(target.params.get("expr") or target.params.get("cond") or "")
         what = "判断" if target.kind is NodeKind.CONDITION else "循环"
-        # 标签里常常直接写着条件本身（`i <= n ?`），照抄就等于把答案印在题干上
         name = target.label or target.id
         if expr and expr in name:
             name = target.id
@@ -279,7 +247,6 @@ def build_quiz(graph: FlowGraph, *, count: int = 3) -> Quiz:
     )
 
 
-# ---------------------------------------------------------------- 判分
 
 
 def _grade_fill(graph: FlowGraph, question: Question, text: str) -> Verdict:

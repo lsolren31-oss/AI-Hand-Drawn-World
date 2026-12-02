@@ -1,14 +1,3 @@
-"""代码 → 流程图（B14，``inputs/code_reader.py``）的回归锁。
-
-这个功能的价值在于**精确**：源码是确定性的，读不懂就必须报错。
-所以这里锁住的不是"能转多少种写法"，而是三件事：
-
-1. **拓扑逐边正确**：判断真分两路、循环体真的回边、汇合点真的汇合；
-2. **读不懂一定报错**：不支持语法必须抛 ``CodeReadError`` 且带行号，
-   绝不允许产出一张"看起来完整、语义是错"的图；
-3. **round-trip 语义等价**：转出来的图再生成代码，跑出的结果与原代码一致。
-   第 3 条是前两条的总验收——只验节点数等于没验。
-"""
 
 from __future__ import annotations
 
@@ -34,7 +23,6 @@ def _kinds(graph) -> list[str]:
     return [node.kind.value for node in graph.nodes]
 
 
-# ---------------------------------------------------------------- 拓扑正确
 
 
 def test_sequential_code_becomes_a_chain() -> None:
@@ -85,9 +73,7 @@ else:
     conds = [n for n in graph.nodes if n.kind.value == "CONDITION"]
     assert len(conds) == 2
     edges = _edges(graph)
-    # 第二个判断挂在第一个的 False 分支上
     assert (conds[0].id, conds[1].id, "False") in edges
-    # 三个输出各自独立
     outputs = [n for n in graph.nodes if n.kind.value == "OUTPUT"]
     assert len(outputs) == 3
     assert validate_graph(graph) == []
@@ -108,7 +94,6 @@ print(i)
     edges = _edges(graph)
     assert (loop.id, body.id, "True") in edges
     assert (body.id, loop.id, None) in edges
-    # False 出循环，接到输出
     out = next(n for n in graph.nodes if n.kind.value == "OUTPUT")
     assert (loop.id, out.id, "False") in edges
 
@@ -187,7 +172,6 @@ def test_indented_snippet_is_dedented() -> None:
     assert "FOR" in _kinds(graph)
 
 
-# ---------------------------------------------------------------- 拒绝不可表达
 
 
 @pytest.mark.parametrize(
@@ -250,7 +234,6 @@ def test_provenance_is_manual_because_ir_has_no_code_source() -> None:
     assert graph.provenance.confidence == 1.0
 
 
-# ---------------------------------------------------------------- round-trip
 
 
 def _run_generated(code: str, *args: str) -> str:

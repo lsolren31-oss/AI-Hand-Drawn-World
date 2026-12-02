@@ -1,23 +1,3 @@
-"""画板 payload → ``FlowGraph``（C）。**纯函数，不依赖 Streamlit**，方便单测。
-
-画板（``interface/board_component/index.html``）交回来的是**用户亲手画的几何信息**，
-不是识别结果：::
-
-    {"rev": 3, "title": "圆的面积",
-     "shapes": [{"id": "s1", "type": "start", "x": 40, "y": 160, "w": 120, "h": 56, "text": "开始"}, ...],
-     "links":  [{"id": "l1", "from": "s1", "to": "s2"}, ...]}
-
-这里的活是把它翻译成 IR。**翻译必须"能补就补，补了就标出来"**：
-
-- 缺 START / 缺 END → 自动补一个（``inferred`` 边 + ``needs_review``），
-  而不是甩一句"图不合法"把用户画的东西全废掉
-- 判断框只有一条出边 → IR 要求恰好两条 True/False（S009），
-  缺的那条补到 END，并在图上用虚线标出来让人自己确认
-- 判断框的表达式不合法 → 照抄用户原文，让 A8 的诊断去报 E 码，
-  界面层不假装懂语义
-
-补出来的东西一律 ``inferred=True`` + 警告文案，**绝不悄悄补完还装作是用户画的**。
-"""
 
 from __future__ import annotations
 
@@ -31,7 +11,6 @@ from ir.flow_ir import Domain, FlowGraph, parse_graph
 
 __all__ = ["graph_from_board", "node_from_shape"]
 
-#: 画板图形类型 → IR 节点类型
 _TYPE_TO_KIND: Final[dict[str, str]] = {
     "start": "START",
     "end": "END",
@@ -41,7 +20,6 @@ _TYPE_TO_KIND: Final[dict[str, str]] = {
     "output": "OUTPUT",
 }
 
-#: 空文字的兜底标签
 _DEFAULT_TEXT: Final[dict[str, str]] = {
     "start": "开始",
     "end": "结束",
@@ -51,13 +29,11 @@ _DEFAULT_TEXT: Final[dict[str, str]] = {
     "output": "输出",
 }
 
-#: 从文字里剥掉的动词前缀（"输入整数 n" → "n"）
 _INPUT_PREFIX: Final[tuple[str, ...]] = ("请输入", "输入参数", "输入", "读入", "读取", "整数", "实数", "浮点数", "字符串")
 _OUTPUT_PREFIX: Final[tuple[str, ...]] = ("输出结果", "输出", "打印", "显示", "返回", "得到")
 
 _IDENT: Final[re.Pattern[str]] = re.compile(r"[A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*")
 
-#: 画判断框时常见的手写符号 → Python 运算符
 _SYMBOL: Final[dict[str, str]] = {
     "≥": ">=",
     "≤": "<=",
@@ -69,7 +45,6 @@ _SYMBOL: Final[dict[str, str]] = {
 }
 
 
-# ---------------------------------------------------------------- 小工具
 
 
 def _clean(text: str) -> str:
@@ -102,7 +77,6 @@ def _cond_expr(text: str) -> tuple[str, bool]:
     return expr, looks_ok
 
 
-# ---------------------------------------------------------------- 单节点
 
 
 def node_from_shape(shape: Mapping[str, Any], node_id: str) -> tuple[dict[str, Any], list[str]]:
@@ -163,7 +137,6 @@ def node_from_shape(shape: Mapping[str, Any], node_id: str) -> tuple[dict[str, A
     )
 
 
-# ---------------------------------------------------------------- 主流程
 
 
 def missing_variables(nodes: list[dict[str, Any]]) -> list[str]:
@@ -223,7 +196,6 @@ def graph_from_board(
     if len(starts) > 1:
         return None, warnings, ["画板上有多个「开始」框，只能留一个（其余可改成处理框）"]
 
-    # ---- 用户画的箭头
     edges: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for link in payload.get("links") or []:
@@ -238,7 +210,6 @@ def graph_from_board(
         seen.add((src, dst))
         edges.append({"from": src, "to": dst})
 
-    # ---- END 兜底（先补 END，后面补 START 时才有地方指）
     ends = [nid for nid, kind in kind_of.items() if kind == "END"]
     if not ends:
         end_id = "end"
@@ -264,7 +235,6 @@ def graph_from_board(
             edges.append({"from": nid, "to": end_id, "inferred": True})
         warnings.append("画板上没有「结束」框，已自动补一个并用虚线接住出口")
 
-    # ---- START 兜底
     if not starts:
         start_id = "start"
         nodes.insert(
@@ -289,7 +259,6 @@ def graph_from_board(
         starts = [start_id]
         warnings.append("画板上没有「开始」框，已自动补一个并用虚线连到入口节点")
 
-    # ---- 分支框必须恰好两条 True/False 出边（S009）
     inferred_branch = False
     for node in nodes:
         nid = node["id"]
@@ -331,9 +300,6 @@ def graph_from_board(
     has_inferred = any(e.get("inferred") for e in edges)
     title = _clean(str(payload.get("title") or "")) or "手绘流程图"
 
-    # 画板里常见"输出 n"却忘了画输入框：n 没声明的话，执行会 NameError、
-    # 生成的代码也少一个参数。这里补进 variables（不是补节点），
-    # 执行页就会给 n 一个输入框，生成的程序也能跑。
     variables = {
         n["params"]["var"]: {"type": "float", "default": 3.0}
         for n in nodes

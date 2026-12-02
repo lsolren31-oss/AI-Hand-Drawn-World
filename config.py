@@ -1,20 +1,3 @@
-"""全局配置（A1）。
-
-设计约束（对应协作规范"后端模块不允许在 import 时执行副作用"）：
-本模块 **不在 import 阶段** 读取 .env、不创建目录、不连接任何服务。
-所有取值集中在 ``get_settings()`` 内完成，进程内缓存一次。
-
-用法::
-
-    from config import get_settings
-    s = get_settings()
-    s.storage_dir          # Path
-    s.llm_api_key          # str | None
-
-**三个来源，优先级从高到低**：``data/settings.json``（界面「设置」页写的）
-> ``.env`` > 系统环境变量 > 本文件里的默认值。界面排最前是因为设置页保存完
-就得立刻生效 —— 否则用户改完还得回头手改 .env，那个页面等于白做。
-"""
 
 from __future__ import annotations
 
@@ -26,7 +9,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-# 项目根目录：config.py 所在目录，不受启动时 cwd 影响
 BASE_DIR: Path = Path(__file__).resolve().parent
 
 #: 界面「设置」页能改的字段白名单。
@@ -42,8 +24,6 @@ OVERRIDABLE_FIELDS: frozenset[str] = frozenset({
     "vlm_base_url",
     "vlm_model",
     "vlm_max_side",
-    # 读图策略（fast / accurate）与送图分辨率是"这次要快还是要准"的开关，
-    # 属于用户现场该能改的东西；放进白名单后设置页保存即可生效。
     "sketch_read_mode",
     "exec_max_steps",
     "exec_max_events",
@@ -145,29 +125,19 @@ def _env_list(key: str, default: list[str] | None = None) -> list[str]:
 class Settings:
     """一次性构建、不可变的运行期配置快照。"""
 
-    # ---------- 路径 ----------
     base_dir: Path = BASE_DIR
     storage_dir: Path = BASE_DIR / "data" / "projects"   # 项目存档（C8）
     assets_dir: Path = BASE_DIR / "assets" / "examples"  # 案例素材（C9）
     prompts_dir: Path = BASE_DIR / "llm" / "prompts"     # few-shot 提示词（B2）
     logs_dir: Path = BASE_DIR / "logs"
 
-    # ---------- 执行引擎（A4/A5） ----------
-    #: 步数配额：**不是"死循环判定阈值"**，而是"最多允许走多少步"。
-    #: 原来是 1000，结果"求和 1..1000"这种完全正确的程序直接被判成死循环
-    #: （3 个节点 × 1000 轮 ≈ 3000 步）。默认给到 10 万：正常演示程序够用，
-    #: 真正的死循环也只会跑 10 万步（约 1.5 秒）就停。
     exec_max_steps: int = 100_000
-    #: 事件流上限：回放页没人会一步步看十万条，而每条都带变量快照。
-    #: 超限后**执行继续**、只停止记录（``ExecutionResult.events_truncated=True``）。
     exec_max_events: int = 20_000
     exec_default_timeout: int = 60    # 单节点默认超时（秒）
 
-    # ---------- 工具适配器（A7） ----------
     http_timeout: int = 30
     http_allowed_hosts: list[str] = field(default_factory=list)  # 空 = 不限制（开发态）
 
-    # ---------- LLM（B1） ----------
     llm_api_key: str = ""
     llm_base_url: str = ""
     llm_model: str = "gpt-4o-mini"
@@ -175,8 +145,6 @@ class Settings:
     llm_max_retries: int = 1          # B3 要求：失败自动重试 1 次
     llm_temperature: float = 0.0
 
-    # ---------- VLM（手绘读图，可选通道） ----------
-    # 不配 key 时整条 VLM 通道静默关闭，手绘链路仍走原有 CV 路径，CI 不受影响。
     vlm_api_key: str = ""
     vlm_base_url: str = ""            # 空 = 按 model 前缀猜服务商默认地址
     vlm_model: str = ""               # 例如 deepseek-flash / qwen-vl-plus
@@ -190,22 +158,11 @@ class Settings:
     # 1~2 秒返回（实测 kimi-k3）。模型不认这个参数时会自动去掉重试，见 vlm_reader。
     vlm_disable_thinking: bool = True
 
-    # ---------- 读图通道偏好（B19） ----------
-    # accurate（默认）：跳过 OCR 的文字结论，整张图交给 VLM 读结构与文字，几十秒，
-    #   基本一个字不差；位置仍由 OCR / CV 提供（VLM 的坐标不可信）。
-    # fast：本地 CV + OCR，十几秒出结果。低分辨率图（长边 <1000px）里
-    #   10px 高的中文字会被读错一两个字（实测「注册」→「注题」、「登录」→
-    #   「登院」），而且**读错时的置信度照样是 0.94**，事后分不出来。
-    # 默认改成 accurate：用户反馈"读出来的内容正确率不高"，而准的那条路一直是
-    # 有的、只是排在 CV 失败之后才走。没配 VLM 时 accurate 会自动回落 fast，
-    # 所以离线/无 key 环境的行为不变。
     sketch_read_mode: str = "accurate"
 
-    # ---------- 其它 ----------
     log_level: str = "INFO"
     debug: bool = False
 
-    # ---- 便捷属性 ----
     @property
     def llm_ready(self) -> bool:
         """是否具备调用 LLM 的最低条件（有 key）。"""
@@ -255,7 +212,6 @@ def _build_settings() -> Settings:
     界面排在 .env 前面，理由很实在：设置页保存完要**立刻生效**，
     否则用户改完还得去手动编辑 .env 才能生效，那这个页面就没意义了。
     """
-    # 延迟导入 dotenv：未安装时降级为纯环境变量模式，不阻塞启动
     try:
         from dotenv import load_dotenv  # noqa: PLC0415
 

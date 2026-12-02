@@ -1,13 +1,3 @@
-"""自动出题与语义判分的回归锁。
-
-三条要钉住的：
-
-1. **题目确定性**：同一张图每次出的题完全一样（演示不能"每次刷新都不一样"）；
-2. **题干不泄答案**：填空题的题干里绝不能出现原条件 —— 节点的 ``label`` 常常直接写着
-   条件本身（``i <= n ?``），照抄 label 就等于把答案印在题干上；
-3. **判分是语义的**：``n >= i`` 与 ``i <= n`` 等价，都算对；``i < n`` 边界差一位
-   要被抓出来，且报错里要给出两边的数值，而不是一句"错了"。
-"""
 
 from __future__ import annotations
 
@@ -25,7 +15,6 @@ def _load(name: str):
     return load_graph(FIXTURES / f"{name}.flow.json")
 
 
-# ---------------------------------------------------------------- 出题
 
 
 def test_sum_to_n_gets_three_questions() -> None:
@@ -86,7 +75,6 @@ def test_broken_inputs_do_not_produce_a_quiz() -> None:
         build_quiz(parse_graph(payload))
 
 
-# ---------------------------------------------------------------- 判分
 
 
 def test_correct_answers_pass() -> None:
@@ -157,7 +145,6 @@ def test_truthy_answer_accepts_chinese_words() -> None:
     assert not grade(graph, first, other).ok
 
 
-# ---------------------------------------------------------------- 命令行入口
 
 
 def test_cli_prints_questions_without_answers_by_default(

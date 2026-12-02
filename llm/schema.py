@@ -1,8 +1,3 @@
-"""LLM 结构化输出约束与 prompt 组装（B2）。
-
-schema 唯一来源是 ``ir.export_json_schema()``（不手写）；few-shot 样例存于
-``llm/prompts/few_shots.json``，系统提示词存于 ``llm/prompts/system.md``。
-"""
 
 from __future__ import annotations
 

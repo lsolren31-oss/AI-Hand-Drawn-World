@@ -1,9 +1,3 @@
-"""画板 payload → IR 的转换测试（C）。
-
-画板是"用户亲手画的"，所以这里没有"识别置信度"可言，但**自动补齐**必须留痕：
-缺开始/缺结束/判断框只画了一条分支，都要补出来并标成 ``inferred``，
-否则用户会以为图上那条虚线也是自己画的。
-"""
 
 from __future__ import annotations
 
@@ -37,7 +31,6 @@ def circle_payload() -> dict:
     }
 
 
-# ---------------------------------------------------------------- 干净的一张图
 
 
 def test_clean_board_becomes_executable_graph() -> None:
@@ -80,7 +73,6 @@ def test_board_derives_variable_names_from_text() -> None:
     assert graph.node_map["b1"].params["var"] == "r"
 
 
-# ---------------------------------------------------------------- 自动补齐
 
 
 def test_missing_branch_is_added_and_marked_inferred() -> None:
@@ -177,7 +169,6 @@ def test_self_loop_and_dangling_links_are_ignored() -> None:
     assert len(graph.edges) == 4
 
 
-# ---------------------------------------------------------------- 参数推导
 
 
 def test_process_box_without_assignment_falls_back_to_constant() -> None:
@@ -231,7 +222,6 @@ def test_empty_text_still_produces_a_node() -> None:
     assert any("没写字" in w for w in warnings)
 
 
-# ---------------------------------------------------------------- 能跑才算完
 
 
 def test_output_variable_without_input_box_is_declared() -> None:

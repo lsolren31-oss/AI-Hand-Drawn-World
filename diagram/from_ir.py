@@ -1,16 +1,3 @@
-"""``FlowGraph`` → 路线图 spec：同一份 IR 的第二个视图（交付层用）。
-
-校正页改的是 IR，这里把 IR 投影成 ``diagram.spec.Roadmap``，所以改完节点
-路线图立刻跟着变 —— 执行 / 出代码 / 交付图永远同源。
-
-投影规则（泳道式）：
-
-- 列 = 分支泳道：主流程一列，每个条件 / 并行分叉的各分支各开一列（列名取边标签）；
-- 行 = 泳道内的先后顺序（中间表示）；投影时再把连续几行并进一条**阶段色带**，
-  带内节点串成装置链，判断 / 循环节点单独成带；
-- ``INPUT`` 节点上移成表头卡（panels），``END`` / ``OUTPUT`` 下移成结论带（footer）；
-- 每个节点画成一格：kind 中文名 + 图标 + 标签，参数与入边条件放 bullets / chips。
-"""
 
 from __future__ import annotations
 
@@ -23,7 +10,6 @@ from ir.flow_ir import Edge, FlowGraph, Node, NodeKind
 
 _ACCENTS = ("blue", "green", "orange", "purple", "gray")
 
-#: 泳道（列）上限：再多的并列分支挤进最后一列竖排，比横向拉成纸条好读
 _MAX_LANES = 7
 
 _BOOL_LABELS = frozenset({"true", "false"})
@@ -114,9 +100,6 @@ def glyph_for(node: Node) -> str:
     return _KIND_GLYPH.get(node.kind, "computer")
 
 
-#: 手绘读图适配器给"读不出可执行语句"的节点塞的占位：
-#: ``step7 = '吸附热力学分析'``。它是给解释器兜底用的，不是图上的内容 ——
-#: 渲染进交付图就变成一行 ``assign=step7=...``，读者看不懂还以为是乱码。
 _PLACEHOLDER_ASSIGN = re.compile(r"^step\d+\s*=\s*(?:'.*'|\".*\")$")
 
 
@@ -251,7 +234,6 @@ def roadmap_from_graph(graph: FlowGraph) -> Roadmap:
             row += 1
         occupied.add((row, lane_of[n.id]))
         row_of[n.id] = row
-        # 回边（循环）不开列也不当主续：画成源节点上的 chips，避免死循环
         back = [e for e in outs[n.id] if e.to in row_of]
         if back:
             loop_chips[n.id] = f"回边 → {by_id[back[0].to].label or back[0].to}"
@@ -269,8 +251,6 @@ def roadmap_from_graph(graph: FlowGraph) -> Roadmap:
                 lane_of[e.to] = len(lane_title) - 1
                 continue
             title = e.label or ""
-            # 分叉链抹掉后边标签只剩 True/False，拿它当泳道名没有信息量；
-            # 循环的 True/False 出口除外（那正是"循环体"的名字）。
             if not title or (title.lower() in _BOOL_LABELS
                              and n.kind not in (NodeKind.WHILE, NodeKind.FOR)):
                 title = (by_id[e.to].label or "").strip()[:12]
@@ -281,8 +261,6 @@ def roadmap_from_graph(graph: FlowGraph) -> Roadmap:
     for n in matrix:
         at[(row_of[n.id], lane_of[n.id])] = n
 
-    # 阶段分组：连续几行节点并进一条色带（带内串成小流程），判断 / 循环节点
-    # 单独成带 —— 参考图里读者先看到"几个阶段"，再看到阶段里的通道与装置链。
     branch_kinds = (NodeKind.CONDITION, NodeKind.WHILE, NodeKind.FOR, NodeKind.PARALLEL)
     # 色带容量随图规模放大：小图一条带一个阶段，大图一条带装下整个并行层，
     # 否则四十行的图会切出十几条色带，又长又碎。

@@ -1,11 +1,3 @@
-"""手绘识别结果的**结构收敛**（纯 payload 运算，不需要 cv2 / 网络）。
-
-覆盖两条实测出来的坑：
-
-1. 悬空节点不能"按阅读顺序接下一个"——并列分支的末端会被接成一条假链；
-2. 非分支节点的多出口（产品首页并列三个入口）在流程图 IR 里无处安放，
-   必须收敛成二叉判断链，否则一张读得完全正确的图最后卡在 E003。
-"""
 
 from __future__ import annotations
 
@@ -46,7 +38,6 @@ def _ends(payload: dict[str, Any]) -> list[tuple[str, str]]:
     return [(e["from"], e["to"]) for e in payload["edges"] if e["to"] == "end_auto"]
 
 
-# ==================== 分支末端：接 END，不接下一个 ====================
 
 
 def test_leaf_of_a_branch_ends_instead_of_chaining_to_the_next_branch() -> None:
@@ -84,7 +75,6 @@ def test_orphan_gets_an_in_edge_before_leaf_judgement() -> None:
     assert [e for e in payload["edges"] if e["to"] == "n2"]
 
 
-# ==================== 多路分叉：铺二叉判断链 ====================
 
 
 def test_three_way_fanout_becomes_binary_judgements() -> None:
@@ -208,7 +198,6 @@ def test_judgement_wins_the_orphan_over_a_branch_tail() -> None:
     assert ("tail", "lost") not in pairs
 
 
-# ==================== 收敛后必须是一张合法图 ====================
 
 
 def test_converged_graph_passes_structure_and_logic_checks() -> None:

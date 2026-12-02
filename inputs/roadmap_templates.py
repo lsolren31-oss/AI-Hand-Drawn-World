@@ -1,13 +1,3 @@
-"""技术路线图模板库：把参考图变成可复用的版式骨架。
-
-**为什么需要模板**：让视觉模型自由排版时，同一份草稿每次都会长出不同的列数、
-行数和卡片位置——这正是"拼凑"的根源。模板把**结构**钉死（几列、几行、每格
-放什么、什么外观），模型只负责往槽里填内容；渲染器保证版式永远一致。
-
-模板就是一份普通的 ``.roadmap.json``（见 ``data/templates/``），用真实的占位
-文字把骨架画出来，所以它同时是：生成约束、预览样例、以及用户手改的起点。
-新增模板只要往目录里丢一个 JSON + 在 catalog.json 里登记，不用改代码。
-"""
 
 from __future__ import annotations
 
@@ -123,7 +113,6 @@ def constrain(payload: dict[str, Any], template: Roadmap) -> dict[str, Any]:
     out["width"] = template.width
     out["footnote"] = str(payload.get("footnote") or template.footnote or "")
 
-    # 列：数量 / 顺序 / 配色钉死，标题让模型改得更贴内容
     src_columns = payload.get("columns") if isinstance(payload.get("columns"), list) else []
     columns: list[dict[str, Any]] = []
     for i, col in enumerate(template.columns):
@@ -135,7 +124,6 @@ def constrain(payload: dict[str, Any], template: Roadmap) -> dict[str, Any]:
         })
     out["columns"] = columns
 
-    # 行：数量钉死；每格按模板列数补齐
     src_rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
     rows: list[dict[str, Any]] = []
     for i, row in enumerate(template.rows):
@@ -162,7 +150,6 @@ def constrain(payload: dict[str, Any], template: Roadmap) -> dict[str, Any]:
         rows.append(item)
     out["rows"] = rows
 
-    # 表头卡：模板有就钉数量，没有就不强行加
     if template.panels:
         src_panels = payload.get("panels") if isinstance(payload.get("panels"), list) else []
         panels: list[dict[str, Any]] = []
@@ -177,7 +164,6 @@ def constrain(payload: dict[str, Any], template: Roadmap) -> dict[str, Any]:
             panels.append(fallback)
         out["panels"] = panels
 
-    # 结论带：结构取模板，文案取模型
     if template.footer:
         given = _cell_dict(payload.get("footer"))
         fallback = {

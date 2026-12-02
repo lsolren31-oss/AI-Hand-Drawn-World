@@ -1,12 +1,3 @@
-"""设置页（C10）与配置覆盖层。
-
-两层都测：
-- ``config`` 的覆盖文件：能不能读、能不能写、写坏了会不会把应用带崩；
-- 设置页：填进去 → 点保存 → 文件里真的有 → ``get_settings()`` **立刻**是新值。
-
-第二条是关键。配置是 ``lru_cache`` 的，保存后不 ``reload_settings()`` 的话
-页面显示"已保存"而后续调用还拿着旧 key —— 这种"看起来生效了"最费时间。
-"""
 
 from __future__ import annotations
 
@@ -50,7 +41,6 @@ def _button(app: AppTest, label: str):
     return next((b for b in app.button if b.label == label), None)
 
 
-# ---------------------------------------------------------------- 覆盖文件
 
 
 def test_overrides_round_trip(tmp_path: Path) -> None:
@@ -100,7 +90,6 @@ def test_bad_value_falls_back_to_the_old_one() -> None:
     assert out.exec_max_steps == base.exec_max_steps
 
 
-# ---------------------------------------------------------------- 页面
 
 
 def test_page_renders_and_never_echoes_the_key(monkeypatch, tmp_path: Path) -> None:
@@ -128,7 +117,6 @@ def test_save_writes_file_and_takes_effect_immediately(monkeypatch, tmp_path: Pa
 
     saved = json.loads(target.read_text(encoding="utf-8"))
     assert saved["llm_model"] == "demo-model"
-    # 保存即生效：不 reload 的话这里还是 .env 里的旧模型名
     assert config.get_settings().llm_model == "demo-model"
 
 

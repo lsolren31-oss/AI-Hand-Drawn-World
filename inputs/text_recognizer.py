@@ -1,17 +1,3 @@
-"""节点文字识别（B10）：PaddleOCR 惰性接入，兼容 2.x / 3.x 两套 API。
-
-paddleocr / paddlepaddle 为可选重依赖（requirements-cv.txt、requirements-ocr-gpu.txt）。
-未安装时 import 本模块不报错；调用识别才抛 ``OCRError``，
-sketch_adapter 捕获后降级为空文字（手绘结果本就 needs_review=True）。
-
-设计要点：
-1. **版本无关**：3.x 用 ``predict()`` + ``OCRResult``（dict 式），2.x 用 ``ocr()`` + 嵌套 list。
-   这里自动探测，两套返回结构都能解析——避免"换个版本就静默返回空串"。
-2. **不许静默失败**：遇到认不出的返回结构（例如将来 4.x 改字段名）直接抛 ``OCRError``，
-   而不是让 ``_join_lines`` 走 except 分支吐空字符串。
-3. **Windows 必须关 oneDNN**：Paddle 3.x 在 Windows CPU 上走 mkldnn 会抛
-   ``ConvertPirAttribute2RuntimeAttribute not support``，故 CPU 路径默认 ``enable_mkldnn=False``。
-"""
 
 from __future__ import annotations
 
@@ -30,7 +16,6 @@ _NOISE_CHARS = set("↓↑←→↔⇄⇅↕↔|/\\-_=~·.,;:!?()[]{}<>《》〈
 #: 两端需要剥掉的箭头/装饰符（内部符号保留，如 "n > 0"）。
 _TRIM_CHARS = "↓↑←→↔⇄⇅↕→ "
 
-#: 最低置信度；低于此值视作噪声（保持历史行为，见 test_recognizer_join_lines_filters_low_score）
 MIN_SCORE = 0.5
 
 
@@ -93,7 +78,6 @@ class TextRecognizer:
         self._ocr: Any = None
         self._is_v3: bool = False
 
-    # ------------------------------------------------------------------ 初始化
     def _ensure_ocr(self) -> Any:
         if self._ocr is not None:
             return self._ocr
@@ -108,7 +92,6 @@ class TextRecognizer:
         gpu = self._use_gpu if self._use_gpu is not None else _prefer_gpu()
         errors: list[str] = []
 
-        # 3.x 优先：predict 接口、显式设备、可关 oneDNN
         v3_kwargs: dict[str, Any] = {
             "lang": self._lang,
             "device": "gpu" if gpu else "cpu",
@@ -126,7 +109,6 @@ class TextRecognizer:
         except (TypeError, ValueError) as exc:
             errors.append(f"3.x 参数不被接受：{exc}")
 
-        # 2.x 兜底：use_angle_cls / use_gpu / show_log
         v2_kwargs: dict[str, Any] = {
             "lang": self._lang,
             "use_angle_cls": True,
@@ -143,7 +125,6 @@ class TextRecognizer:
 
         raise OCRError("PaddleOCR 初始化失败：" + "；".join(errors))
 
-    # ------------------------------------------------------------------ 识别
     def recognize(self, image: Any) -> str:
         """识别整幅图（BGR ndarray 或图片路径），返回拼接后的文本。"""
         ocr = self._ensure_ocr()
@@ -197,13 +178,11 @@ class TextRecognizer:
             return ""
         return self.recognize(image[y0:y1, x0:x1])
 
-    # ------------------------------------------------------------------ 解析
     @staticmethod
     def _join_lines(result: Any) -> str:
         """把 2.x 嵌套 list / 3.x OCRResult 统一解析成一行文本。"""
         if not result:
             return ""
-        # 3.x 若传入单个 OCRResult（dict 式），包一层
         pages = [result] if isinstance(result, Mapping) else result
 
         lines: list[str] = []

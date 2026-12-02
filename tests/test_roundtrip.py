@@ -1,16 +1,3 @@
-"""往返一致性门禁的回归锁（G → 代码 → G'）。
-
-这份测试要回答两个问题，缺一不可：
-
-1. **真的有东西被验过吗**——全部 flowchart 样例 × 五门语言，每一格要么通过，
-   要么在一个写明原因的跳过白名单里。白名单是**显式**的：多一格、少一格都红。
-2. **门禁真的会红吗**——一个从不失败的检查等于没有检查。下面用「篡改生成物」
-   的手法模拟三类真实故障（边界少一位 / 分支方向写反 / 语句丢失 / 入参丢失），
-   每一类都必须被抓到，且报错要指到第几行。
-
-第一个问题防"门禁空转"，第二个问题防"门禁形同虚设"。项目历史上"实心图形"
-一例悄悄从通过跌到失败（见 README 畸变矩阵那段），说明只靠人记得复跑靠不住。
-"""
 
 from __future__ import annotations
 
@@ -53,7 +40,6 @@ KNOWN_SKIPS: dict[tuple[str, str], str] = {
     ("linked_max", "cpp"): "generate",
     ("linked_max", "java"): "generate",
     ("linked_max", "javascript"): "generate",
-    # C 打印 bool 要写成 is_prime ? "true" : "false"，三目不在读入子集里。
     ("prime", "c"): "parse",
     ("prime", "cpp"): "parse",
 }
@@ -63,7 +49,6 @@ def _load(stem: str):
     return load_graph(FIXTURE_DIR / f"{stem}.flow.json")
 
 
-# ---------------------------------------------------------------- 1. 矩阵：验过什么
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
@@ -111,7 +96,6 @@ def test_gate_is_not_vacuous() -> None:
     )
 
 
-# ---------------------------------------------------------------- 2. 牙齿：篡改必须被抓到
 
 
 def _corrupt(stem: str, language: str, old: str, new: str) -> str:
@@ -177,7 +161,6 @@ def test_gate_catches_lost_input_contract(monkeypatch: pytest.MonkeyPatch) -> No
     assert "入参契约" in result.diffs[0].describe()
 
 
-# ---------------------------------------------------------------- 3. 骨架本身的性质
 
 
 def test_skeleton_ignores_node_ids_and_layout() -> None:
@@ -212,7 +195,6 @@ def test_skeleton_drops_empty_block_placeholder() -> None:
     assert lines[0].startswith("IF ")
 
 
-# ---------------------------------------------------------------- 4. 边界：不该静默发生的事
 
 
 def test_algorithm_source_excludes_the_wrapper() -> None:
@@ -257,7 +239,6 @@ def test_parsed_back_graph_is_still_executable() -> None:
     assert 55 in result.outputs.values(), result.outputs
 
 
-# ---------------------------------------------------------------- 5. 命令行入口
 
 
 def test_cli_runs_all_fixtures_and_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
@@ -309,7 +290,6 @@ def test_cli_returns_1_when_a_round_trip_fails(
     assert "S total = 1" in out
 
 
-# ---------------------------------------------------------------- 6. 报告文案（给人看的部分）
 
 
 def test_diff_describe_covers_both_one_sided_cases() -> None:
@@ -343,7 +323,6 @@ def test_result_properties_and_summary() -> None:
     assert skipped.detail == "三目运算符", "跳过标签去掉前缀与行号，好聚成一行统计"
 
 
-# ---------------------------------------------------------------- 7. 门面接线（页面只认 services）
 
 
 def test_result_carries_the_skeleton_for_the_page() -> None:

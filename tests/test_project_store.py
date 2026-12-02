@@ -1,12 +1,3 @@
-"""项目存档测试（C8）。
-
-存档是"用户唯一会心疼的东西"——识别错了可以重跑，存档丢了就是丢了。
-所以这一层的三个承诺都要有测试兜着：
-
-1. **id 一定是 ASCII 且不可穿越目录**（``../../etc/passwd`` 之类必须被拒）；
-2. **坏文件不能拖垮历史列表**（一个半截 JSON 不该让整页崩）；
-3. **结构不合法的草稿也能存**（画到一半的判断节点只连了一条边，照样得存下）。
-"""
 
 from __future__ import annotations
 
@@ -22,7 +13,6 @@ def _graph():
     return load_graph("tests/fixtures/ir/odd_even.flow.json")
 
 
-# ---------------------------------------------------------------- id 与命名
 
 
 def test_new_project_id_is_ascii_and_safe() -> None:
@@ -49,7 +39,6 @@ def test_clean_name_defaults_and_truncates() -> None:
     assert len(store.clean_name("长" * 200)) == store._NAME_MAX
 
 
-# ---------------------------------------------------------------- 存取
 
 
 def test_save_then_load_roundtrip(tmp_path) -> None:
@@ -95,7 +84,6 @@ def test_save_payload_keeps_invalid_draft(tmp_path) -> None:
         "variables": {},
         "provenance": {"source": "manual", "confidence": 1.0, "needs_review": True},
     }
-    # 先确认它确实是"不合法的"：严格解析会失败
     graph, errors = parse_graph_soft(draft)
     assert errors, "这个草稿本来就该是不合法的"
 
@@ -111,7 +99,6 @@ def test_load_soft_does_not_validate(tmp_path) -> None:
     assert store.load_soft(draft_id, base=tmp_path)["weird"] is True
 
 
-# ---------------------------------------------------------------- 列表
 
 
 def test_list_projects_sorted_by_update_time(tmp_path) -> None:
@@ -140,7 +127,6 @@ def test_list_projects_on_missing_dir_returns_empty(tmp_path) -> None:
     assert store.list_projects(base=tmp_path / "not-there") == []
 
 
-# ---------------------------------------------------------------- 删除
 
 
 def test_delete_removes_file(tmp_path) -> None:

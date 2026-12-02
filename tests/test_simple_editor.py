@@ -1,13 +1,3 @@
-"""简单模式校正页的纯函数（C4）。
-
-页面本身由 ``test_interface_pages`` 的 AppTest 用例跑，这里只钉住三件容易静默
-出错的小事：
-
-1. **params(JSON) ↔ 人话** 的往返。写错一个键名，用户填的"方案 = 1"就存在
-   一个没人读的字段里 —— 页面上看得见，生成的代码里没有，比报错更糟。
-2. **校验提示说人话**。"语法错误（invalid syntax）"对着不懂编程的人等于没说。
-3. **枚举不漏翻**。漏一种，那种节点的下拉里就只剩 ``TOOL_CALL``。
-"""
 
 from __future__ import annotations
 
@@ -29,8 +19,6 @@ from interface.simple_editor import (
 from ir.flow_ir import Domain
 from ir.registry import kinds_for
 
-# ---------------------------------------------------------------- params ↔ 人话
-
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
@@ -39,7 +27,6 @@ from ir.registry import kinds_for
         ('{"expr": "n % 2 == 0"}', ("expr", "n % 2 == 0")),
         ('{"cond": "i < n"}', ("cond", "i < n")),
         ('{"var": "n"}', ("var", "n")),
-        # 界面写回时存的是 dict（data_editor 回来的是 records），也得认
         ({"expr": "S == 0"}, ("expr", "S == 0")),
         # 空 / 坏 JSON / 非 dict：一律当"没填"，不能让页面抛栈
         ("", ("", "")),
@@ -83,7 +70,6 @@ def test_set_impl_drops_the_stale_key_when_kind_changes() -> None:
     params = json.loads(row["params"])
     assert params["assign"] == "方案 = 1"
     assert "expr" not in params
-    # 不认识的键不该被顺手删掉（以后加了新参数，这里不该悄悄丢）
     assert params["join_key"] == "k"
 
 
@@ -108,7 +94,6 @@ def test_impl_of_and_set_impl_round_trip() -> None:
     assert _impl_of(row) == (key, text)
 
 
-# ---------------------------------------------------------------- 校验提示
 
 
 @pytest.mark.parametrize("kind", ["CONDITION", "WHILE", "FOR", "OUTPUT"])
@@ -165,7 +150,6 @@ def test_explain_leaves_start_and_end_alone() -> None:
     assert _explain("END", "") is None
 
 
-# ---------------------------------------------------------------- 枚举不漏翻
 
 
 @pytest.mark.parametrize("domain", list(Domain))
@@ -191,7 +175,6 @@ def test_branch_labels_round_trip() -> None:
         assert _BRANCH_BACK[ir_label] == cn
 
 
-# ---------------------------------------------------------------- 下拉文字
 
 
 def test_node_options_shows_the_text_on_the_box_not_the_id() -> None:

@@ -1,11 +1,3 @@
-"""统一 IR 包：全项目地基（节点 + 边 + 变量）。
-
-对外只从 ``ir.flow_ir`` 取类型，不要在别处重复定义数据结构。
-
-本 ``__init__`` 采用**惰性重导出**（PEP 562）：既能让 ``from ir import FlowGraph`` 可用，
-又不会在 import 阶段把全部子模块拉起——这点很重要，否则
-``python -m ir.flow_ir`` 会报 "found in sys.modules after import of package" 警告。
-"""
 
 # ruff: noqa: F401  —— 本文件是重导出层，符号供外部使用
 from __future__ import annotations
@@ -47,7 +39,6 @@ if TYPE_CHECKING:  # 仅供类型检查器与 IDE
     from ir.validation import REQUIRED_PARAMS, check_structure, required_param_table
 
 _EXPORTS = {
-    # flow_ir
     "SCHEMA_VERSION": "ir.flow_ir",
     "Domain": "ir.flow_ir",
     "Edge": "ir.flow_ir",
@@ -63,7 +54,6 @@ _EXPORTS = {
     "parse_graph": "ir.flow_ir",
     "parse_graph_soft": "ir.flow_ir",
     "save_graph": "ir.flow_ir",
-    # registry（A3）
     "DEFAULT_REGISTRY": "ir.registry",
     "ExecutionContext": "ir.registry",
     "Handler": "ir.registry",
@@ -77,7 +67,6 @@ _EXPORTS = {
     "has_handler": "ir.registry",
     "kinds_for": "ir.registry",
     "register": "ir.registry",
-    # validation
     "REQUIRED_PARAMS": "ir.validation",
     "check_structure": "ir.validation",
     "required_param_table": "ir.validation",

@@ -1,4 +1,3 @@
-"""IR → 技术路线图投影：每个节点都得进图，分支 / 循环各得其所。"""
 
 from __future__ import annotations
 
@@ -56,14 +55,11 @@ def test_loop_opens_a_body_column_and_keeps_main_flow() -> None:
     graph = _load("sum_to_n.flow.json")
     roadmap = from_ir.roadmap_from_graph(graph)
     assert len(roadmap.columns) == 2
-    # 循环体在分支列，出口（输出 total）留在主流程收口进 footer
     body = _shown_labels(roadmap)
     assert "total = total + i" in body
     assert roadmap.footer is not None and roadmap.footer.center == "结束"
-    # 输入节点上移成表头卡
     want = [n.label for n in graph.nodes if n.kind is NodeKind.INPUT]
     assert [p.title for p in roadmap.panels] == want
-    # band 版式：连续节点并进阶段色带（带内小流程），分支泳道名进格子表头
     assert len(roadmap.rows) == 3  # [初始化] [循环判断] [循环体]
     assert any(len(c.steps) >= 2 for r in roadmap.rows for c in r.cells if c)
     assert any(c.header == "True" for r in roadmap.rows for c in r.cells if c)
@@ -78,7 +74,6 @@ def test_condition_branch_gets_its_own_column() -> None:
     for name in names:
         roadmap = from_ir.roadmap_from_graph(_load(name))
         forked = any(c.branch is not None for r in roadmap.rows for c in r.cells if c)
-        # 分叉要么开泳道（分支链较长），要么画格内分叉（两岔直接收尾）
         assert len(roadmap.columns) >= 2 or forked, name
 
 
@@ -97,7 +92,6 @@ def test_placeholder_assign_stays_out_of_the_delivery_view() -> None:
     svg = diagram_svg.svg_document(roadmap)
     assert "step1" not in svg
     assert "把 n 存下来" not in svg
-    # 真实赋值照常投影：过滤的是执行占位，不是 assign 这个字段
     assert "assign=i = 1" in svg
     assert "total = total + i" in svg
 
@@ -158,7 +152,6 @@ def test_fanout_splits_collapse_into_parallel_channels() -> None:
     shown = _shown_labels(roadmap)
     assert {"测：XRD", "测：FTIR", "测：SEM", "测：N2 吸附"} <= shown
     assert "分叉点" not in shown
-    # 四路并列分支排在同一条色带里横排，不是一节一节的分叉点竖链
     wide = [r for r in roadmap.rows
             if sum(1 for c in r.cells if c and not c.is_empty) >= 4]
     assert wide, [[c.header if c else None for c in r.cells] for r in roadmap.rows]

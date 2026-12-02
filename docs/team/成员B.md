@@ -1,7 +1,7 @@
 # 成员 B 角色说明书 —— AI 与生成
 
 > 适用：成员 B（AI 与生成负责人）｜ 版本：v1.0（2026-11-17）
-> 配套必读：仓库根目录 `README.md` 的「IR v1.0 冻结契约」、同目录 `BACKLOG.md`、`ir/flow_graph.schema.json`
+> 配套必读：`../技术手册.md` 的「IR v1.0 冻结契约」、同目录 `BACKLOG.md`、`ir/flow_graph.schema.json`
 > 本文件是**独立可读**的：只拿到这一份也能开工；也是给 AI 助手的最完整上下文。
 
 ---

@@ -1,24 +1,3 @@
-"""Sketch2World 界面入口（C1）。
-
-启动::
-
-    python main.py ui
-    # 等价于：streamlit run interface/app.py
-
-本文件只干四件事：**配置页面 → 注入主题 → 初始化服务与状态 → 挂页面路由**。
-业务代码全在各自的页面文件里，这里不写任何识别 / 执行逻辑。
-
-### 默认服务：真实引擎 + 兜底（D9 已切换）
-
-```python
-SERVICE = MockAppService()   # 真名：真实 AppService + 失败降级（历史名字没改，见 mock_service 文档）
-# SERVICE = AppService()     # 裸门面，调试用：任何异常直接抛到页面，不给兜底
-```
-
-页面代码通过 ``state.service()`` 拿实例，**一行都不用动**（验收标准第 3 条）。
-侧边栏会显示"真实引擎"；一旦某次调用真的降级成脚本数据，同一位置会标出
-「兜底 N 次」与最近一次的原因 —— 静默降级等于骗人。
-"""
 
 from __future__ import annotations
 
@@ -35,23 +14,16 @@ st.set_page_config(
 from config import get_settings  # noqa: E402
 from interface import components as c  # noqa: E402
 from interface import runner, state, theme  # noqa: E402
-from interface.board_page import render as render_board  # noqa: E402
-from interface.editor_page import render as render_editor  # noqa: E402
 from interface.execution_page import render as render_execution  # noqa: E402
 from interface.mock_service import MockAppService  # noqa: E402
 from interface.project_io import OpenProjectError, open_project  # noqa: E402
-from interface.report_page import render as render_report  # noqa: E402
 from interface.roadmap_page import render as render_roadmap  # noqa: E402
 from interface.settings_page import render as render_settings  # noqa: E402
 from interface.upload_page import render as render_upload  # noqa: E402
 from storage import project_store as store  # noqa: E402
 
-# ---------------------------------------------------------------- 服务选择
-
 SERVICE = MockAppService()   # 真实 AppService + 失败降级（D9 默认）
-# SERVICE = AppService()     # 裸门面：调试用，任何异常会直接抛到页面（需同步 import）
 
-# ---------------------------------------------------------------- 初始化
 
 state.ensure()
 if st.session_state.get("service") is None:
@@ -60,20 +32,14 @@ if st.session_state.get("service") is None:
 theme.inject(theme.current_mode())
 
 PAGES = [
-    # 技术路线图排第一、也是默认页：这是这套工具的主交付物（论文插图），
-    # 打开就在这里，不需要先穿过流程图那条链路。
-    ("技术路线图", "roadmap", ":material/schema:", render_roadmap, True),
-    ("上传 / 识别", "upload", ":material/upload_file:", render_upload, False),
-    ("画板", "board", ":material/draw:", render_board, False),
-    ("人工校正", "editor", ":material/edit_note:", render_editor, False),
-    ("执行回放", "execution", ":material/play_circle:", render_execution, False),
-    ("诊断与报告", "report", ":material/description:", render_report, False),
-    # 设置放最后：它不进任何一条主链路，位置本身就在说"平时不用来"。
+    # 上传 / 识别排第一、也是默认页：识别结果、人工校正、诊断与报告都内嵌在这一页。
+    ("上传 / 识别", "upload", ":material/upload_file:", render_upload, True),
+    ("技术路线图", "roadmap", ":material/schema:", render_roadmap, False),
+    ("流程展示", "execution", ":material/play_circle:", render_execution, False),
     ("设置", "settings", ":material/settings:", render_settings, False),
 ]
 
 
-# ---------------------------------------------------------------- 侧边栏
 
 
 def _sidebar_brand() -> None:
@@ -90,16 +56,12 @@ def _sidebar_status() -> None:
     graph = state.graph()
     settings = get_settings()
 
-    # "真实引擎"是常态（D9 之后默认就走真实现）。会降级的只有"这次调用的数据来源"，
-    # 所以命中兜底时**在同一行标出来**，而不是笼统地把服务整块标成"演示数据"。
     degradations = getattr(svc, "degradations", [])
     fallback_count = getattr(svc, "degradation_count", len(degradations))
     service_cell = "<b>真实引擎</b>"
     if fallback_count:
         service_cell += f" · 兜底 {fallback_count} 次"
 
-    # 只留三行：引擎与 LLM 一行、当前图一行、存档一行。置信度、待校正这些
-    # 各页自己会显示，侧栏再抄一遍就是重复信息 —— 也是"乱"的一半来源。
     rows = [
         f"{service_cell} · LLM {'已配置' if settings.llm_ready else '未配置'}",
     ]
@@ -112,7 +74,6 @@ def _sidebar_status() -> None:
     if st.session_state.get("project_id"):
         rows.append(f"存档　{c.esc(st.session_state['project_id'])}")
     if not settings.llm_ready:
-        # 没 key 时指一下路：设置页是这件事唯一的入口，侧栏不提就没人知道
         rows.append('没配 key　→ 左侧「设置」')
     if degradations:
         rows.append(f"最近　{c.esc(degradations[-1])}")
@@ -171,21 +132,17 @@ def build_sidebar() -> None:
     with st.sidebar:
         _sidebar_brand()
         _sidebar_status()
-        # 后台任务卡：正在跑的执行 / 读图。放在"当前图"下面、历史项目上面 ——
-        # 它答的是"现在有东西在跑吗"，属于状态，不属于操作。
         runner.sidebar_status()
         _sidebar_history()
         _sidebar_footer()
 
 
-# ---------------------------------------------------------------- 路由
 
 
 def _run() -> None:
     build_sidebar()
 
     try:
-        # st.navigation 让每页有独立 URL，刷新不丢页（1.39+ 才有）
         pages = [
             st.Page(
                 func,
@@ -196,12 +153,11 @@ def _run() -> None:
             )
             for title, url_path, icon, func, is_default in PAGES
         ]
-        # 页面之间互相跳转要用到 st.Page 对象（例如"识别完直接去校正"），
+        # 页面之间互相跳转要用到 st.Page 对象（例如"识别完去流程展示"），
         # 按 url_path 登记在会话里，state.goto() 按名字取。
         st.session_state["_nav"] = {item[1]: page for item, page in zip(PAGES, pages, strict=True)}
         st.navigation(pages).run()
     except AttributeError:
-        # 极端情况：Streamlit 版本过老没有 st.navigation，退回单选路由
         titles = [p[0] for p in PAGES]
         picked = st.sidebar.radio("页面", titles, label_visibility="collapsed")
         dict(zip(titles, PAGES, strict=True))[picked][3]()

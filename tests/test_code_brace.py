@@ -1,16 +1,3 @@
-"""花括号语言的代码转图回归：C / C++ / Java / Go / 仓颉 / JS / C# / Rust / Kotlin / Swift。
-
-锁三件事，顺序就是重要程度：
-
-1. **同一段算法，十门语言画出来是同一张图**。各语言各写一套发射逻辑就会漂，
-   而拓扑就是全部语义 —— 漂了就是"看着像，跑出来错"。
-2. **转出来的图真能跑对**。只断言节点数等于没验：`for` 的边界写成 `range(1, n + 1)`
-   还是 `range(1, n)`，节点数一样，结果差一个 n。
-3. **读不懂一定报错，且带行号**。给一张编出来的图，用户会拿去执行、去演示。
-
-对应的实现分工：``inputs/code_brace.py``（词法 + 子集解析）、
-``inputs/code_dialects.py``（语言差异表）、``inputs/code_build.py``（唯一的发射器）。
-"""
 
 from __future__ import annotations
 
@@ -20,9 +7,6 @@ from engines.dispatch import run_graph
 from inputs.code_dialects import detect, get, names
 from inputs.code_reader import CodeReadError, to_graph
 
-# ---------------------------------------------------------------- 样例
-
-#: 十门语言写同一件事：读入 n，累加 1..n，输出。输入语法各不相同是重点。
 SUM_PROGRAMS: dict[str, str] = {
     "c": """
 #include <stdio.h>
@@ -127,8 +111,6 @@ print(total)
 """,
 }
 
-#: Rust 没有教学级的"读一行整数"写法（真写要 `stdin().read_line` + `parse` 两行，
-#: 表达式层也表达不了），所以样例直接把 n 写成字面量 —— 这不影响拓扑验证。
 RUST_PROGRAM = """
 fn main() {
     let n: i32 = 10;
@@ -140,7 +122,6 @@ fn main() {
 }
 """
 
-#: 带输入的九门：整齐的 START → INPUT → PROCESS → FOR → PROCESS → OUTPUT → END
 EXPECTED_KINDS = ["START", "INPUT", "PROCESS", "FOR", "PROCESS", "OUTPUT", "END"]
 
 
@@ -154,7 +135,6 @@ def _run(graph, inputs: dict | None = None):
     return out
 
 
-# ---------------------------------------------------------------- 拓扑一致
 
 
 @pytest.mark.parametrize("language", sorted(SUM_PROGRAMS))
@@ -196,7 +176,6 @@ def test_rust_range_is_inclusive_at_the_right_end() -> None:
     assert list(_run(graph).outputs.values()) == [55]
 
 
-# ---------------------------------------------------------------- 自动识别
 
 
 @pytest.mark.parametrize("language", sorted(SUM_PROGRAMS))
@@ -240,7 +219,6 @@ def test_language_table_is_not_empty_and_has_unique_keys() -> None:
     assert {d.name for d in dialects} >= {"C", "C++", "Java", "Go", "仓颉"}
 
 
-# ---------------------------------------------------------------- 判断 / 循环
 
 
 def test_if_else_splits_into_two_labeled_branches() -> None:
@@ -262,7 +240,6 @@ int main() {
     assert set(branches) == {"True", "False"}
     assert branches["True"] != branches["False"], "两条分支不能进同一个节点"
     assert cond.params["expr"] == "n % 2 == 0"
-    # 两支最后都要汇到结束
     for target in branches.values():
         assert any(edge.from_ == target and edge.to == "end" for edge in graph.edges)
 
@@ -351,7 +328,6 @@ int sub(int a, int b) {
     assert "没有 main" in str(excinfo.value)
 
 
-# ---------------------------------------------------------------- 声明与类型
 
 
 def test_declared_types_reach_the_variable_table() -> None:
@@ -412,7 +388,6 @@ int double_it(int n) {
     assert list(_run(graph, {"n": 21}).outputs.values()) == [42]
 
 
-# ---------------------------------------------------------------- 输出 / 输入写法
 
 
 @pytest.mark.parametrize(
@@ -468,13 +443,11 @@ public class A {
     assert "sc" not in graph.variables
 
 
-# ---------------------------------------------------------------- 区间写法
 
 
 @pytest.mark.parametrize(
     ("language", "source", "n", "expected"),
     [
-        # `i < n` 与 `i <= n` 差一项，是这类转换最容易错的地方
         ("c", "int main() { int s = 0; for (int i = 1; i < 4; i++) { s += i; } printf(\"%d\", s); return 0; }", None, 6),
         ("c", "int main() { int s = 0; for (int i = 1; i <= 4; i++) { s += i; } printf(\"%d\", s); return 0; }", None, 10),
         ("swift", "var s = 0\nfor i in 1..<4 { s += i }\nprint(s)", None, 6),
@@ -501,7 +474,6 @@ def test_descending_loop_uses_a_negative_step() -> None:
     assert list(_run(graph).outputs.values()) == [6]
 
 
-# ---------------------------------------------------------------- 门面
 
 
 def test_python_still_goes_through_ast() -> None:
@@ -540,7 +512,6 @@ def test_workflow_domain_is_still_refused() -> None:
         to_graph(SUM_PROGRAMS["c"], Domain.WORKFLOW, "c")
 
 
-# ---------------------------------------------------------------- 边角与报错
 
 
 def test_top_level_function_definition_is_skipped() -> None:
@@ -613,7 +584,6 @@ int main() {
     assert _kinds(graph) == ["START", "PROCESS", "OUTPUT", "END"]
 
 
-# ---------------------------------------------------------------- 「我的代码没问题」
 
 #: 用户真的会粘上来的那种程序：能编能跑，但一口气踩了四样超出子集的写法。
 #: 第一版会停在第一个解析漏洞上，报「赋值语句 'arr = { 5, 3, 8, 1, 9' 超出支持范围」——
@@ -653,9 +623,7 @@ def test_dialect_reports_every_blocker_in_one_message() -> None:
         to_graph(BUBBLE_SORT_C, language="c")
     message = str(excinfo.value)
 
-    # 第一句就得把责任划清：代码是对的，是图的表达能力不够
     assert "没有语法问题" in message
-    # 三样超范围的写法都要在：函数不展开、下标赋值（两行合成一条）
     assert "自定义函数 bubbleSort" in message
     assert "下标赋值" in message
     assert "第 9 行" in message

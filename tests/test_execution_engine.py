@@ -1,14 +1,3 @@
-"""flowchart 解释器（A4）测试。
-
-验收口径来自 BACKLOG 的 D4 里程碑："执行引擎能逐步跑出事件流 → C 的可视化页可真实联调"。
-所以除了"结果对不对"，重点验证**事件流能不能被界面直接用**：
-
-- `step` 从 1 连续递增，`next_node` 串成完整路径（界面靠它画走到哪了）；
-- `variables` 是每一步的**独立深拷贝**（共享引用会让回放全部显示最终值，是最高频返工点）；
-- 出错时事件流保留到出错节点，`message` 里带节点 id（界面要高亮它）。
-
-同时覆盖四类边界：缺输入、表达式错、死循环、多出口。
-"""
 
 from __future__ import annotations
 
@@ -27,7 +16,6 @@ from services import AppService
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ir"
 
 
-# ==================== 测试图 ====================
 
 
 def odd_even() -> FlowGraph:
@@ -92,7 +80,6 @@ def dead_loop_graph() -> FlowGraph:
     )
 
 
-# ==================== 1. 正常执行 ====================
 
 
 @pytest.mark.parametrize(("n", "expected_output"), [(4, "偶数"), (7, "奇数")])
@@ -134,14 +121,12 @@ def test_for_loop_semantics() -> None:
     assert any("迭代结束" in message for message in messages)
 
 
-# ==================== 2. 事件流契约 ====================
 
 def test_steps_are_sequential_and_linked() -> None:
     result = execute_graph(odd_even(), {"n": 4})
     assert [event.step for event in result.events] == list(range(1, result.steps + 1))
     assert result.steps == len(result.events)
 
-    # next_node 把事件串成一条完整路径，最后一步没有后继
     for current, following in zip(result.events, result.events[1:], strict=False):
         assert current.next_node == following.node_id
     assert result.events[-1].next_node is None
@@ -179,7 +164,6 @@ def test_internal_state_never_leaks_into_snapshots() -> None:
     assert not [name for name in result.final_variables if name.startswith("__")]
 
 
-# ==================== 3. 运行期错误 → success=False（保留事件流） ====================
 
 def test_missing_input_returns_failed_result() -> None:
     graph = parse_graph(
@@ -295,7 +279,6 @@ def test_end_node_expr_goes_into_outputs() -> None:
     assert result.outputs == {"e": 42}
 
 
-# ==================== 4. 结构性错误 → 抛异常 ====================
 
 def test_dead_loop_hits_max_steps_with_trace() -> None:
     with pytest.raises(StepLimitExceeded) as exc:
@@ -352,7 +335,6 @@ def test_unexpected_handler_bug_is_not_swallowed() -> None:
         ProgramInterpreter(graph, registry=registry).run()
 
 
-# ==================== 5. 上下文与门面 ====================
 
 
 def test_state_context_satisfies_protocol() -> None:
@@ -387,7 +369,6 @@ def test_app_service_execute_is_wired() -> None:
     assert len(result.events) == result.steps > 0
 
 
-# ==================== 进度回调（后台执行 / 界面进度条） ====================
 
 
 def test_on_event_pushes_every_failure_and_the_last_step() -> None:

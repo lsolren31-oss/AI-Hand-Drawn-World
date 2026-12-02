@@ -1,32 +1,8 @@
-"""IR 图级结构校验（A2）。
-
-**边界声明**（避免和 A8 抢活）
-- 本模块只判断"图作为数据结构是否自洽"：悬空边、必填参数、分支出口、domain 与 kind 兼容性。
-  违规 = 数据坏，构造 ``FlowGraph`` 时直接抛异常。
-- 逻辑问题（断开、不可达、死循环、单出口、表达式错误）属于 A8 ``engines/logic_validator.py``，
-  返回 ``list[Issue]`` 而不抛异常。两套编码不重叠：本模块用 ``Sxxx``，A8 用 ``Exxx``。
-
-错误编码表
-| 编码 | 含义 |
-|---|---|
-| S001 | 图内没有任何节点 |
-| S002 | 缺少 START 节点 |
-| S003 | START 节点多于一个 |
-| S004 | 缺少 END 节点 |
-| S005 | 边的端点指向不存在的节点 |
-| S006 | 重复边（from/to/label/type 完全相同） |
-| S007 | 节点类型与 domain 不兼容（如 flowchart 里出现 TOOL_CALL） |
-| S008 | 节点缺少该类型必需的参数 |
-| S009 | 分支节点的出边必须恰好两条，且 label 为 True/False |
-| S010 | 非分支节点存在 conditional 出边 |
-| S011 | 自环边（from == to） |
-"""
 
 from __future__ import annotations
 
 from ir.flow_ir import Domain, FlowGraph, Node, NodeKind
 
-# 仅工作流可用的节点类型（公开：ir/registry.py 的元数据要与其一致，测试会交叉校验）
 WORKFLOW_ONLY_KINDS: frozenset[NodeKind] = frozenset(
     {
         NodeKind.SUBFLOW,
@@ -39,7 +15,6 @@ WORKFLOW_ONLY_KINDS: frozenset[NodeKind] = frozenset(
     }
 )
 
-# 仅流程图可用的循环类型（工作流是 DAG，不允许显式 while/for）
 FLOWCHART_ONLY_KINDS: frozenset[NodeKind] = frozenset({NodeKind.FOR, NodeKind.WHILE})
 
 #: 需要"两条 True/False 出口"的节点类型
@@ -130,13 +105,11 @@ def check_structure(graph: FlowGraph) -> list[str]:
     """返回全部结构错误（空列表 = 通过）。**不抛异常**，便于软校验场景复用。"""
     errors: list[str] = []
 
-    # S001 空图
     if not graph.nodes:
         return [_err("S001", "图内没有任何节点")]
 
     ids = {n.id for n in graph.nodes}
 
-    # S002 / S003 START 唯一性
     starts = [n for n in graph.nodes if n.kind == NodeKind.START]
     if not starts:
         errors.append(_err("S002", "缺少 START 节点：每个图必须有且只有一个起点"))
@@ -144,11 +117,9 @@ def check_structure(graph: FlowGraph) -> list[str]:
         names = "、".join(n.id for n in starts)
         errors.append(_err("S003", f"START 节点多于一个：{names}"))
 
-    # S004 至少一个 END
     if not any(n.kind == NodeKind.END for n in graph.nodes):
         errors.append(_err("S004", "缺少 END 节点：执行无法正常终止"))
 
-    # S005 悬空边 / S006 重复边 / S011 自环
     seen: set[tuple[str, str, str | None, str]] = set()
     for edge in graph.edges:
         if edge.from_ not in ids or edge.to not in ids:
@@ -168,7 +139,6 @@ def check_structure(graph: FlowGraph) -> list[str]:
         if edge.from_ == edge.to and edge.from_ in ids:
             errors.append(_err("S011", f"自环边 {edge.from_}->{edge.to}：请插入中间处理节点"))
 
-    # S007 domain / kind 兼容性
     for node in graph.nodes:
         if node.kind in WORKFLOW_ONLY_KINDS and graph.domain == Domain.FLOWCHART:
             errors.append(
@@ -187,7 +157,6 @@ def check_structure(graph: FlowGraph) -> list[str]:
                 )
             )
 
-    # S008 必填参数 + S009/S010 分支出口
     for node in graph.nodes:
         errors.extend(_check_params(node))
         errors.extend(_check_branch(node, graph))

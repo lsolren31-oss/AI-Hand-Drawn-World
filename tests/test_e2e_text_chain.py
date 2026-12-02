@@ -1,12 +1,3 @@
-"""端到端验收：文字 → 流程图 IR → 引擎执行 / 生成代码执行。
-
-与 `logs/e2e_text_to_code.py` 同源，区别是走 pytest：
-
-- 强制走兜底模板（清空 key、缓存目录用 tmp_path 隔离），不联网、不依赖 LLM；
-- 每条用例都断言「引擎输出 == 生成代码输出 == 期望值」。引擎执行器与代码生成器
-  是两套独立实现，只有两者都等于期望，才说明 IR 语义没有被任何一侧曲解——
-  只测其中一侧时，两侧同步错掉是发现不了的。
-"""
 
 from __future__ import annotations
 
@@ -22,7 +13,6 @@ from engines.logic_validator import validate_graph
 from inputs.text_adapter import to_graph
 from ir import Domain, diagnose_payload
 
-#: (中文描述, 引擎输入, 期望输出)
 CASES: list[tuple[str, dict, object]] = [
     ("输入整数n，判断奇偶，偶数输出偶数否则输出奇数", {"n": 7}, "奇数"),
     ("输入整数n，判断奇偶，偶数输出偶数否则输出奇数", {"n": 8}, "偶数"),

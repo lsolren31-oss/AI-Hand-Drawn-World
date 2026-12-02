@@ -1,14 +1,3 @@
-"""存档打开（共用）：严格优先，坏了退回草稿通道。
-
-为什么需要两条路：校正页允许"结构还没补齐先存一版"（判断节点只连了一条出口），
-这种图 ``graph.to_dict()`` 存得下、``save_project`` 也照收，但严格 ``load_project``
-会因为 S009 直接抛 ``ValidationError``。结果就是用户明明存过，打开时只看到一屏
-英文校验栈——「保存为项目」变成了"保存到黑洞"。
-
-草稿通道走 ``project_store.load_soft`` + ``parse_graph_soft``：拿回一个结构不完整
-但**能进表格继续改**的 ``FlowGraph``，结构问题交给校正页右侧逐条显示。
-真到连字段都不合法（``FlowGraph`` 造不出来）才报错 —— 那说明存档被手改坏了。
-"""
 
 from __future__ import annotations
 

@@ -1,13 +1,3 @@
-"""文字通道的结构化解析测试（C）。
-
-这里盯的是一个真实事故：用户在「文字描述」里写
-
-    可以画出来圆，圆的面积，面积公式是：面积 = 3.14*r*r
-
-拿到的是「判断奇偶数」——因为旧实现是 ``any(k in raw for k in ("偶数", "判断", ...))``，
-句子里凑巧出现"判断"两个字就整句劫持。所以本文件的每个用例都在问同一个问题：
-**生成出来的东西，和用户说的话到底有没有关系**。
-"""
 
 from __future__ import annotations
 
@@ -26,7 +16,6 @@ from ir.flow_ir import Domain
 CIRCLE = "可以画出来圆，圆的面积，面积公式是：面积 = 3.14*r*r"
 
 
-# ---------------------------------------------------------------- 抽取
 
 
 def test_extract_assignment_from_real_sentence() -> None:
@@ -71,7 +60,6 @@ def test_free_variables_skip_literals_and_whitelisted_calls() -> None:
     assert free_variables(found) == []
 
 
-# ---------------------------------------------------------------- 拼图
 
 
 def test_plan_builds_input_process_output_chain() -> None:
@@ -113,7 +101,6 @@ def test_plan_ignores_workflow_domain() -> None:
     assert build_plan_payload(CIRCLE) is not None
 
 
-# ---------------------------------------------------------------- 与 mock 的接线
 
 
 def test_mock_text_channel_no_longer_hijacks_by_single_keyword() -> None:
@@ -140,7 +127,6 @@ def test_mock_fallback_is_marked_for_review() -> None:
     assert graph.provenance.confidence < 0.6
 
 
-# ------------------------------------------------- 第二个事故：流程图"没变动"
 
 
 def test_prime_sentence_reaches_a_prime_graph() -> None:

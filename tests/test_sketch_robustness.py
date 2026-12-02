@@ -1,15 +1,3 @@
-"""手绘链路的鲁棒性回归测试。
-
-这些用例对应一组真实压测（logs/stress_sketch.py 的 26 例畸变矩阵）中暴露的缺陷，
-每个用例锁住一个曾经静默失败的场景：
-
-- 整行倾斜 → 节点阅读顺序被打乱（原来是固定 40px 分桶排序）
-- 倾斜 → 连线方向兜底把整行箭头判反（原来兜底按 (y, x) 比较）
-- 同一根线被切成两段 → 同一对节点出现 a→b 与 b→a 两条边
-- 箭头方向判错 → 图结构自相矛盾（多条出边 / 成环）
-- 1px 细线 → 中值滤波把线整条洗掉，一个形状都认不出
-- 图里存在非法环 → 代码生成器在环上无限迭代，进程永久卡死
-"""
 
 from __future__ import annotations
 
@@ -72,7 +60,6 @@ def _render_row(
         start = (cx1 + w1 / 2 + 8, cy1)
         end = (cx2 - w2 / 2 - 8, cy2)
         cv2.line(img, (int(start[0]), int(start[1])), (int(end[0]), int(end[1])), black, stroke)
-        # 箭头两翼（画在终点一侧，箭头端墨迹更密）
         angle = np.arctan2(end[1] - start[1], end[0] - start[0])
         for delta in (2.7, -2.7):
             tip = (int(end[0] - 14 * np.cos(angle + delta)), int(end[1] - 14 * np.sin(angle + delta)))
@@ -334,7 +321,6 @@ def test_text_hint_boxes_cluster_one_region_per_label() -> None:
     assert xs == sorted(xs), "必须按阅读顺序（从左到右）返回"
 
 
-#: 一张"读到字"的小图，用来验 VLM 通道把编号图换掉。
 _LABELLED = {
     "schema_version": "1.0",
     "domain": "flowchart",

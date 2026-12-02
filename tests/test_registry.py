@@ -1,10 +1,3 @@
-"""节点注册表（A3）契约测试。
-
-覆盖三块：
-1. 元数据完整性——15 种节点一个不缺，且与 `ir.validation` 的 domain / 参数规则不漂移；
-2. 注册与取用——重复注册、覆盖、未注册报错（A3 验收："报错清晰"）；
-3. 图级校验与展示——`assert_all_registered`、`describe`、CLI 表格。
-"""
 
 from __future__ import annotations
 
@@ -53,7 +46,6 @@ def workflow_graph():
     )
 
 
-# ==================== 1. 元数据完整性 ====================
 
 def test_meta_covers_all_kinds() -> None:
     """新增 NodeKind 时必须补元数据，否则这条直接失败。"""
@@ -92,7 +84,6 @@ def test_meta_has_chinese_name_and_category() -> None:
         assert meta.description.strip(), kind
 
 
-# ==================== 2. 注册与取用 ====================
 
 def test_load_default_handlers_registers_every_kind() -> None:
     """A3 验收：按 kind 能取到 handler，15 种全部可取。"""
@@ -141,7 +132,6 @@ def test_unregistered_kind_error_is_actionable() -> None:
     assert "已注册" in message and "START" in message
     assert "未注册" in message
     assert "load_default_handlers" in message
-    # LookupError 语义：能被 except KeyError 兜住
     assert isinstance(exc.value, LookupError)
 
 
@@ -173,7 +163,6 @@ def test_decorator_usage() -> None:
     assert registry.get(NodeKind.OUTPUT) is handle
 
 
-# ==================== 3. 图级校验与展示 ====================
 
 def test_assert_all_registered_passes_on_fixture() -> None:
     registry = load_default_handlers(NodeRegistry())
@@ -220,7 +209,6 @@ def test_kinds_for_domain() -> None:
     assert NodeKind.TOOL_CALL in kinds_for(Domain.WORKFLOW)
 
 
-# ==================== 4. handler 骨架行为 ====================
 
 def test_start_and_end_are_noop() -> None:
     load_default_handlers()
@@ -324,7 +312,6 @@ def test_default_registry_reachable() -> None:
     assert get_handler(NodeKind.PROCESS) is DEFAULT_REGISTRY.get(NodeKind.PROCESS)
 
 
-# ==================== 5. CLI ====================
 
 def test_cli_kinds_runs() -> None:
     proc = subprocess.run(

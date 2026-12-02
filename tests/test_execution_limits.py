@@ -1,15 +1,3 @@
-"""执行配额与事件流上限（D10）。
-
-两个数管着同一件事的两面，别混：
-
-| 参数 | 含义 | 超限后果 |
-|---|---|---|
-| ``max_steps`` | 最多走多少步 | **报错中止**（可能是死循环，也可能只是循环次数超配额） |
-| ``max_events`` | 最多记多少条回放事件 | **执行照常跑完**，只停止记录 |
-
-D10 之前只有 1000 步配额，于是「求和 1..1000」这种完全正确的程序被判成死循环
-（3 节点 × 1000 轮 ≈ 3000 步）——用户看到"疑似死循环"，实际上程序没问题。
-"""
 
 from __future__ import annotations
 
@@ -58,7 +46,6 @@ def sum_loop() -> FlowGraph:
     )
 
 
-# ---------------------------------------------------------------- 步数配额
 
 
 def test_long_but_finite_loop_is_not_a_dead_loop() -> None:
@@ -75,7 +62,6 @@ def test_default_budget_is_a_quota_not_a_loop_detector() -> None:
     from config import get_settings
 
     settings = get_settings()
-    # 3 节点/轮的循环跑 1 万轮 ≈ 3 万步，仍然要跑得动
     result = ProgramInterpreter(sum_loop()).run({"n": 10_000})
     assert result.success is True
     assert result.steps == 30_007
@@ -97,7 +83,6 @@ def test_step_limit_message_explains_how_to_raise_it() -> None:
     assert "EXEC_MAX_STEPS" in message
 
 
-# ---------------------------------------------------------------- 事件流上限
 
 
 def test_events_are_truncated_but_execution_completes() -> None:
@@ -123,7 +108,6 @@ def test_events_not_truncated_under_cap() -> None:
 def test_truncation_flag_survives_failure_path() -> None:
     """失败路径也要带 truncated 标记，否则页面上的"步数/事件"对不上还没解释。"""
     graph = sum_loop()
-    # 把输出节点删掉，制造一次运行期失败（OUTPUT 引用未定义的变量）
     broken = graph.model_copy(
         update={
             "nodes": [

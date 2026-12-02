@@ -1,12 +1,3 @@
-"""画板图 → 可执行代码的端到端测试（C）。
-
-这条链以前是断的：``AppService.generate_code`` 一直抛 ``NotImplementedError``
-（B5/B6 的 ``engines/code_generator.py`` 早就写好了，只是门面没接上），
-于是报告页只能吐一份"骨架"，用户拿到的是一堆注释而不是能跑的程序。
-
-这里不只断言"返回了字符串"，而是**把生成的代码 exec 一遍再调用**：
-下载下来的 .py 双击能跑，才算真的生成成功。
-"""
 
 from __future__ import annotations
 
@@ -44,7 +35,6 @@ def circle_graph():
     return graph
 
 
-# ---------------------------------------------------------------- 代码生成
 
 
 def test_generate_code_is_real_not_skeleton() -> None:
@@ -94,7 +84,6 @@ def test_workflow_domain_generates_orchestration_script() -> None:
     assert "run_graph" in code or "IR" in code
 
 
-# ---------------------------------------------------------------- 测试报告
 
 
 def test_generate_tests_runs_for_real() -> None:

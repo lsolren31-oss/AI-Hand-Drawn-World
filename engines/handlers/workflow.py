@@ -1,19 +1,3 @@
-"""工作流专属节点的 handler（A6 实现）。
-
-与流程图不同，这些节点多数是"外部动作"或"编排语义"，实现时守三条纪律：
-
-1. **受控**：HTTP 只能走 `engines/tool_adapters/http`，受 `config.http_allowed_hosts` 白名单约束；
-2. **可中断**：`WAIT` / `HUMAN` 不能死等（阻塞整个进程），等待要有上限；
-3. **不越界**：`PARALLEL` / `JOIN` / `TRY` 的**并发与等待语义属于调度器**，
-   handler 只声明"我有哪些分支 / 我在等谁 / 我的补偿入口在哪"，
-   真正的批次调度、汇合判定、异常跳转在 `engines/workflow_scheduler.py`。
-
-## 为什么 handler 需要 `ctx.graph`
-
-`PARALLEL` 要报出分支目标、`JOIN` 要报出前驱、`TRY` 要报出 error 边目标，这些都来自图结构。
-`ExecutionContext` 协议没有 `graph` 成员（handler 不该依赖整张图），
-但引擎传入的 `StateContext` 一定有；这里用 `getattr` 取，缺失时降级为"不知道"而不是崩掉。
-"""
 
 from __future__ import annotations
 
@@ -39,7 +23,6 @@ def _in_edges(ctx: ExecutionContext, node_id: str) -> list[Edge]:
     return list(graph.in_edges(node_id)) if graph is not None else []
 
 
-# ==================== 子流程 ====================
 
 
 def handle_subflow(node: Node, ctx: ExecutionContext) -> Any:
@@ -50,7 +33,6 @@ def handle_subflow(node: Node, ctx: ExecutionContext) -> Any:
     return run_subflow(node, ctx)
 
 
-# ==================== 并行 / 汇合 ====================
 
 
 def handle_parallel(node: Node, ctx: ExecutionContext) -> Any:
@@ -79,7 +61,6 @@ def handle_join(node: Node, ctx: ExecutionContext) -> Any:
     return {"joined": predecessors}
 
 
-# ==================== 工具 / 等待 / 审批 ====================
 
 
 def handle_tool_call(node: Node, ctx: ExecutionContext) -> Any:
@@ -137,7 +118,6 @@ def handle_human(node: Node, ctx: ExecutionContext) -> Any:
     return {"approved": True, "mode": mode, "prompt": prompt}
 
 
-# ==================== 异常边界 ====================
 
 
 def handle_try(node: Node, ctx: ExecutionContext) -> Any:
@@ -155,7 +135,6 @@ def handle_try(node: Node, ctx: ExecutionContext) -> Any:
     return {"error_handler": error_targets[0]}
 
 
-#: kind → handler
 HANDLERS: dict[NodeKind, Handler] = {
     NodeKind.SUBFLOW: handle_subflow,
     NodeKind.PARALLEL: handle_parallel,

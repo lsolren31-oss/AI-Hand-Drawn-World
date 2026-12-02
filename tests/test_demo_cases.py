@@ -1,13 +1,3 @@
-"""演示案例的自检（D11）—— 彩排前必须全绿的那一层。
-
-演示脚本最容易坏的地方不是代码，而是**资产**：图被人改了、预期输出记错了、
-新加一个案例却忘了写 expect。这组测试把 `assets/examples/cases.json` 当成契约来跑，
-所以"上台前跑一遍 pytest"和"彩排"是同一件事。
-
-为什么四关口径与 `test_service_matrix.py` 不同：那边扫的是**所有 IR 样例图**，
-关心的是引擎与生成器在各式图上的语义一致；这边只保证**演示要用的那三个案例**
-按**人工写下的预期输出**跑得出结果——后者更接近"评委看到的东西"。
-"""
 
 from __future__ import annotations
 
@@ -26,7 +16,6 @@ def _ids() -> list[str]:
     return [case["id"] for case in CASES]
 
 
-# ---------------------------------------------------------------- 清单本身
 
 
 def test_cases_are_ordered_and_unique() -> None:
@@ -72,7 +61,6 @@ def test_missing_field_is_a_case_error(tmp_path: Path) -> None:
         load_cases(bad)
 
 
-# ---------------------------------------------------------------- 每个案例跑四关
 
 
 @pytest.mark.parametrize("case", CASES, ids=_ids())
@@ -110,7 +98,6 @@ def test_prime_case_demonstrates_both_branches() -> None:
     assert len({check.steps for check in result.checks}) == 2, "两条路径步数应当不同"
 
 
-# ---------------------------------------------------------------- 坏了要说清楚
 
 
 def test_missing_graph_becomes_failure_not_exception() -> None:
@@ -145,7 +132,6 @@ def test_wrong_expectation_is_reported_with_both_values() -> None:
     assert "28.26" in (result.checks[0].error or "")
 
 
-# ---------------------------------------------------------------- CLI 门禁
 
 
 def test_cli_check_mode_passes(capsys: pytest.CaptureFixture[str]) -> None:

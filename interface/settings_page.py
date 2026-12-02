@@ -1,27 +1,3 @@
-"""设置页（C10）：把"接哪个模型、用哪把 key"从 .env 搬到界面上。
-
-### 为什么要有这一页
-
-`.env` 对开发者是常识，对来演示/试用的人是一道墙：他手里有 key，但要先找到仓库、
-复制 `.env.example`、改文件、重启进程。设置页把这一步压成"粘进去 → 保存 → 立刻生效"。
-
-### 存哪儿
-
-``data/settings.json``（已 gitignore）。保存后会调 ``config.reload_settings()``
-清掉配置缓存，所以**不用重启**：下一次调用 ``get_settings()`` 就是新值。
-优先级 ``settings.json`` > ``.env`` > 系统环境变量 > 代码默认值（见 ``config`` 模块头）。
-
-### 几个不得不这样的决定
-
-1. **key 只写不读**：输入框永远以空值 + 掩码占位（``sk-…3f2a``）呈现，不回填明文。
-   Streamlit 的组件会把 value 塞进前端，回填等于把 key 印在页面上。
-2. **空白 = 不改**：想清掉某一项要勾"清除"。否则用户只想改模型名、顺手把 key 框
-   留空，key 就被"保存"成空了 —— 这种事故排查起来最费劲。
-3. **能改的字段有白名单**（``config.OVERRIDABLE_FIELDS``）：配置文件不是代码执行入口，
-   ``storage_dir`` 这类值背后是文件读写，不该让一个 JSON 改。
-4. **测试连接只测文本模型**：读图（VLM）那条路要喂一张真图，主 venv 里不一定有 cv2，
-   在设置页做"假测试"不如不做 —— 那一栏只报"够不够条件调"，真连通性上传一张图最准。
-"""
 
 from __future__ import annotations
 
@@ -37,7 +13,6 @@ from interface import state
 
 __all__ = ["render"]
 
-#: 每项配置对应的环境变量名（用来在页面上说明"这个值是从哪来的"）。
 _ENV_KEYS: dict[str, tuple[str, ...]] = {
     "llm_api_key": ("LLM_API_KEY", "OPENAI_API_KEY"),
     "llm_base_url": ("LLM_BASE_URL", "OPENAI_BASE_URL"),
@@ -52,8 +27,6 @@ _ENV_KEYS: dict[str, tuple[str, ...]] = {
     "sketch_read_mode": ("SKETCH_READ_MODE",),
 }
 
-#: 读图策略的显示名 → 取值。顺序即页面上从上到下的顺序：准的在上，
-#: 因为用户点进设置页多半就是为了"读得不准"。
 _READ_MODES: dict[str, str] = {
     "accurate": "准确优先 · 视觉模型读整张图（20~60 秒，字基本不错）",
     "fast": "速度优先 · 本地 OCR（十几秒，手写字会错一两个字）",
@@ -101,7 +74,6 @@ def _file_hint() -> str:
         return str(path)
 
 
-# ---------------------------------------------------------------- 保存 / 测试
 
 
 def _save() -> None:
@@ -116,7 +88,6 @@ def _save() -> None:
     for name in ("llm_base_url", "llm_model", "vlm_base_url", "vlm_model"):
         patch[name] = st.session_state.get(_key(name), "")
 
-    # 密钥：空白表示"不改"，勾了"清除"才真的删
     for name, flag in (("llm_api_key", "cfg_llm_clear"), ("vlm_api_key", "cfg_vlm_clear")):
         typed = (st.session_state.get(_key(name, secret=True)) or "").strip()
         if st.session_state.get(flag):
@@ -156,7 +127,6 @@ def _test_llm() -> None:
             [{"role": "user", "content": "只回复两个字：可用"}], timeout=20
         )
     except LLMNotConfiguredError:
-        # 默认文案在讲 .env，这一页的人正看着输入框，指路要指到眼前
         st.session_state["settings_probe"] = (
             "err", "还没配置 key：在上面「API Key」粘一把，保存后再点这里"
         )
@@ -181,7 +151,6 @@ def _reset() -> None:
     st.toast("已恢复默认（回退到 .env）" if removed else "本来就没有界面设置", icon="↩️")
 
 
-# ---------------------------------------------------------------- 页面
 
 
 def render() -> None:
@@ -252,8 +221,6 @@ def _vlm_section(settings) -> None:
         "清除读图模型的 key（回退到 .env）",
     )
 
-    # 读图策略：这是"准"和"快"的开关，不是高级参数 —— 用户反馈"读出来的字不对"
-    # 时，第一个该看的就是这里。所以摆在读图模型下面，不进折叠区。
     label = "读图策略"
     options = list(_READ_MODES)
     current = settings.sketch_read_mode if settings.sketch_read_mode in options else "accurate"

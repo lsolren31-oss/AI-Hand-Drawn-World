@@ -1,26 +1,3 @@
-"""语言方言表：一门语言"长什么样"全写在这里，解析器只看表。
-
-## 为什么用表而不是每门语言一个解析器
-
-C / C++ / Java / Go / 仓颉 / JS / C# / Rust / Kotlin / Swift 的**控制流骨架是同一个**：
-`if (cond) { ... }`、`while`、计数 `for`、花括号块。真正变的只有四件事：
-
-1. 语句怎么结束（`;` 还是换行）；
-2. 怎么声明变量（`int n = 5` / `var n int` / `let n = 5`）；
-3. 怎么打印（`printf` / `cout <<` / `System.out.println` / `fmt.Println` / `print`）；
-4. 怎么读输入（`scanf` / `cin >>` / `Scanner` / `fmt.Scan` / `readln`）。
-
-所以写**一个**子集解析器 + 一张表，加语言 = 加一行数据。这也是这份表存在的
-唯一理由：解析器里不许出现"如果是 Java 就……"这种分支。
-
-## 加一门新语言要填什么
-
-- ``types``：类型关键字 → 引擎类型（``int`` / ``float`` / ``str`` / ``bool`` / ``any``）；
-- ``print_calls`` / ``print_chain``：输出写法；``input_calls``：输入写法；
-- ``stmt_end``：``";"`` 表示必须分号，``""`` 表示换行即结束。
-
-填完先跑 ``tests/test_code_brace.py`` 里那组参数化样例，再加一份自己的。
-"""
 
 from __future__ import annotations
 
@@ -41,27 +18,17 @@ class Dialect:
     types: dict[str, str] = field(default_factory=dict)
     #: 声明前缀关键字（`let` / `var` / `const` / `auto` / `val`）：出现即认为是声明
     decl_words: tuple[str, ...] = ("const", "static", "final", "let", "var", "val", "auto", "mut")
-    #: 语句结束符：`;` 必需，或空串（换行即结束）
     stmt_end: str = ";"
-    #: 直接调用的打印函数名
     print_calls: tuple[str, ...] = ("print", "println")
     #: `printf(fmt, ...)` 这类需要解析格式串的写法
     printf_style: bool = False
-    #: 链式输出写法：`cout << x << endl`
     print_chain: tuple[str, ...] = ()
-    #: 点号打印：`System.out.println(x)` / `fmt.Println(x)` / `console.log(x)`
     print_dotted: tuple[str, ...] = ()
-    #: 读输入的函数名（括号调用）
     input_calls: tuple[str, ...] = ("input",)
-    #: `cin >> n` 这类链式读入
     input_chain: tuple[str, ...] = ()
-    #: 后缀读入：`sc.nextInt()` / `readLine()`
     input_suffixes: tuple[str, ...] = ()
-    #: `range` 写法：`0..n`（含）、`0..<n`（不含）、`0 until n`
     inclusive_range: bool = True
-    #: 主函数名（区分大小写之外的写法见 detect）
     main_names: tuple[str, ...] = ("main",)
-    #: 函数参数是"名字 类型"（Go）还是"类型 名字"（C 系）
     param_name_first: bool = False
     #: 有这些关键字的行整行跳过（import / package / using …）
     skip_lines: tuple[str, ...] = ()
@@ -89,7 +56,6 @@ _GO_TYPES: Final = {
     "rune": "str", "byte": "int",
 }
 
-#: 仓颉（Cangjie）：`Int64` / `Float64` / `Bool` / `String` / `Rune`
 _CANGJIE_TYPES: Final = {
     "Int8": "int", "Int16": "int", "Int32": "int", "Int64": "int",
     "UInt8": "int", "UInt16": "int", "UInt32": "int", "UInt64": "int",
@@ -156,7 +122,6 @@ DIALECTS: Final[dict[str, Dialect]] = {
         name="仓颉",
         types=_CANGJIE_TYPES,
         decl_words=("let", "var", "const", "public", "private", "static"),
-        # 仓颉的分号可省；`;` 也认，所以按"换行即结束"处理最宽容
         stmt_end="",
         print_calls=("print", "println"),
         input_calls=("readln", "readLine"),
@@ -194,7 +159,6 @@ DIALECTS: Final[dict[str, Dialect]] = {
         decl_words=("let", "mut", "const"),
         stmt_end="",
         print_calls=(),
-        # `println!("{}", x)` 走宏调用，单独一支
         print_dotted=("println!", "print!", "eprintln!"),
         inclusive_range=False,
         skip_lines=("use", "mod", "extern"),
@@ -210,7 +174,6 @@ DIALECTS: Final[dict[str, Dialect]] = {
         stmt_end="",
         print_calls=("println", "print"),
         input_calls=("readLine",),
-        # Kotlin 的 `1..n` 含右端（要靠 `until` 才不含）
         skip_lines=("import", "package"),
     ),
     "swift": Dialect(
@@ -296,7 +259,6 @@ def _only_one_is_decisive(text: str, key: str) -> bool:
         "csharp": ("Console.Write",),
         "java": ("System.out.",),
         "cpp": ("std::cout", "cout <<"),
-        # Swift 脚本跟 Kotlin / JS 长得几乎一样，只有这几个词是它独有的
         "swift": ("import Foundation", "guard let"),
     }
     return any(sig in text for sig in exclusive.get(key, ()))

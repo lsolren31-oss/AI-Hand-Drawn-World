@@ -1,12 +1,3 @@
-"""页面级冒烟测试（C）—— 用 Streamlit 官方的 ``AppTest`` 真跑一遍脚本。
-
-为什么值得写：Streamlit 的错误全在运行期（widget 参数类型、session_state 键、
-重复 key…），静态检查一个都抓不到。``AppTest`` 不开浏览器就能跑到同样的代码路径，
-把"点一下就白屏"这类事故挡在提交之前。
-
-每个用例都从一个干净的会话开始（``AppTest`` 实例之间互不共享状态），
-所以不需要手工清理。
-"""
 
 from __future__ import annotations
 
@@ -20,8 +11,6 @@ pytest.importorskip("streamlit.testing.v1")
 
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-#: 页面脚本的公共前缀：配置 + 注入服务 + 预置会话
-#: ``{service}`` 由 ``_run`` 填：默认 Mock，"A9 真实门面"那两条用例传 ``AppService()``。
 _PREAMBLE = """
 import streamlit as st
 st.set_page_config(layout="wide")
@@ -45,8 +34,6 @@ _SUM_TO_N = 'load_graph("tests/fixtures/ir/sum_to_n.flow.json")'
 _STACK_BRACKET = 'load_graph("tests/fixtures/ir/stack_bracket.flow.json")'
 _DIAMOND = 'load_graph("tests/fixtures/ir/diamond_parallel.flow.json")'
 
-#: 用户截图里那张图的形状：声明了 n / i / is_prime 三个变量，但只有 n 有 INPUT 节点。
-#: 不用现成模板拼，是因为不同模板声明的变量集合不一致，钉死这份 payload 才测得住。
 _PRIME_PAYLOAD: dict = {
     "schema_version": "1.0",
     "domain": "flowchart",
@@ -136,7 +123,6 @@ def _markdown(app: AppTest) -> str:
     return "".join(getattr(block, "value", "") for block in app.markdown)
 
 
-# ---------------------------------------------------------------- 入口
 
 
 def test_app_entry_renders_without_exception() -> None:
@@ -148,24 +134,31 @@ def test_app_entry_renders_without_exception() -> None:
     assert app.session_state.get("service") is not None
 
 
-def test_roadmap_is_the_first_and_default_page() -> None:
-    """技术路线图是主交付物：打开应用就落在它上面，且侧栏排第一。
+def test_upload_is_the_first_and_default_page() -> None:
+    """上传 / 识别是默认首页：打开应用就落在它上面，且侧栏排第一。
 
-    这条用例钉住"重要位置"这个产品决定 —— 否则下次有人顺手把上传页改回
-    default=True，用户又得穿过流程图链路才找得到论文插图。
+    人工校正与诊断与报告已内嵌进上传页，技术路线图与流程展示仍在导航里。
+    这条用例钉住当前的产品决定 —— 否则下次有人顺手改回技术路线图做首页。
     """
     from interface.app import PAGES
 
-    assert PAGES[0][0] == "技术路线图"
-    assert PAGES[0][4] is True, "默认页必须是技术路线图"
+    assert PAGES[0][0] == "上传 / 识别"
+    assert PAGES[0][1] == "upload"
+    assert PAGES[0][4] is True, "默认页必须是上传 / 识别"
     assert sum(1 for page in PAGES if page[4]) == 1, "只能有一个默认页"
-    assert next(page for page in PAGES if page[1] == "upload")[4] is False
+    assert [page[0] for page in PAGES] == [
+        "上传 / 识别",
+        "技术路线图",
+        "流程展示",
+        "设置",
+    ]
+    assert next(page for page in PAGES if page[1] == "roadmap")[4] is False
 
     entry = Path(__file__).resolve().parent.parent / "interface" / "app.py"
     app = AppTest.from_file(str(entry), default_timeout=90).run()
     _no_exception(app)
     text = "".join(block.value for block in app.markdown)
-    assert "技术路线图" in text, "默认页的 hero 文案要出现"
+    assert "把一张手绘草图" in text, "默认页的 hero 文案要出现"
 
 
 def test_sidebar_reports_real_engine_by_default() -> None:
@@ -182,18 +175,15 @@ def test_sidebar_reports_real_engine_by_default() -> None:
     text = "".join(block.value for block in app.markdown)
     assert "真实引擎" in text
     assert "演示数据" not in text
-    # 排版用的 CSS 注释里也有"兜底"二字（"图标字体兜底"），所以只认状态卡的计数格式
     assert re.search(r"兜底 \d+ 次", text) is None, "没有任何降级时不该出现兜底计数"
 
 
-# ---------------------------------------------------------------- 各页空状态
 
 
 @pytest.mark.parametrize(
     ("module", "hint"),
     [
         ("board_page", "还没有生成"),
-        # 上传页右侧那个「等待输入」占位框已按用户要求撤掉，引导改看图片标签里的空状态
         ("upload_page", "还没有图片"),
         ("editor_page", "还没有可校正的图"),
         ("execution_page", "还没有可执行的图"),
@@ -207,10 +197,8 @@ def test_pages_show_empty_state_without_graph(module: str, hint: str) -> None:
     assert any(hint in block.value for block in app.markdown)
 
 
-# ---------------------------------------------------------------- 画板页
 
 
-#: 画板交回来的 payload（和真实组件同构），用来验证"点生成 → 出图"这条链
 _BOARD_SCRIPT = """
 import streamlit as st
 st.set_page_config(layout="wide")
@@ -263,7 +251,6 @@ def test_board_payload_becomes_graph() -> None:
     assert [node.kind.value for node in graph.nodes] == [
         "START", "INPUT", "PROCESS", "OUTPUT", "END",
     ]
-    # 生成结果区真的渲染了（不是只把图塞进 session_state 就算完）
     assert any("个" == block.value or "节点" in block.value for block in app.markdown)
 
 
@@ -285,12 +272,10 @@ def test_board_page_generates_code_in_place() -> None:
     code = app.session_state.get("code") or ""
     assert "def solve" in code
     assert "3.14" in code
-    # 两个下载都在：图（插文档）+ .py（拿去跑）。用集合比，因为顺序跟着渲染顺序走
     labels = [d.label for d in app.get("download_button")]
     assert set(labels) == {"下载 SVG", "下载 .py"}
 
 
-# ---------------------------------------------------------------- 上传页
 
 
 def test_upload_page_manual_entry_creates_skeleton() -> None:
@@ -350,7 +335,6 @@ def test_upload_page_offers_implement_and_runs_it_in_place(monkeypatch) -> None:
     report = app.session_state.get("impl_report")
     assert report is not None and report.changed == 1
     assert "补全" in report.summary()
-    # 换图时清掉的旧代码不该残留：新图配旧代码比不给代码更误导
     assert (app.session_state.get("code") or "") == ""
     assert "方案" in app.session_state.get("graph").variables
 
@@ -373,9 +357,12 @@ def test_upload_page_generates_code_in_place() -> None:
     code = app.session_state.get("code") or ""
     assert "def solve" in code
     assert "奇数" in code
-    # 两个下载都在：图（插文档）+ .py（拿去跑）。用集合比，因为顺序跟着渲染顺序走
+    # 主结果的两个下载（图 + .py）必须在；诊断与报告已内嵌进本页，
+    # 它自带的 IR 导出按钮也会出现在这里，所以不能再用精确集合比对。
     labels = [d.label for d in app.get("download_button")]
-    assert set(labels) == {"下载 SVG", "下载 .py"}
+    labels_set = set(labels)
+    assert {"下载 SVG", "下载 .py"} <= labels_set
+    assert "导出 .flow.json" in labels_set, "内嵌的诊断与报告面板应当在本页渲染"
 
 
 def test_upload_page_progress_card_converges_after_job_done(monkeypatch) -> None:
@@ -390,10 +377,8 @@ def test_upload_page_progress_card_converges_after_job_done(monkeypatch) -> None
     app = _run("upload_page")
     _no_exception(app)
 
-    # 没任务时四个标签栏应该都在（进度卡会把整页 replace 掉）
     assert len([t for t in app.tabs if t.label == "上传图片"]) == 1
 
-    # 塞一个"已完成"的读图任务：runner.running 为 False，但 session_state 里还有 job id
     from interface import runner
 
     graph = parse_graph({
@@ -410,7 +395,6 @@ def test_upload_page_progress_card_converges_after_job_done(monkeypatch) -> None
     app = app.run()
 
     _no_exception(app)
-    # 结果被收走后，进度卡消失、页面回到正常上传区
     captions = "".join(c.value for c in app.caption)
     assert "正在读图" not in captions
     assert app.session_state.get("job:read") is None, "完成的任务应被 _consume_jobs 收走"
@@ -429,7 +413,6 @@ def test_upload_page_shows_progress_card_while_a_job_runs() -> None:
     app = _run("upload_page")
     _no_exception(app)
 
-    # 注入一个"永远在跑"的读图任务：线程里只 sleep，测试结束进程退出时自然回收
     job = runner.Job(kind=runner.KIND_READ, title="手绘照片", label="读图")
     runner._JOBS[job.id] = job  # noqa: SLF001 - 页面级测试直接注入运行中任务
     app.session_state["job:read"] = job.id
@@ -438,7 +421,6 @@ def test_upload_page_shows_progress_card_while_a_job_runs() -> None:
         _no_exception(app)
         assert "正在读图" in _markdown(app), "运行中必须给出进度卡"
         assert [t for t in app.tabs if t.label == "上传图片"], "输入区不能被进度卡顶掉"
-        # 按钮禁用：避免看起来"可以再来一次"
         assert next(b for b in app.button if b.label == "生成流程").disabled
     finally:
         runner._JOBS.pop(job.id, None)
@@ -504,7 +486,6 @@ def test_upload_page_has_four_tabs_and_no_camera_input() -> None:
     ]
     assert len(app.get("camera_input")) == 0
     assert len(app.get("file_uploader")) == 1
-    # 文字描述与粘贴代码各有一个多行输入框
     assert len(app.get("text_area")) == 2
     # 还没有图时不摆「等待输入」占位框（用户明确说不要），输入区独享整行
     assert "等待输入" not in _markdown(app)
@@ -524,7 +505,6 @@ def test_upload_page_previews_the_flowchart_not_the_roadmap() -> None:
     body = _markdown(app)
     assert "流程图" in body, "预览区标题应该是流程图"
     assert "同一份 IR 的交付视图" not in body, "别再画技术路线图那套说明"
-    # 图片标签下不该再分叉出"按技术路线图重排"
     assert _button(app, "按技术路线图重排 →") is None
 
 
@@ -658,7 +638,6 @@ def test_upload_page_text_channel_builds_circle_area_graph() -> None:
     labels = [node.label for node in graph.nodes]
     assert any("3.14*r*r" in label for label in labels), labels
     assert not any(node.kind.value == "CONDITION" for node in graph.nodes)
-    # 结果面板真的渲染了（不是只把图塞进 session_state）
     assert any("流程图" in block.value for block in app.markdown)
 
 
@@ -671,7 +650,6 @@ def test_upload_page_text_channel_rejects_blank_input() -> None:
     assert any("先写一句" in warning.value for warning in app.warning)
 
 
-# ---------------------------------------------------------------- 执行页
 
 
 def test_execution_page_runs_graph_and_steps_through_events() -> None:
@@ -744,7 +722,6 @@ def test_execution_page_reset_clears_cursor() -> None:
     assert app.session_state.get("playing") is False
 
 
-# ---------------------------------------------------------------- 校正页
 
 
 def test_editor_page_has_no_advanced_mode() -> None:
@@ -759,7 +736,6 @@ def test_editor_page_has_no_advanced_mode() -> None:
     assert len(app.radio) == 0, "不该有「简单 / 高级」切换"
     assert len(app.data_editor) == 1  # 只剩折叠起来的变量表
     assert app.data_editor[0].key.startswith("simple_vars_"), app.data_editor[0].key
-    # 合法图不该报结构错误
     assert not any("结构错误（Sxxx）" in block.value for block in app.markdown)
 
 
@@ -776,7 +752,6 @@ def test_editor_page_simple_mode_shows_nothing_until_a_step_is_picked() -> None:
     assert [s.key for s in app.selectbox if s.key.startswith("insp_")] == []
     assert [w.key for w in app.text_input if (w.key or "").startswith("insp_")] == []
 
-    # 只剩折叠起来的变量表
     assert len(app.data_editor) == 1
     assert app.data_editor[0].key.startswith("simple_vars_"), app.data_editor[0].key
 
@@ -790,14 +765,11 @@ def test_editor_page_simple_mode_paints_only_the_picked_step() -> None:
     assert picked == ["图上写的字", "判断什么（能回答是/否的式子）"], picked
 
     kind = next(s for s in app.selectbox if s.key.startswith("insp_kind_"))
-    # value 是 IR 里的枚举，options 才是给人看的字（format_func 只改后者）
     assert kind.value == "CONDITION"
     assert kind.options[kind.index] == "判断"
     assert "PROCESS" not in kind.options, "枚举名不该直接摆给人看"
-    # 类型名要短：面板只有三百来像素，长了会被截成"开始（流程从…"
     assert max(len(text) for text in kind.options) <= 6
 
-    # 判断的两条出边：目标用人话，分支用是/否
     branches = [s for s in app.selectbox if s.key.startswith("insp_label_")]
     assert branches and branches[0].options == ["（不分支）", "是", "否"]
 
@@ -877,7 +849,6 @@ def test_editor_page_simple_mode_writes_back_to_the_shared_rows() -> None:
 
     rows = {row["id"]: row for row in app.session_state["editor_nodes"]}
     assert rows["out_even"]["params"] == '{"expr": "\'偶\'"}'
-    # 边一条没动，结构不该冒出错误
     assert not any("结构错误（Sxxx）" in block.value for block in app.markdown)
 
 
@@ -934,12 +905,10 @@ def test_editor_page_payload_reports_s009_for_single_branch_outlet() -> None:
 
     assert field_errors == []
     assert any("[S009]" in error for error in structure_errors)
-    # 顺带验证：label=True 但 type=data 会被机械纠正为 conditional，不让人为这种小事罚站
     branch = next(e for e in payload["edges"] if e["from"] == "cond")
     assert branch["type"] == "conditional"
 
 
-# ---------------------------------------------------------------- 报告页
 
 
 def test_report_page_generates_tests_and_code() -> None:
@@ -981,7 +950,6 @@ def test_report_page_says_not_verified_instead_of_passing() -> None:
 
     said = " ".join(item.value for item in app.info)
     assert "没验成" in said and "三目" in said, said
-    # 诊断标签页本来就会挂一个"没有发现逻辑问题"的绿条，所以只查"通过"这句
     assert not any("通过：" in item.value for item in app.success), "没验成不能挂通过"
 
 
@@ -1027,11 +995,8 @@ def test_report_page_shows_real_limitation_for_workflow_tests() -> None:
     assert any("仅支持 flowchart" in block.value for block in app.error)
 
 
-# ---------------------------------------------------------------- B16 / B17：新能力
 
 
-#: 一张"环出不去"的坏图：循环的 False 出口指回循环体，OUTPUT 与 END 变成不可达残枝。
-#: 9 个框里真正的病灶只有那个环 —— 正是"最小复现"要替用户找出来的东西。
 _DEAD_LOOP_PAYLOAD: dict = {
     "schema_version": "1.0",
     "domain": "flowchart",
@@ -1140,7 +1105,6 @@ def test_report_page_marks_a_wrong_condition_with_the_engine_result() -> None:
     assert "结果不对" in said and "图给的是" in said, said
 
 
-# ---------------------------------------------------------------- A9：切真实门面
 
 
 def test_execution_page_works_with_real_app_service() -> None:
@@ -1166,7 +1130,6 @@ def test_execution_page_works_with_real_app_service() -> None:
     assert app.session_state.get("cursor") == 1
 
 
-#: n 默认 10000 的累加图：跑一次是 30007 步，必然触发事件流截断（上限 2 万）。
 _SUM_LOOP_PAYLOAD: dict = {
     "schema_version": "1.0",
     "domain": "flowchart",
@@ -1221,12 +1184,10 @@ def test_execution_page_survives_long_loop_and_says_so() -> None:
 
     text = "".join(block.value for block in app.markdown)
     assert "回放只留前 20000 步" in text
-    # 回放区的说明是 st.caption，AppTest 里单独一类元素，不在 markdown 里
     captions = "".join(item.value for item in app.caption)
     assert "为控制内存只保留前 20000 步" in captions
 
 
-# ---------------------------------------------------------------- 执行页：输入分流
 
 
 def test_only_input_nodes_are_asked_as_parameters() -> None:
@@ -1327,11 +1288,9 @@ c.timeline(events, 500)
     text = "".join(block.value for block in app.markdown)
     assert "前面还有 420 步" in text
     assert "后面还有 79 步" in text
-    # 窗口内 101 条（80 前 + 当前 + 20 后），加两条省略块
     assert text.count('class="s2w-ev ') == 101
 
 
-# ---------------------------------------------------------------- 后台任务（切页不打断）
 
 
 def _slow_job(seconds: float = 3.0, key: str = "exec", kind: str = "execute",
@@ -1402,7 +1361,6 @@ def test_sidebar_strip_shows_running_job_on_any_page() -> None:
     assert "演示图" in _markdown(app)
 
 
-# ---------------------------------------------------------------- 技术路线图页
 
 
 def test_roadmap_page_renders_the_protocol_example() -> None:
@@ -1412,11 +1370,9 @@ def test_roadmap_page_renders_the_protocol_example() -> None:
 
     labels = [s.label for s in app.selectbox]
     assert "内容" in labels and "外观" in labels
-    # 两个下载口是这一页的出口：SVG 进论文，JSON 改内容
     assert {b.label for b in app.get("download_button")} == {"下载 SVG", "下载 spec（改文字用）"}
     picker = next(s for s in app.selectbox if s.label == "内容")
     assert picker.value.startswith("实验方法流程图")
-    # 指标条里是"1 列 × 9 行"，也就是九步流程那张图，而不是矩阵那张
     assert "1 列 × 9 行" in _markdown(app)
 
 
@@ -1527,7 +1483,6 @@ def test_roadmap_page_survives_a_catalog_entry_with_a_missing_file(monkeypatch) 
     def _boom(template_id):  # noqa: ANN001
         raise ValueError(f"没有这个模板：{template_id}")
 
-    # load_template 在 _compose_panel 里延迟导入，patch 源模块即可
     monkeypatch.setattr(roadmap_templates, "load_template", _boom)
     # 下拉里必须有这一项，才能复现"选了它才崩"的场景。
     # 页面是 `from ... import list_templates`，所以 patch 页面模块里的引用才生效。
@@ -1736,7 +1691,6 @@ def test_roadmap_page_composes_a_figure_from_text(monkeypatch) -> None:
     app = _wait(app, lambda st: st.get("roadmap_generated") is not None, timeout=30)
     got = app.session_state.get("roadmap_generated")
     assert got is not None and got.roadmap.title == "草稿排出来的图"
-    # 生成的稿子要接管预览：指标条里出现它的行列数
     assert "1 列 × 2 行" in _markdown(app)
     captions = "".join(cap.value for cap in app.caption)
     assert "刚生成的草稿" in captions
@@ -1775,7 +1729,6 @@ def test_roadmap_page_generation_failure_shows_reason(monkeypatch) -> None:
     box = next(s for s in app.selectbox if s.label == "版式模板")
     app = box.set_value("不套模板（模型自由排版）").run()
     app = app.text_area[0].set_value("   ").run()
-    # 空输入时按钮是 disabled，AppTest 点不了 —— 直接喂一个非空但让 compose 抛错的场景
     monkeypatch.setattr("interface.roadmap_page.compose", lambda t: (_ for _ in ()).throw(
         RoadmapWriterError("模型两次给出的结构都不合法：x"))
     )
@@ -1785,10 +1738,8 @@ def test_roadmap_page_generation_failure_shows_reason(monkeypatch) -> None:
     assert any("没生成出来" in e.value for e in app.error)
 
 
-# ---------------------------------------------------------------- 路线图：就地改字
 
 
-#: 预览走 iframe 的 srcdoc，导出走 st.code 里的 JSON —— 两条出口都要验到。
 def _roadmap_preview(app: AppTest) -> str:
     frames = app.get("iframe")
     assert frames, "预览应该渲染出一张 SVG"
@@ -1840,12 +1791,10 @@ def test_roadmap_page_text_edit_preserves_structure() -> None:
     after = json.loads(_roadmap_export(app))
     assert after["rows"][0]["cells"][0]["paragraphs"] == ["新正文第一行", "新正文第二行"]
     assert "新正文第一行" in _roadmap_preview(app)
-    # 结构一项没动
     assert after["columns"] == before["columns"]
     assert after["style"] == before["style"]
     assert len(after["rows"]) == len(before["rows"])
     assert [len(r["cells"]) for r in after["rows"]] == [len(r["cells"]) for r in before["rows"]]
-    # 贴图仍在（不是被重建过程丢掉）
     assert after["rows"][7]["cells"][0] == before["rows"][7]["cells"][0]
 
 

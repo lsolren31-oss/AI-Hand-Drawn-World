@@ -1,8 +1,3 @@
-"""文字块 → 节点种子（inputs/text_blocks.py）的单元测试。
-
-全部是纯逻辑，不需要 paddle / cv2：OCR 结果用构造的 TextRegion 喂进去。
-真实模型路径由 test_parser.py 的 RUN_OCR_TESTS=1 用例覆盖。
-"""
 
 from __future__ import annotations
 
@@ -79,7 +74,6 @@ def test_to_shapes_pads_and_clamps():
     first = shapes[0]
     # 左上角被裁到 0，不能出现负坐标
     assert first.bbox[0] == 0 and first.bbox[1] == 0
-    # 右下越界也要裁进图内
     x, y, w, h = shapes[1].bbox
     assert x + w <= 717 and y + h <= 547
     # OCR 通道没有轮廓证据，置信度必须压低，且轮廓非空（供连线检测挖空）
@@ -107,7 +101,6 @@ def test_page_regions_parses_both_generations():
     np = pytest.importorskip("numpy")
     from inputs.text_recognizer import TextRecognizer
 
-    # 3.x：dict 式 OCRResult，带 dt_polys
     page_v3 = {
         "rec_texts": ["拍照", "↓"],
         "rec_scores": [0.98, 0.9],
@@ -117,7 +110,6 @@ def test_page_regions_parses_both_generations():
     regions = TextRecognizer._page_regions(page_v3)
     assert [(r.text, r.bbox) for r in regions] == [("拍照", (10, 20, 50, 30))]
 
-    # 2.x：[[box, (text, score)], ...]
     page_v2 = [[[[10, 20], [60, 20], [60, 50], [10, 50]], ("登录", 0.95)]]
     regions = TextRecognizer._page_regions(page_v2)
     assert [(r.text, r.bbox) for r in regions] == [("登录", (10, 20, 50, 30))]
@@ -135,7 +127,6 @@ def test_repair_structure_reports_fabricated_count():
     """补齐必须自报"编了几条边"，并给这些边打 inferred 标记。"""
     from inputs.sketch_adapter import _repair_structure
 
-    # 两个孤立节点、零连线 → 补齐要造 START/END + 串链
     payload = {
         "nodes": [
             {"id": "n0", "kind": "PROCESS", "label": "a", "params": {}},
@@ -187,7 +178,6 @@ def test_inferred_edge_round_trips_through_ir():
     dumped = graph.edges[0].model_dump(by_alias=True, mode="json", exclude_none=True)
     assert dumped["inferred"] is True
 
-    # 普通边不背这个字段，序列化结果里干净
     from ir import Edge
 
     plain = Edge(**{"from": "s", "to": "e"}).model_dump(

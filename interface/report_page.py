@@ -1,21 +1,3 @@
-"""诊断与报告页（C7）。
-
-五块内容，对应验收里"报告（Issue + 测试）→ 导出代码"这一段：
-
-1. **逻辑诊断**：``SERVICE.validate`` 返回的 ``Issue`` 列表，按严重程度上色，
-   每条都带修复建议（建议是后端给的，页面不自己编）。有错误时下面多一个
-   「最小复现」开关：``SERVICE.minimize`` 把图缩到"刚好还能复现同一个失败"的形状。
-2. **测试报告**：三张指标卡 + 明细表，``ok=False`` 的行标红，支持导出 CSV。
-3. **代码生成 + 一致性证明**：``SERVICE.generate_code`` 出五门语言之一，可直接下载；
-   下面紧跟一张证明卡——``SERVICE.check_roundtrip`` 把这段代码读回流程图，逐条比对
-   控制流骨架与入参。三条结论（通过 / 没验成 / 不一致）都必须原话展示。
-4. **出题自测**：``SERVICE.build_quiz`` 从这张图出题，``SERVICE.grade_quiz`` 判分 ——
-   填空题是**语义判分**（把学生写的条件塞回图里真跑一遍比输出）。
-5. **导出**：IR 落成 ``.flow.json``。
-
-另外把「推断连线」单独列一张清单 —— 那些边是算法按阅读顺序猜的，
-答辩时被问到"这条线凭什么这么连"，能一眼指出来，而不是含糊过去。
-"""
 
 from __future__ import annotations
 
@@ -31,7 +13,6 @@ from interface.components import ascii_slug
 
 __all__ = ["render"]
 
-#: 目标语言（与代码面板同一份清单，见 ``code_panel.language_targets``）
 _LANGUAGES = [target.name for target in language_targets()]
 
 
@@ -41,16 +22,17 @@ def _target_by_key(key: str):
     return next((t for t in options if t.key == key), options[0])
 
 
-def render() -> None:
+def render(embedded: bool = False) -> None:
     state.ensure()
     svc = state.service()
     graph = state.graph()
 
-    c.hero(
-        "诊断与报告",
-        "跑得通不等于写得对：逻辑问题清单、自动测试结果、可导出的 Python 代码。",
-        meta=[("Issue 来自后端", "mute"), ("可导出 代码 / CSV / JSON", "mute")],
-    )
+    if not embedded:
+        c.hero(
+            "诊断与报告",
+            "跑得通不等于写得对：逻辑问题清单、自动测试结果、可导出的 Python 代码。",
+            meta=[("Issue 来自后端", "mute"), ("可导出 代码 / CSV / JSON", "mute")],
+        )
 
     if graph is None:
         c.empty_state("还没有图", "先到「上传 / 识别」生成一张图再来")
@@ -74,7 +56,6 @@ def render() -> None:
         _export(graph)
 
 
-# ---------------------------------------------------------------- 诊断
 
 
 def _diagnostics(svc, graph) -> None:
@@ -135,7 +116,6 @@ def _diagnostics(svc, graph) -> None:
     _repro(svc, graph, errors)
 
 
-# ---------------------------------------------------------------- 最小复现
 
 
 def _repro(svc, graph, errors) -> None:
@@ -183,14 +163,11 @@ def _repro(svc, graph, errors) -> None:
         ]
     )
     st.caption(repro.summary())
-    # 用内联 SVG 而不是可缩放画布：最小复现只有三四个框，一屏放得下；
-    # 走画布组件反而要用户先学会缩放手势，还得为每个子图生成一个组件 key。
     c.render_html(c.graph_svg(repro.graph, show_ids=True, max_width=760))
     if repro.removed:
         st.caption("省掉的框：" + "、".join(repro.removed))
 
 
-# ---------------------------------------------------------------- 测试
 
 
 def _tests(svc, graph) -> None:
@@ -266,7 +243,6 @@ def _pass_rate(report) -> str:
     return f"{passed / total:.0%}" if total else "-"
 
 
-# ---------------------------------------------------------------- 代码
 
 
 def _code(svc, graph) -> None:
@@ -293,7 +269,6 @@ def _code(svc, graph) -> None:
         c.empty_state("还没有代码", "选好语言，点上面的按钮生成一份")
         return
 
-    # 代码绑在"上一次生成时选的语言"上：只改下拉而不重新生成，展示的仍是旧语言那一版
     shown = _target_by_key(st.session_state.get("code_lang") or "python")
     if shown.key != target.key:
         st.caption(f"下面这份是上次生成的 {shown.name} 版；换语言后请点「生成代码」重新生成。")
@@ -310,7 +285,6 @@ def _code(svc, graph) -> None:
     _consistency(svc, graph, shown)
 
 
-# ---------------------------------------------------------------- 一致性证明
 
 
 def _consistency(svc, graph, shown) -> None:
@@ -370,7 +344,6 @@ def _consistency(svc, graph, shown) -> None:
             )
 
 
-# ---------------------------------------------------------------- 出题自测
 
 
 def _quiz(svc, graph) -> None:
@@ -428,7 +401,6 @@ def _quiz(svc, graph) -> None:
         )
 
 
-# ---------------------------------------------------------------- 导出
 
 
 def _export(graph) -> None:
@@ -451,8 +423,6 @@ def _export(graph) -> None:
         "`python main.py validate <文件>` 只看逻辑问题不执行"
     )
 
-    # 这两张图是最容易被问混的一对：这里的流程图是"程序怎么跑"，路线图是"这件事分几步"。
-    # 出口放在导出页，因为"要往论文里放一张图"的念头正是在这里起来的。
     c.section("要一张论文里放的技术路线图？", "那是另一页：阶段 × 通道矩阵，或九步实验流程")
     if st.button("去「技术路线图」→", width="stretch"):
         state.goto("roadmap")

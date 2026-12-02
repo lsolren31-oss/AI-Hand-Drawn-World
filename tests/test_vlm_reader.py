@@ -1,8 +1,3 @@
-"""VLM 通道（inputs/vlm_reader.py + sketch_adapter 的 VLM 分支）单元测试。
-
-全部离线：不发任何网络请求，读数用构造的 SketchReading 直接喂进去。
-真实调用路径由 E:/OCR-Lab/try_vlm.py 手工验证，不进 CI。
-"""
 
 from __future__ import annotations
 
@@ -19,7 +14,6 @@ def _reading(nodes, edges, notes=""):
     )
 
 
-# ---------------------------------------------------------------- parse_reading
 def test_parse_reading_normalizes_and_rejects_bad_refs():
     from inputs.vlm_reader import parse_reading
 
@@ -64,13 +58,11 @@ def test_read_sketch_requires_config():
         read_sketch(None, settings=settings)
 
 
-# ---------------------------------------------------------------- 位置对齐
 def test_align_positions_prefers_ocr_box_on_label_match():
     from inputs.text_recognizer import TextRegion
     from inputs.vlm_reader import align_positions
 
     reading = _reading([("拍照框", "PROCESS", 0.9), ("个人界面", "PROCESS", 0.9)], [])
-    # OCR 把「拍照框」读成「拍照颗」，但它框的位置是准的
     regions = [
         TextRegion(text="拍照颗", score=0.84, bbox=(114, 409, 106, 64)),
         TextRegion(text="个人界面", score=0.95, bbox=(597, 385, 102, 62)),
@@ -91,7 +83,6 @@ def test_align_positions_falls_back_when_no_evidence():
     assert 0 <= x < 717 and 0 <= y < 547 and w > 0 and h > 0
 
 
-# ---------------------------------------------------------------- payload 构建
 def test_reading_to_payload_maps_labels_and_ids():
     from inputs.sketch_adapter import _reading_to_payload
     from ir import Domain
@@ -122,7 +113,6 @@ def test_reading_to_payload_gives_every_process_a_valid_assign():
     assert payload["variables"]  # 占位变量已声明
 
 
-# ---------------------------------------------------------------- 端到端（离线）
 def _fake_processed():
     np = pytest.importorskip("numpy")
 
@@ -157,7 +147,6 @@ def test_to_graph_from_reading_marks_fabricated_edges(monkeypatch):
     from ir import Domain
 
     monkeypatch.setattr(sa, "_select_binary", lambda _p: (None, []))
-    # 有 START→PROCESS，但漏了 PROCESS→END，补齐会补出一条
     reading = _reading(
         [("开始", "START", 0.9), ("拍照", "PROCESS", 0.9), ("结束", "END", 0.9)],
         [(0, 1, None)],
@@ -178,7 +167,6 @@ def test_to_graph_from_reading_refuses_to_fabricate_topology(monkeypatch):
     from ir import Domain
 
     monkeypatch.setattr(sa, "_select_binary", lambda _p: (None, []))
-    # 10 个孤立节点、0 条边 → 补齐要造 11 条边，远超容忍上限
     reading = SketchReading(
         nodes=[SketchNode(label=f"n{i}", kind="PROCESS", confidence=0.8) for i in range(10)],
         edges=[],
@@ -187,7 +175,6 @@ def test_to_graph_from_reading_refuses_to_fabricate_topology(monkeypatch):
         sa._to_graph_from_reading(reading, _fake_processed(), None, Domain.FLOWCHART)
 
 
-# ---------------------------------------------------------------- HTTP 参数兼容
 def test_read_sketch_retries_without_temperature_when_model_rejects_it(monkeypatch):
     """新模型拒绝 temperature 时必须去掉重试，否则 VLM 通道对它 100% 失败。
 

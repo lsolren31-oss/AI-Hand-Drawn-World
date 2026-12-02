@@ -1,17 +1,3 @@
-"""LLM 客户端封装（B1）。
-
-统一超时 / 重试 / 日志；配置一律来自 ``config.get_settings()``，不直接读 os.environ。
-走 OpenAI 兼容的 ``/chat/completions`` HTTP 接口（requests 为核心依赖，无需额外装 openai）。
-
-用法::
-
-    from llm.client import LLMClient
-    client = LLMClient()
-    text = client.chat([{"role": "user", "content": "你好"}])
-    data = client.chat_json(messages, schema)   # 返回解析后的 dict
-
-无 key 时 import 本模块不报错；调用时才抛 ``LLMNotConfiguredError``。
-"""
 
 from __future__ import annotations
 

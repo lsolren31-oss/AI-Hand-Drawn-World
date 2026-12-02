@@ -1,9 +1,3 @@
-"""AI 做模板 → 填内容 → 出图的端到端测试（离线，用假模型钉住每一步）。
-
-单元测试各管一段，最容易断的是段与段之间的契约：
-总监给的 ``Roadmap`` 能不能被 writer 当模板压住？压完的 spec 能不能被渲染器画出来？
-存盘的模板能不能从 catalog 重新加载？这些只有把整条链跑一遍才知道。
-"""
 
 from __future__ import annotations
 
@@ -18,7 +12,6 @@ from inputs import roadmap_templates, roadmap_writer
 _KEYED = Settings(llm_api_key="k")
 _VISION = Settings(vlm_api_key="k", vlm_model="demo", vlm_base_url="https://example.com/v1")
 
-#: 总监设计的骨架：两列两行 + 表头卡 + 参数框。文字全是占位。
 _TEMPLATE_SPEC = {
     "title": "两阶段骨架",
     "subtitle": "准备 · 验证",
@@ -36,7 +29,6 @@ _TEMPLATE_SPEC = {
     "footer": {"left_title": "前提", "center": "结论", "right_title": "产出"},
 }
 
-#: writer 真正填进去的内容。列数 / 行数故意给少，验证约束真的生效。
 _CONTENT = {
     "title": "改性沸石除氟",
     "columns": [{"title": "制备"}, {"title": "表征"}],
@@ -94,7 +86,6 @@ def test_ai_template_then_content_then_svg(monkeypatch, tmp_path) -> None:
     assert "改性沸石除氟" in svg
     assert "浸渍焙烧" in svg
 
-    # 同一份骨架从 catalog 找回来，还能独立渲染（不是只在内存里活着）
     saved_id = decision.template_id
     assert saved_id in {item.id for item in roadmap_templates.list_templates()}
     reloaded = roadmap_templates.load_template(saved_id)

@@ -1,37 +1,3 @@
-"""会话级后台任务（C7）：把"跑一次执行 / 读一张图"从页面脚本里挪到线程。
-
-## 为什么需要这一层
-
-Streamlit 的脚本是**单线程 + 一次交互跑一整遍**的：`svc.execute(...)` 或
-`svc.create_from_image(...)` 在脚本线程里阻塞十几秒到一分钟，这段时间里用户
-一按侧边栏就触发新的 rerun，当前脚本会被打断（框架在下一个 `st.*` 调用处
-抛 ``RerunException``）。表现出来就是"我刚跑的东西不见了"——进度没了、
-结果也没了。这不是用户操作错，是阻塞调用被放在了不该放的线程上。
-
-所以这里把阻塞活儿丢进工作线程，页面只做两件事：**提交**和**轮询**。
-三个直接后果：
-
-1. **切页不打断**：跑的还是那个线程，用户去看别页、回来还在。
-2. **任何页面都看得见**：侧栏那张状态卡由本模块渲染，不依赖当前在哪一页。
-3. **进度是真的**：执行链路每步推一次事件（引擎的 ``on_event``，按 50ms
-   节流），所以能写"第 42 步：登录 → 校验"，而不是拿假进度条骗人。
-
-## 线程边界（最容易踩的一条）
-
-工作线程里**绝对不许碰 `st.*`**（包括 `st.session_state`）：没有 ScriptRunContext，
-轻则写进空气、重则抛 ``NoSessionContext``。约定是：
-
-- 线程只往 ``Job`` 上写（它自带锁），不写会话；
-- 页面在主线程读 ``job.snapshot()``，读到的是一份不可变快照；
-- 结果由**页面**在轮询时取走、放进 ``session_state``。
-
-## 生命周期
-
-``submit`` 生成 job id 存进 ``session_state[f"job:{key}"]``；页面的 ``job_of(key)``
-按这个 id 在注册表里找。job 跑完不会自己消失——它要等页面把结果取走
-（``take``），否则用户切页回来就没有东西可看了。注册表在每次提交时顺手清掉
-5 分钟前完成的任务，避免长会话里越攒越多。
-"""
 
 from __future__ import annotations
 
@@ -81,20 +47,12 @@ _SLOTS: tuple[tuple[str, str], ...] = (
 #: 否则一个长会话跑几十次就攒几十份事件流（每份可能几 MB）。
 _KEEP_FINISHED = 300.0
 
-#: 侧栏轮询间隔（秒）。1 秒够用：进度文案本来就不是毫秒级的，
-#: 更密只是让浏览器每秒多画一次。
 _POLL = 1.0
 
 _LOCK = threading.Lock()
 _JOBS: dict[str, Job] = {}
 
 
-#: 用户点了「停止」时由 :meth:`Job.progress` 抛出的异常。
-#:
-#: 直接复用 ``engines.errors.ExecutionCancelled``，不另造一个类型：回调是在引擎
-#: 内部被调用的，异常要穿过引擎、门面、``MockAppService`` 的兜底逻辑 ——
-#: 门面那层只认得引擎的异常，另造一个就会被 ``except Exception`` 翻译成
-#: "执行失败：Cancelled"，用户的主动停止看起来像程序故障。
 Cancelled = ExecutionCancelled
 
 
@@ -142,7 +100,6 @@ class Job:
 
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    # ---------------------------------------------------------------- 线程侧
 
     def progress(self, event: Any = None) -> None:
         """记一步并检查取消。**引擎的 ``on_event`` 直接指向这里**。
@@ -193,7 +150,6 @@ class Job:
         with self._lock:
             self.cancelled = True
 
-    # ---------------------------------------------------------------- 页面侧
 
     def snapshot(self) -> JobView:
         with self._lock:
@@ -217,7 +173,6 @@ class Job:
             return self.result
 
 
-# ---------------------------------------------------------------- 注册表
 
 
 def _prune() -> None:
@@ -319,7 +274,6 @@ def cancel(key: str) -> None:
         job.request_cancel()
 
 
-# ---------------------------------------------------------------- 渲染
 
 
 def _seconds(value: float) -> str:
@@ -357,9 +311,6 @@ def _strip() -> None:
     c.render_html(f'<div class="s2w-side-card">{"".join(parts)}</div>')
     for page, key, view in pending:
         label = "看进度 →" if view.running else "看结果 →"
-        # 优先用 page_link：它本质是个链接，在 fragment 里调用没有副作用；
-        # st.switch_page 从 fragment 里调属于"未定义行为"（不同版本表现不同），
-        # 只在拿不到页面对象时退回按钮。
         target = (st.session_state.get("_nav") or {}).get(page)
         if target is not None:
             st.page_link(target, label=label)
@@ -442,8 +393,6 @@ def watch_cards(*keys: str) -> bool:
             if live_card(key):
                 running = True
         if not running and any(job_of(key) is not None for key in keys):
-            # 跑完了但还没被收走：整页重跑一次，交给调用页的 _consume/_consume_jobs。
-            # 判 job_of 非空是防死循环——收走之后这里就什么都不做。
             st.rerun()
         return running
 

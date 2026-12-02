@@ -1,19 +1,3 @@
-"""可复用渲染件（C 的私有资产）。
-
-把"页面上看起来像设计师做的东西"抽成一堆纯函数：纯函数返回 HTML/SVG 字符串，
-能被单测覆盖（``tests/test_interface_components.py``），也方便页面层随便拼。
-
-三个关键件：
-
-- ``graph_svg()``：**自绘 SVG 流程图**。不用 matplotlib + networkx 出 PNG，
-  理由有三个：① 中文字体在 matplotlib 里是豆腐块重灾区；② 静态 PNG 没法高亮
-  "当前执行到哪个节点"；③ 矢量图缩放不糊，投屏效果好。``position`` 缺失
-  （手绘识别出来的图经常全 0）时自动退化成按拓扑层次分层布局。
-- ``timeline()``：执行事件回放，当前步高亮 + 变量 chip。
-- ``metrics()`` / ``badge()``：bento 指标卡与状态徽章。
-
-所有函数都**不读全局状态**，配色从 ``theme.palette()`` 传入。
-"""
 
 from __future__ import annotations
 
@@ -48,7 +32,6 @@ __all__ = [
     "working_markup",
 ]
 
-# ---------------------------------------------------------------- 基础
 
 
 def esc(value: Any) -> str:
@@ -69,7 +52,6 @@ def _render(markup: str) -> None:
 render_html = _render
 
 
-# ---------------------------------------------------------------- 文本组件
 
 
 def hero(
@@ -197,16 +179,12 @@ def empty_state(title: str, hint: str = "") -> None:
 
 
 
-# ---------------------------------------------------------------- 时间线
 
 
 _STATUS_CLASS = {"success": "ok", "failed": "err", "skipped": "mute", "running": "warn"}
 _STATUS_TEXT = {"success": "成功", "failed": "失败", "skipped": "跳过", "running": "进行中"}
 
 
-#: 时间轴一次渲染的事件条数上限（当前步之前 / 之后）。
-#: 事件流最长能到 2 万条（见 config.exec_max_events），全量渲染 = 两万个 DOM 节点，
-#: 浏览器会直接卡死。回放页的用途是"看当前这步和上下文"，不是浏览全部。
 _WINDOW_BEFORE = 80
 _WINDOW_AFTER = 20
 
@@ -279,9 +257,7 @@ def _short(value: Any, limit: int = 22) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-# ---------------------------------------------------------------- 图渲染（SVG）
 
-#: 普通节点尺寸（图形单位，最终由 viewBox 缩放）
 NODE_W, NODE_H = 156, 58
 #: 菱形（判断/循环）需要更方正的框，否则文字压到斜边上
 DIAMOND_W, DIAMOND_H = 148, 88
@@ -290,7 +266,6 @@ _BRANCH_KINDS = {"CONDITION", "WHILE", "FOR"}
 _TERMINAL_KINDS = {"START", "END"}
 _IO_KINDS = {"INPUT", "OUTPUT"}
 
-#: 每种节点在中文字典里的简称（图例与无障碍标题用）
 KIND_ZH = {
     "START": "开始",
     "END": "结束",
@@ -357,7 +332,6 @@ def _layout_scale(pos: dict[str, tuple[float, float]], edges) -> tuple[float, fl
         if dx >= dy and dx > 0:
             gaps.append(dx)
         elif dy > 0:
-            # 垂直间距天然更密（节点高只有宽的 1/3），折算成等效水平间距再取中位数
             gaps.append(dy * 2.2)
     if not gaps:
         return 1.0, 1.0
@@ -464,9 +438,7 @@ def _anchor(
     return cx + hw, cy
 
 
-#: 标签挂在竖线上时向右让出的距离：够放下一个文字胶囊（最宽的 "False" 约 55px）
 _VERTICAL_LABEL_SHIFT = 30.0
-#: 水平段短到这个程度就放不下标签（约一个字的宽度），改用最长的那段
 _MIN_LABEL_SEGMENT = 12.0
 
 
@@ -586,7 +558,6 @@ def _frame(graph: Any) -> _Frame:
     # 绕行的拐点（回边会走到图下方）也算进画布，否则线被裁在边界外
     xs += [x for route in routes.values() for x, _y in route.points]
     ys += [y for route in routes.values() for _x, y in route.points]
-    # 上下留白够放节点 id 标签即可，留太多会把图压成一条细线
     pad_x, pad_y = NODE_W * shrink * 0.7, NODE_H * shrink * 0.95
     min_x, max_x = min(xs) - pad_x, max(xs) + pad_x
     min_y, max_y = min(ys) - pad_y, max(ys) + pad_y
@@ -692,7 +663,6 @@ def graph_svg(
         "</defs>",
     ]
 
-    # ---- 边 ----
     for index, edge in enumerate(graph.edges):
         if edge.from_ not in pos or edge.to not in pos:
             continue  # 悬空边：结构校验会拦，但草稿态可能出现，渲染时直接跳过
@@ -727,7 +697,6 @@ def graph_svg(
                 f'fill="{color}">{esc(label)}</text>'
             )
 
-    # ---- 节点 ----
     for node in graph.nodes:
         cx, cy = pos[node.id]
         w, h = sizes[node.id]
@@ -735,8 +704,6 @@ def graph_svg(
         if clickable:
             parts.append(f'<g class="s2w-node" data-node="{esc(node.id)}">')
         if hot:
-            # 选中的框：贴着形状包一圈软光 + 一圈描边。不用大椭圆——宽节点
-            # （如 `going_down(S-1)`）配椭圆会在文字后面变成一团模糊虚影。
             pad = max(4.0, 4.0 * shrink)
             parts.append(
                 f'<rect x="{cx - w / 2 - pad:.1f}" y="{cy - h / 2 - pad:.1f}" '
@@ -749,7 +716,6 @@ def graph_svg(
         parts.append(_shape(node.kind.value, cx, cy, sizes[node.id], pal, hot=hot))
 
         label = (node.label or "").strip() or node.id
-        # 折行宽度跟着框宽走：框窄了还按 17 单位折行会溢出框外
         font = max(10.0, 12.5 * shrink)
         max_units = max(8, int(w / 8.6))
         lines = _wrap_label(label, max_units)
@@ -762,7 +728,6 @@ def graph_svg(
                 f'font-size="{font:.1f}" font-family="system-ui, sans-serif" '
                 f'font-weight="{600 if hot else 500}" fill="{text_fill}">{esc(line)}</text>'
             )
-        # 节点 id 作为"技术标识"压在框下方，方便对照事件流 / 校正表
         if show_ids:
             parts.append(
                 f'<text x="{cx:.1f}" y="{cy + h / 2 + 15:.1f}" text-anchor="middle" '
@@ -899,7 +864,6 @@ def roadmap_canvas(graph: Any, *, download: bool = True, download_key: str | Non
         )
 
 
-# ---------------------------------------------------------------- 表格清洗
 
 
 def clean_records(df: Any) -> list[dict[str, Any]]:

@@ -1,14 +1,3 @@
-"""分支覆盖的回归锁（B18 续）。
-
-要钉住的五件事：
-
-1. **覆盖是"执行器自己记的"**：用事件里的 `next_node` 还原走过的边，不靠二次执行、
-   也不靠在表达式里埋点；
-2. **没走到的分支必须点名**：只报一个百分比等于没说 —— 用户要的是"哪条路没验"；
-3. **空 traces 返回空覆盖，不是"全覆盖"**：这是最危险的一种默认值；
-4. **被截断的事件流不许当准数**：`truncated` 要跟着一起报出来；
-5. **名字要说人话**：节点没有 label 时用它的表达式（`pwd_len >= 6`），不是 `f_n0_ok`。
-"""
 
 from __future__ import annotations
 
@@ -79,7 +68,6 @@ def _big_run(index: int = 1) -> RunTrace:
     )
 
 
-# ---------------------------------------------------------------- 路径还原
 
 
 def test_trace_uses_next_node_and_dedupes_repeats() -> None:
@@ -97,7 +85,6 @@ def test_trace_keeps_the_truncation_flag() -> None:
     assert trace.truncated is True
 
 
-# ---------------------------------------------------------------- 对齐
 
 
 def test_no_traces_means_no_coverage_not_full_coverage() -> None:
@@ -263,10 +250,6 @@ def test_analyze_reports_the_same_branches_as_branches_of() -> None:
     assert covered == keys
 
 
-# ---------------------------------------------------------------- 覆盖看板：这条分支是谁走到的
-#
-# `分支 4/4 走到` 和"4 条都是我自己想的"不是一回事：补出来的用例是机器为了踩到那条边
-# 挑的输入。混在一行里说，用户会以为覆盖是自己想全的。
 
 
 def _by(index: int, target: str, origin: str) -> RunTrace:

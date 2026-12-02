@@ -1,12 +1,3 @@
-"""演示案例的执行内核（D11）—— 一个案例跑完四关，返回结构化结论。
-
-为什么要单独一个模块：``main.py demo`` 只是渲染层，真正的判定逻辑要能被测试直接调用。
-演示脚本最大的风险是"彩排时好好的、上台时图被人改了"——所以这里把
-「案例清单 → 图 → 预期输出」的比对做成代码，``tests/test_demo_cases.py`` 每次 CI 都跑。
-
-四关的口径与 ``tests/test_service_matrix.py`` 完全一致（诊断 / 执行 / 代码 / 测试），
-区别只是这里**按案例清单**跑，并比对人工写在 ``cases.json`` 里的预期输出。
-"""
 
 from __future__ import annotations
 
@@ -19,10 +10,8 @@ from engines.errors import GenerationError
 from ir.flow_ir import FlowGraph, load_graph
 from services import AppService
 
-#: 仓库根（本文件在 tools/ 下）。案例清单里的图路径都相对它。
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-#: 案例清单
 CASES_PATH = REPO_ROOT / "assets" / "examples" / "cases.json"
 
 __all__ = [

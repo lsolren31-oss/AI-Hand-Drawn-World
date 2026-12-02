@@ -1,36 +1,3 @@
-"""运行期数据结构视图（栈 / 队列 / 堆 / 链表）。
-
-回放页原来把变量扔进 ``st.json``，看到的是 ``[3, 5, 7]`` 这样一行文本。
-"栈在长高、堆在换位、指针在挪"这些**过程信息**全丢了。这个模块把它们画出来。
-
-## 数据从哪来（不改引擎）
-
-``StepEvent.variables`` 本来就是每一步执行后的变量快照，形状是这样的：
-
-- 栈 / 队列：``list``，元素按入出顺序排列；
-- 堆：``list``，下标即层序（``heap[(i-1)//2]`` 是父节点），这是二叉堆的标准表示；
-- 链表：``dict`` 节点表，``{节点id: {"val": 值, "next": 下一跳}}``，``next`` 为 0/None 表示结束。
-
-所以**不需要新节点类型、不需要动 IR**：只要认出这几种形状就能画。
-
-## 怎么认
-
-按顺序三种依据，先命中先用：
-
-1. **显式声明**：``graph.variables[name]["structure"]``（``stack`` / ``queue`` / ``heap`` /
-   ``linkedlist``）。``variables`` 的值本来就是自由 ``dict``，加这个键不动 schema；
-2. **形状**：``dict`` 且每个值都是带 ``next`` 的 ``dict`` → 链表；
-3. **名字**：``stack`` / ``栈`` → 栈，``queue`` / ``队列`` → 队列，``heap`` / ``堆`` → 堆。
-
-认不出就返回 ``None``——**不画比乱画好**。把所有 list 都当栈画，回放页会变成一堆
-意义不明的方框，比 JSON 更难读。
-
-## 为什么不推断"当前操作了什么"
-
-引擎的事件里有 ``node_id`` 和 ``result``，但没有"这次 push 的是哪个元素"这种语义。
-所以高亮用的是**前后两步快照的差值**（新出现的下标、值变了的下标），
-这是从数据本身能拿到的、不会撒谎的证据。
-"""
 
 from __future__ import annotations
 
@@ -43,16 +10,13 @@ from interface import theme
 
 __all__ = ["Cell", "View", "detect", "compare", "to_svg"]
 
-#: 支持的结构类型
 Kind = Literal["stack", "queue", "heap", "linkedlist"]
 
 #: 单次渲染的节点 / 元素上限。超过就截断显示——回放页不能被一张图拖死。
 _MAX_CELLS = 24
 
-#: 链表最多走这么多跳，防止环把页面卡住（环会被标注，不是报错）
 _MAX_LINKS = 64
 
-#: 名字启发。故意不含单字母（``s`` 会把``sum``当栈）
 _NAME_HINTS: tuple[tuple[Kind, tuple[str, ...]], ...] = (
     ("stack", ("stack", "栈")),
     ("queue", ("queue", "队列")),
@@ -66,7 +30,6 @@ class Cell:
 
     label: str
     index: int | None = None
-    #: 与上一步比发生了什么：``new`` 新出现、``changed`` 值变了、``""`` 没变
     state: str = ""
 
     def mark(self, state: str) -> Cell:
@@ -85,7 +48,6 @@ class View:
         return not self.cells
 
 
-# ---------------------------------------------------------------- 识别
 
 
 def detect(name: str, value: Any, spec: Any = None) -> View | None:
@@ -104,7 +66,6 @@ def detect(name: str, value: Any, spec: Any = None) -> View | None:
     if declared == "heap" and isinstance(value, list):
         return _heap_view(name, value)
 
-    # 形状优先于名字：一张节点表就算叫 heap 也是链表
     if _looks_like_nodes(value):
         return _linked_view(name, value)
 
@@ -200,7 +161,6 @@ def _linked_view(name: str, value: dict) -> View:
     )
 
 
-# ---------------------------------------------------------------- 差值高亮
 
 
 def compare(previous: View | None, current: View) -> View:
@@ -227,7 +187,6 @@ def compare(previous: View | None, current: View) -> View:
     return replace(current, cells=tuple(cells), note=note)
 
 
-# ---------------------------------------------------------------- 渲染
 
 
 def to_svg(view: View, *, mode: str | None = None) -> str:
@@ -253,7 +212,6 @@ def _tone(cell: Cell, p: dict[str, str]) -> tuple[str, str]:
 
 def _text(x: float, y: float, content: str, *, size: int, fill: str, anchor: str = "middle",
           weight: str = "500") -> str:
-    # 值来自用户变量（栈里可能存着一整段 HTML），一律转义再拼标签
     safe = html.escape(str(content), quote=True)
     return (
         f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" fill="{fill}" '
@@ -331,7 +289,6 @@ def _draw_heap(view: View, p: dict[str, str]) -> str:
         cx = 20 + (pos + 0.5) * (w - 40) / total
         cy = 32 + level * gap_y
         centers[i] = (cx, cy)
-    # 先画边再画节点，避免线压字
     for i in range(1, n):
         parent = (i - 1) // 2
         x1, y1 = centers[parent]

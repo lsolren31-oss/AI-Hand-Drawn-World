@@ -1,45 +1,3 @@
-"""图逻辑诊断（A8）—— 判断"这张图能不能跑通"，**只返回 Issue，不抛异常**。
-
-## 三套编码互不重叠（别越界）
-
-| 前缀 | 模块 | 回答的问题 | 违规表现 |
-|---|---|---|---|
-| `Sxxx` | `ir/validation.py` | 作为**数据结构**是否自洽 | 构造 `FlowGraph` 时抛 `ValidationError` |
-| `Exxx` | **本模块** | 作为**程序**能否跑通 | 返回 `list[Issue]`，由界面展示 |
-| — | `engines/errors.py` | 跑起来才发现的错 | 进 `ExecutionResult.error` |
-
-本模块**只读**：不修改图、不建文件、不联网、不执行任何用户表达式。
-表达式用 `engines/expression.py` 的静态校验入口（AST 白名单），不做求值，
-所以 `a = 10 / b` 不会因为 `b` 恰好是 0 而被误判。
-
-## 错误编码表
-
-| 编码 | 含义 | 严重度 |
-|---|---|---|
-| E001 | 断路：非 END 节点没有出边，流程走到这里无法继续 | error |
-| E002 | 不可达：从 START 出发遍历不到该节点（死代码） | warning |
-| E003 | 出口异常：分支缺 True/False 出口；流程图非分支节点多出口；判断两侧指向同一节点 | error / warning |
-| E004 | 死循环：环上节点都到不了 END；`WHILE` 条件恒为真；工作流里出现环 | error |
-| E005 | 表达式错误：语法错、白名单外语法、变量未声明、赋值目标不合法 | error |
-
-## 为什么这几类能在不执行的前提下判出来
-
-- **断路 / 不可达**：图遍历，与输入无关；
-- **死循环**：先算"能到达 END 的节点集合"，落在集合外又成环的，必然永远出不去。
-  注意条件取值无法静态确定，所以**会退出**的环一律不报——宁漏不误；
-- **表达式错误**：`ast.parse` + 白名单遍历，纯静态。
-
-## 用法
-
-```python
-from engines.logic_validator import validate_graph
-from ir.flow_ir import load_graph
-
-issues = validate_graph(load_graph("tests/fixtures/ir/sum_to_n.flow.json"))
-for issue in issues:
-    print(issue.severity, issue.code, issue.node_id, issue.message)
-```
-"""
 
 from __future__ import annotations
 
@@ -56,16 +14,13 @@ from ir.flow_ir import Domain, Edge, FlowGraph, Node, NodeKind
 #: 需要按 True/False 选边的节点类型（与 `ir.validation` / 解释器保持一致）
 BRANCH_KINDS: frozenset[NodeKind] = frozenset({NodeKind.CONDITION, NodeKind.WHILE, NodeKind.FOR})
 
-#: 分支标签的合法取值
 _BRANCH_LABELS: frozenset[str] = frozenset({"True", "False"})
 
-#: 静态可判定为"恒真"的 WHILE 条件写法
 _TRUTHY_LITERALS: frozenset[str] = frozenset({"True", "1"})
 
 Severity = Literal["error", "warning"]
 
 
-# ==================== 对外入口 ====================
 
 
 def validate_graph(graph: FlowGraph) -> list[Issue]:
@@ -98,7 +53,6 @@ def summarize(issues: Iterable[Issue]) -> str:
     return f"{errors} 个错误 / {warnings} 个警告"
 
 
-# ==================== E001 断路 ====================
 
 
 def _check_dead_ends(graph: FlowGraph) -> list[Issue]:
@@ -125,7 +79,6 @@ def _check_dead_ends(graph: FlowGraph) -> list[Issue]:
     return issues
 
 
-# ==================== E002 不可达 ====================
 
 
 def _check_unreachable(graph: FlowGraph) -> list[Issue]:
@@ -151,7 +104,6 @@ def _check_unreachable(graph: FlowGraph) -> list[Issue]:
     ]
 
 
-# ==================== E003 出口异常 ====================
 
 
 def _check_exits(graph: FlowGraph) -> list[Issue]:
@@ -219,7 +171,6 @@ def _check_branch_exits(node: Node, outs: list[Edge]) -> list[Issue]:
     return []
 
 
-# ==================== E004 死循环 ====================
 
 
 def _check_loops(graph: FlowGraph) -> list[Issue]:
@@ -230,7 +181,6 @@ def _check_loops(graph: FlowGraph) -> list[Issue]:
     """
     issues: list[Issue] = []
 
-    # ① 从 START 出发到不了任何 END：流程没有正常终止
     start = graph.start_node
     if start is not None and graph.end_nodes:
         reached = _bfs(start.id, graph)
@@ -245,7 +195,6 @@ def _check_loops(graph: FlowGraph) -> list[Issue]:
                 )
             )
 
-    # ② 工作流是 DAG：任何环都是非法的（结构校验只拦自环，A→B→A 拦不住）
     if graph.domain is Domain.WORKFLOW:
         for cycle, nodes in _merge_overlapping(_find_cycles(graph)):
             issues.append(
@@ -262,7 +211,6 @@ def _check_loops(graph: FlowGraph) -> list[Issue]:
             )
         return issues
 
-    # ③ 流程图：落在"到不了 END"的节点子图里的环，永远出不去
     end_ids = [node.id for node in graph.end_nodes]
     can_reach_end = _bfs_multi(end_ids, graph, reverse=True)
     dead_cycles = _find_cycles(graph, restrict=set(graph.node_map) - can_reach_end)
@@ -280,7 +228,6 @@ def _check_loops(graph: FlowGraph) -> list[Issue]:
             )
         )
 
-    # ④ 条件恒真的 WHILE（引擎不支持 break，必然跑到步数上限）
     for node in graph.nodes:
         if node.kind is not NodeKind.WHILE:
             continue
@@ -299,7 +246,6 @@ def _check_loops(graph: FlowGraph) -> list[Issue]:
     return issues
 
 
-# ==================== E005 表达式错误 ====================
 
 
 def _check_expressions(graph: FlowGraph) -> list[Issue]:
@@ -335,7 +281,6 @@ def _check_node_expression(node: Node, names: frozenset[str]) -> list[Issue]:
         return _validate_stmt(node, key, text, names)
 
     if kind is NodeKind.OUTPUT:
-        # handler 对字符串参数一律按表达式求值，非字符串当字面量，故字符串才校验
         return _validate_expr(node, ("expr", "value"), names)
 
     return []
@@ -403,7 +348,6 @@ def _check_for_var(node: Node) -> list[Issue]:
     ]
 
 
-# ==================== 变量名集合 ====================
 
 
 def _collect_names(graph: FlowGraph) -> frozenset[str]:
@@ -426,7 +370,6 @@ def _collect_names(graph: FlowGraph) -> frozenset[str]:
             text, _ = _param(node, "assign", "expr", "code")
             if text is not None:
                 names.update(_assign_targets(text))
-        # 节点自己声明的入参 / 出参变量名（B 生成时可能只写在这里）
         names.update(node.inputs)
         names.update(node.outputs)
     return frozenset(names)
@@ -451,7 +394,6 @@ def _assign_targets(statement: str) -> list[str]:
     ]
 
 
-# ==================== 图遍历工具 ====================
 
 
 def _param(node: Node, *keys: str) -> tuple[str | None, str]:
@@ -549,7 +491,6 @@ def _find_cycles(graph: FlowGraph, *, restrict: set[str] | None = None) -> list[
     for root in [n.id for n in graph.nodes if n.id in allowed]:
         if color[root] != white:
             continue
-        # 栈元素：(节点, 已展开到第几条出边)
         stack: list[tuple[str, int]] = [(root, 0)]
         path: list[str] = [root]
         color[root] = gray
@@ -568,7 +509,6 @@ def _find_cycles(graph: FlowGraph, *, restrict: set[str] | None = None) -> list[
                 key = frozenset(cycle)
                 if key not in seen_keys:
                     seen_keys.add(key)
-                    # 从 id 最小的节点起描述，同一个环在不同遍历顺序下文案一致
                     pivot = min(range(len(cycle)), key=lambda i: index_of.get(cycle[i], 0))
                     cycles.append(cycle[pivot:] + cycle[:pivot])
                 continue

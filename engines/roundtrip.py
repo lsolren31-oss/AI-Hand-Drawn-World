@@ -1,54 +1,3 @@
-"""往返一致性门禁（G → 代码 → G'）：证明"图生成出来的代码，读回来还是同一张图"。
-
-## 为什么要有这个门禁
-
-项目里有两条互逆的链路，各自都有测试：
-
-    图 --code_generator--> 代码        （B5，五门语言）
-    代码 --inputs.code_reader--> 图    （B14，十门语言）
-
-但"两条链路各自能跑"不等于"它们互为逆运算"。生成器少写一条边、读入器多补一个
-分支、目标语言把 ``<=`` 渲染成 ``<``——任何一处都不会被现有测试抓到，因为两边
-都没错，错的是**它们之间的往返**。
-
-这个门禁把往返做成一条可断言的**不动点性质**：
-
-    skeleton(parse(emit(G))) == skeleton(G)
-
-## 骨架是什么
-
-不是源代码文本，也不是节点 id 序列，而是**控制流与语句序列的语言中立渲染**：
-
-    WHILE i <= n
-        S total = total + i
-        S i = i + 1
-    IF n % i == 0
-        S is_prime = False
-    ELSE
-        S i = i + 1
-
-它由 ``_FlowchartEmitter`` 自己产出——**遍历逻辑不重写第二遍**，只换一个
-``Target``（``_SkeletonTarget``）把"长什么样"换成"是什么"。这样加一门语言、
-改一次汇合点判定，骨架和真代码永远同步。
-
-## 比对口径（刻意不等价的部分）
-
-| 维度 | 比不比 | 理由 |
-|---|---|---|
-| 控制流结构（顺序 / 分支 / 循环嵌套） | **比** | 这就是"图还在不在" |
-| 分支方向（True / False 各走哪边） | **比** | 写反了图能跑、语义反了，最危险 |
-| 条件与循环表达式 | **比**（归一化后） | ``(i <= n)`` 与 ``i <= n`` 是同一件事 |
-| 赋值语句的左值与右值 | **比**（归一化后） | 语句丢了就是语义丢了 |
-| INPUT 节点 | **不比结构，比契约** | 输入由函数签名承载，不进算法段；改比 ``entry_inputs`` |
-| 变量类型 / 声明 | 不比 | IR 不承载类型，读回来必是推断值（见 #30） |
-| 节点 id / 坐标 / 出处 | 不比 | 与语义无关，读回来不可能同 |
-
-## 已知跳过（不当作通过）
-
-反解析通道是"教学子集"解析器，生成物里一旦出现它明确拒绝的写法，往返就无从比对。
-这类组合返回 ``status="skipped"`` 并**带上原因**，由调用方（测试里的白名单）决定
-是否可接受——**静默跳过等于没有门禁**，所以跳过必须显式、必须带原因。
-"""
 
 from __future__ import annotations
 
@@ -63,14 +12,11 @@ from ir import Domain, FlowGraph
 
 __all__ = ["LANGUAGES", "RoundTripResult", "algorithm_source", "check_roundtrip", "skeleton"]
 
-#: 走出去的五门语言（与 ``engines.code_targets.keys()`` 对齐，见已知边界 #36）
 LANGUAGES: tuple[str, ...] = ("python", "c", "cpp", "java", "javascript")
 
-#: 骨架里代表"这一层没内容"的占位；比对前两侧一起去掉，避免 ``pass`` 与空块打架
 _NOP = "NOP"
 
 
-# ---------------------------------------------------------------- 归一化
 
 
 def _norm_expr(text: str) -> str:
@@ -104,7 +50,6 @@ def _norm_stmt(text: str) -> str:
     return f"{target.strip()} {sign} {_norm_expr(value)}"
 
 
-# ---------------------------------------------------------------- 骨架目标
 
 
 class _SkeletonTarget(Target):
@@ -162,7 +107,6 @@ def skeleton(graph: FlowGraph) -> tuple[str, ...]:
     return tuple(line for line in emitter.lines if line.strip() and line.strip() != _NOP)
 
 
-# ---------------------------------------------------------------- 发射可反解析的算法段
 
 
 class _ReparsePython(PythonTarget):
@@ -178,7 +122,6 @@ class _ReparsePython(PythonTarget):
         return [f"print({expr})"]
 
 
-#: 各语言"只包一层入口"的壳：让算法段能被对应解析器当成合法程序读进来
 _WRAPPERS: dict[str, tuple[str, str, str]] = {
     "python": ("def main():\n", "", INDENT),
     "c": ("int main(void) {\n", "\n}", ""),
@@ -211,7 +154,6 @@ def algorithm_source(graph: FlowGraph, language: str = "python") -> str:
     return pre + body + post
 
 
-# ---------------------------------------------------------------- 比对
 
 
 @dataclass(frozen=True)
@@ -249,7 +191,6 @@ class RoundTripResult:
     skip_kind: str = ""
     inputs: tuple[str, ...] = ()
     lines: int = 0
-    #: 原图的骨架（比对基准）。页面上直接渲染它当"证明"，调用方不必再 import 引擎。
     skeleton: tuple[str, ...] = ()
 
     @property

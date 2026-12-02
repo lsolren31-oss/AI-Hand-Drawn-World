@@ -1,35 +1,11 @@
-"""IR 布局：把图排成"能看"的层级布局，并顺手把线怎么走算出来。
-
-**不读原图坐标。** 手绘/拍照识别出来的 ``position`` 是笔迹位置，直接画会重叠、
-会歪、会挤成一团；用户要的是"一张规整的流程图"，不是"复刻我的草稿纸"。
-
-识别完成后统一走这里重排：入口在左、逐层向右、同层上下分开、分支上下不交叉。
-纯数据运算，不依赖 cv2 / numpy，界面与输入端共用同一套布局。
-
-## 两条让图"看着乱"的东西，各有一条对策
-
-1. **同层顺序乱 → 线互相交叉**：按前驱 / 后继的**重心**（barycenter）来回迭代几轮，
-   把"想去同一个方向的"节点排到一起。这是 Sugiyama 那套的标准做法。
-2. **回边（循环）斜穿整个循环体 → 挡住中间的框**：走图**下方**的通道，
-   从源的底边出、目标的底边进。人画流程图也是这么处理循环的。
-
-前向边（层号 +1）永远只跨一层 —— BFS 分层保证了 ``层[to] ≤ 层[from] + 1``，
-所以不需要"长边绕行"那套虚节点；真正会压住框的只有回边和同层边。
-
-返回的 ``Layout.routes`` 里放的是一串**折线拐点**（已经算好，按"横—竖—横"交替），
-渲染层照着连直线就行 —— 让渲染层去算绕行，最后一定算出一堆互相压着的线。
-"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
 
-#: 层与层之间的水平间距（图单位 = px）。
 X_GAP = 250.0
-#: 同层节点之间的垂直间距。
 Y_GAP = 118.0
-#: 重心迭代轮数。再多收益很小，图却会开始"抖"。
 _SWEEPS = 6
 
 
@@ -95,7 +71,6 @@ def layered_layout(
     return layered_routes(graph, x_gap=x_gap, y_gap=y_gap).positions
 
 
-# ---------------------------------------------------------------- 分层 / 排序
 
 
 def _levels(nodes: list[Any], edges: list[Any]) -> tuple[dict[str, int], dict[int, list[str]]]:
@@ -123,7 +98,6 @@ def _levels(nodes: list[Any], edges: list[Any]) -> tuple[dict[str, int], dict[in
             continue
         level[node_id] = depth
         order.setdefault(depth, []).append(node_id)
-        # 分支排序：True 在前（上方），False 在后（下方），其余按原顺序
         children = sorted(
             succ.get(node_id, []),
             key=lambda edge: (0 if (edge.label or "") == "True" else 1, edge.to),
@@ -197,7 +171,6 @@ def _sort_level(
     ranks[depth] = {node_id: i for i, node_id in enumerate(order[depth])}
 
 
-# ---------------------------------------------------------------- 走线
 
 
 def _routes(
@@ -226,10 +199,7 @@ def _routes(
     channel = (max_level + 0.5) * x_gap  # 全图右边界之外的那条竖通道
     floor = max(bottom.values(), default=0.0) + y_gap * 0.62
 
-    # 同一个出发层的多条错层边会共用同一条缝隙，按"同层同高"分组各让一点，
-    # 免得两条线在缝里完全重合、看成一条。
     seen_in_gutter: dict[int, int] = {}
-    # 回边同理：多条回边共用一条竖直通道会叠成一堵墙，看起来像个大框而不是线。
     seen_back_edge = 0
 
     for index, edge in enumerate(edges):

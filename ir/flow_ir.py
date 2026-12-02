@@ -1,23 +1,3 @@
-"""统一 IR schema —— 全项目唯一的图数据结构定义。
-
-状态：**v1.0 冻结（D1）**。此后只允许新增字段 / 新增可选项，不允许改名、改类型、改语义。
-
-职责边界（重要，别越界）
-- 本文件负责：**字段级**约束（id 非空、label 归一化、数值范围、位置补全）。
-- ``ir/validation.py`` 负责：**图级**结构约束（悬空边、必填参数、分支出口数），构造
-  ``FlowGraph`` 时自动执行，违规即抛 ``ValidationError``。
-- ``engines/logic_validator.py``（A8）负责：**逻辑**诊断（断开、不可达、死循环、表达式
-  错误），只返回 ``list[Issue]``，不抛异常。三者互不重叠。
-
-对外 JSON 约定
-- 序列化一律 ``graph.to_dict()``（等价 ``model_dump(by_alias=True, mode="json")``），
-  保证边字段名是 ``from`` 而不是 ``from_``。
-- 存档文件后缀 ``.flow.json``，UTF-8 不转义中文（``graph.to_json()`` 已处理）。
-
-命令行
-- ``python -m ir --dump-schema``  导出 JSON Schema（供 B2 的 LLM 结构化输出用）
-- ``python -m ir --check <file>`` 校验一个或多个 ``.flow.json``
-"""
 
 from __future__ import annotations
 
@@ -37,10 +17,8 @@ from pydantic import (
     model_validator,
 )
 
-#: 当前 IR 版本。字段语义发生不兼容变化时才改主版本号。
 SCHEMA_VERSION = "1.0"
 
-#: 存档文件后缀
 GRAPH_SUFFIX = ".flow.json"
 
 
@@ -50,7 +28,6 @@ class Domain(str, Enum):
 
 
 class NodeKind(str, Enum):
-    # ---- 控制流通用层（两个 domain 都能用）----
     START = "START"
     END = "END"
     PROCESS = "PROCESS"        # 赋值 / 普通处理
@@ -59,7 +36,6 @@ class NodeKind(str, Enum):
     CONDITION = "CONDITION"    # 条件判断
     FOR = "FOR"                # for 循环
     WHILE = "WHILE"            # while 循环
-    # ---- 工作流专属层 ----
     SUBFLOW = "SUBFLOW"        # 子流程
     PARALLEL = "PARALLEL"      # 并行分支起点
     JOIN = "JOIN"              # 汇合点
@@ -203,7 +179,6 @@ class FlowGraph(BaseModel):
     variables: dict[str, Any] = Field(default_factory=dict)
     provenance: Provenance
 
-    # ---------------- 字段级校验 ----------------
     @field_validator("schema_version")
     @classmethod
     def _version_format(cls, v: str) -> str:
@@ -221,7 +196,6 @@ class FlowGraph(BaseModel):
             raise ValueError(f"节点 id 必须唯一，重复项：{', '.join(dup)}")
         return nodes
 
-    # ---------------- 图级结构校验 ----------------
     @model_validator(mode="after")
     def _structure(self, info: ValidationInfo) -> FlowGraph:
         """调用 ir/validation.py 的规则表。延迟导入避免循环依赖。"""
@@ -234,7 +208,6 @@ class FlowGraph(BaseModel):
             raise ValueError("图结构校验未通过：\n" + "\n".join(errors))
         return self
 
-    # ---------------- 便捷查询（引擎 A4/A6 共用） ----------------
     @cached_property
     def node_map(self) -> dict[str, Node]:
         """id → Node。图构造后视为不可变，故可安全缓存。"""
@@ -268,7 +241,6 @@ class FlowGraph(BaseModel):
         """所有 END 节点。"""
         return [n for n in self.nodes if n.kind == NodeKind.END]
 
-    # ---------------- 序列化 ----------------
     def to_dict(self) -> dict[str, Any]:
         """对外 JSON 字典（by_alias，保证 from 字段名正确）。"""
         return self.model_dump(by_alias=True, mode="json")
@@ -287,7 +259,6 @@ class FlowGraph(BaseModel):
         return target
 
 
-# ==================== 模块级工具函数 ====================
 
 def parse_graph(data: dict[str, Any] | str) -> FlowGraph:
     """严格解析：字段与结构全部校验，不合规抛 ``ValidationError``。"""
@@ -365,7 +336,6 @@ def _format_field_error(err: dict[str, Any]) -> str:
     return f"[字段] {loc}: {msg}"
 
 
-# ==================== 命令行 ====================
 
 def _main(argv: list[str] | None = None) -> int:
     import argparse

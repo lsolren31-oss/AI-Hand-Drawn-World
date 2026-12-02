@@ -1,28 +1,3 @@
-"""图 → 真实实现：把每个框里的文字补成可执行语句（`implement`）。
-
-## 这一步解决什么
-
-手绘图上的框写着「得到一个方案」「going_down(S-1)」，`code_generator` 拿到这种文字
-只能退回占位赋值（`step2 = '得到一个方案'`）——生成的"程序"能编译，但一步真计算都没有。
-
-`implement` 把这些文字换成真语句，两条路：
-
-1. **规则先上**（`engines.statement_parser`，不联网、可复现）：`S = S - 1`、
-   `i++`、`面积 <- 3.14*r*r`、`S=0?` 这类直接认；
-2. **规则认不出才问模型**：一次批量调用覆盖所有剩余节点，产出仍要过
-   `validate_assignment` / `validate_expression` 的白名单校验。不合法就把错误
-   回喂重试一次，还不行就保留占位并记进报告。
-
-**为什么要校验模型输出**：模型很爱写 `going_down(S-1)`、`print(...)`、`return`、
-列表推导式——这些在执行内核里全是被拒的语法（见 `engines/expression.py` 的白名单）。
-不校验就等于生成一个"能下载、一跑就报错"的程序，比占位更糟。
-
-## 不做什么
-
-- 不改拓扑：节点与边一个不动，只改 `params` 与 `variables`；
-- 不发明外部函数：调用一律拒（理由见 `statement_parser` 模块文档）；
-- 不猜"这一步该改哪个变量"：规则认不出纯表达式（`S-1`）就交模型或留占位。
-"""
 
 from __future__ import annotations
 
@@ -51,10 +26,8 @@ logger = logging.getLogger("engines.implementer")
 
 __all__ = ["ImplementReport", "NodeEdit", "implement"]
 
-#: 占位变量名（`step2 = '得到...'` 那套）；补全后如果没人再用就该清掉
 _PLACEHOLDER = re.compile(r"^step\d+$")
 
-#: 允许模型使用的内置函数（与 engines/expression.py 白名单同一份口径，写死避免漂移）
 _ALLOWED_FUNCS = (
     "abs all any bool float int len max min range round sorted str sum"
 )

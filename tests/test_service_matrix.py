@@ -1,21 +1,3 @@
-"""A9 联调矩阵 —— 门面的四条链路必须在**同一张图**上同时成立。
-
-一张图要过四关：
-
-| 关 | 实现方 | 期望 |
-|---|---|---|
-| 诊断 ``validate`` | A8 | 无 error 级问题 |
-| 执行 ``execute`` | A4 / A6 | ``success=True`` |
-| 代码生成 ``generate_code`` | B5 / B6 | 产出可编译、有 ``solve()`` 的 Python |
-| 测试生成 ``generate_tests`` | B7 | flowchart 全绿；workflow 明确报能力边界 |
-
-为什么这组测试就是"与 B 联调"的证据：``run_and_verify`` 的**期望值由 B 的代码生成路径算出、
-实际值由 A 的解释器跑出**。两边不一致就红。也就是说，测试全绿意味着
-"同一张图、同一组输入，B 生成的代码与 A 的引擎算出同一个结果"——
-这比任何人工对照记录都硬，也不会随着谁改一行代码而悄悄失效。
-
-刻意**不钉**用例条数与具体边界值：那是 B 的调优范围，钉死了每加一个边界值都要改测试。
-"""
 
 from __future__ import annotations
 
@@ -66,7 +48,6 @@ def _run_generated(code: str, inputs: dict[str, Any]) -> Any:
     return solve(**inputs)
 
 
-# ==================== 四关全通（矩阵主测试） ====================
 
 
 @pytest.mark.parametrize("path", _FIXTURES, ids=_ids(_FIXTURES))
@@ -79,12 +60,10 @@ def test_facade_four_stages_on_every_fixture(path: Path) -> None:
     errors = [issue for issue in service.validate(graph) if issue.severity == "error"]
     assert errors == [], f"诊断报了 error：{[(i.code, i.message) for i in errors]}"
 
-    # 2) 执行：默认输入即可跑通（fixture 的变量都有 default）
     result = service.execute(graph)
     assert result.success is True, result.error
     assert result.events, "执行必须留下事件流，否则 C 的回放页没东西可放"
 
-    # 3) 代码生成：可编译 + 有统一入口（flowchart 是 solve()，workflow 是 run()）
     code = service.generate_code(graph)
     compile(code, "<generated>", "exec")
     entry = "def solve(" if graph.domain is Domain.FLOWCHART else "def run("
@@ -123,7 +102,6 @@ def test_generated_code_agrees_with_interpreter(path: Path) -> None:
     )
 
 
-# ==================== 能力边界：workflow 的测试生成 ====================
 
 
 def test_workflow_test_generation_is_a_capability_boundary() -> None:
@@ -144,7 +122,6 @@ def test_generation_error_is_distinguishable_from_missing_implementation() -> No
     assert not issubclass(GenerationError, NotImplementedError)
 
 
-# ==================== 存档：门面层 roundtrip ====================
 
 
 @pytest.mark.parametrize("path", _FIXTURES, ids=_ids(_FIXTURES))

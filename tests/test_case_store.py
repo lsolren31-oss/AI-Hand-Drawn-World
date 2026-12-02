@@ -1,15 +1,3 @@
-"""验收用例文件（`.cases.json`）的回归锁。
-
-要钉住的四件事：
-
-1. **往返一致**：`dump_cases` 写出去的东西，`parse_cases` 读回来必须还是同一批用例
-   （含中文、含 label、含数字期望、含 origin）—— 导一次再导一次不能越导越少；
-2. **三种写法都认**：带 `version` 的对象、只有 `cases` 的对象、裸数组；
-3. **读不懂就报错，不猜**：坏 JSON、空文件、空数组、字段名打错、布尔期望，
-   每条都要说清"第几条、哪个字段"。悄悄跳过一条 = 用户以为验全了；
-4. **`save_cases` 不留坑**：空列表拒写（写出去下次导入会被自己拒掉）、
-   目录不存在自动建、后缀不对自动补。
-"""
 
 from __future__ import annotations
 
@@ -34,7 +22,6 @@ _SAMPLE = [
 ]
 
 
-# ---------------------------------------------------------------- 往返
 
 
 def test_round_trip_keeps_every_field() -> None:
@@ -77,7 +64,6 @@ def test_expect_can_be_left_empty() -> None:
     assert cases[0].has_expect is False
 
 
-# ---------------------------------------------------------------- 拒绝
 
 
 def test_empty_text_is_rejected() -> None:
@@ -137,7 +123,6 @@ def test_error_points_at_the_right_case() -> None:
         parse_cases(text)
 
 
-# ---------------------------------------------------------------- 落盘
 
 
 def test_save_then_load_round_trip(tmp_path: Path) -> None:
@@ -168,7 +153,6 @@ def test_load_missing_file_raises_oserror(tmp_path: Path) -> None:
         load_cases(tmp_path / "nope.cases.json")
 
 
-# ---------------------------------------------------------------- origin：这组输入是谁挑的
 
 
 def test_origin_round_trips_only_when_it_is_not_yours() -> None:

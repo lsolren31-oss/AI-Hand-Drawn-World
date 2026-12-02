@@ -1,15 +1,3 @@
-"""项目存档（C8）—— `.flow.json` 的落盘、载入与历史列表。
-
-设计约束（来自 ``docs/team/成员C.md`` 第 5.6 节）：
-
-- 目录取 ``config.get_settings().storage_dir``（默认 ``data/projects/``，已 gitignore）。
-- 文件内容就是 ``graph.to_dict()``，后缀 ``.flow.json``。
-- ``project_id`` **一律 ASCII**（时间戳 + 短随机串），中文只出现在文件内部的 ``name`` 里
-  —— Windows 上中文文件名会踩编码坑。
-
-为什么不用索引文件：索引和真实文件会不同步（手动删文件、拷存档、崩溃写一半）。
-文件系统本身就是唯一真相，扫描目录的代价对几十个项目完全可以接受。
-"""
 
 from __future__ import annotations
 
@@ -35,11 +23,8 @@ __all__ = [
     "save_payload",
 ]
 
-#: project_id 的合法形状：``p_20261119_180412_9f3a``。
-#: 只允许这套字符，同时防住 ``../`` 之类的路径穿越。
 _ID_PATTERN = re.compile(r"^p_\d{8}_\d{6}_[0-9a-f]{4}$")
 
-#: 项目名长度上限（只影响 JSON 内的 name 字段，不进文件名）
 _NAME_MAX = 60
 
 _DEFAULT_NAME = "未命名项目"
@@ -211,8 +196,6 @@ def list_projects(*, base: Path | None = None) -> list[dict[str, Any]]:
                 "edges": len(payload.get("edges") or []),
                 "confidence": ((payload.get("provenance") or {}).get("confidence")),
                 "updated_at": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
-                # 用纳秒而不是秒：同一秒内连存两次时秒级时间戳打平，
-                # 排序会变成目录遍历顺序，"最近的项目"就不准了。
                 "_mtime": stat.st_mtime_ns,
             }
         )

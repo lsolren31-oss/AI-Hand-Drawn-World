@@ -1,20 +1,3 @@
-"""界面节点库对应的工具适配器（C5 → A7 扩展点）。
-
-``interface/node_catalog.py`` 里那些"看起来像 AI 产品"的节点（LLM / Agent /
-知识检索 / 问题分类器 / 文档提取 / 参数提取 / 迭代 / 循环）在 IR 里都是
-``TOOL_CALL``，靠 ``params["tool"]`` 找到本文件里的实现。这一层不做新契约：
-
-* 每个适配器签名都是冻结的 ``(node, ctx) -> Any``；
-* 失败抛 ``AdapterError``，由调度器决定重试 / 走 TRY / 中止；
-* **写回变量**：适配器把产出同时写进 ``params["output_var"]`` 指定的变量，
-  这样下游 ``{answer}`` 才拿得到 —— IR 不规定"结果放哪"，由适配器自己定。
-
-## 没有 LLM 也能演示
-
-``_answer()`` 是唯一的模型入口：``settings.llm_ready`` 为假时不发请求，
-返回一段**带明确标记**的占位文本（``[未配置 LLM]`` 开头），而不是编一个像模像样的答案。
-把 ``.env`` 里的 ``LLM_API_KEY`` 填上，同一张图立刻走真模型，页面/IR/代码都不用动。
-"""
 
 from __future__ import annotations
 
@@ -41,14 +24,12 @@ __all__ = [
     "param_extract_adapter",
 ]
 
-#: 占位回答的前缀。看到这行字就说明"这一步没真的调模型"，不会被误当成结果।
 STUB_MARK = "[未配置 LLM]"
 
 #: 知识检索默认目录：放几个 .md / .txt 进去就能被召回，不需要建索引。
 KNOWLEDGE_DIR = Path(__file__).resolve().parents[2] / "data" / "knowledge"
 
 
-# ==================== 小工具 ====================
 
 
 def _text(node: Node, *keys: str, default: str = "") -> str:
@@ -115,7 +96,6 @@ def _answer(node: Node, ctx: ExecutionContext, *, system: str, user: str, purpos
         raise AdapterError(f"节点 {node.id} 调用模型失败：{exc}") from exc
 
 
-# ==================== AI 节点 ====================
 
 
 def llm_adapter(node: Node, ctx: ExecutionContext) -> Any:
@@ -283,7 +263,6 @@ def param_extract_adapter(node: Node, ctx: ExecutionContext) -> Any:
     return _remember(ctx, node, out)
 
 
-# ==================== 流程控制类 ====================
 
 
 def iteration_adapter(node: Node, ctx: ExecutionContext) -> Any:
@@ -310,8 +289,6 @@ def iteration_adapter(node: Node, ctx: ExecutionContext) -> Any:
         ctx.variables[var] = item
         ctx.assign(body)
 
-    # 输出取 output_var 的**最终值**（通常是累加结果），而不是循环变量。
-    # 直接写 ``ctx.variables[var]`` 会把 ``total = total + i`` 的结果盖成最后一个 i。
     out = _var_name(node)
     if out not in ctx.variables:
         ctx.variables[out] = ctx.variables.get(var)
@@ -343,7 +320,6 @@ def loop_adapter(node: Node, ctx: ExecutionContext) -> Any:
     return _remember(ctx, node, ran)
 
 
-# ==================== 注册 ====================
 
 _ADAPTERS = {
     "llm": llm_adapter,
